@@ -1,5 +1,6 @@
 #include "persistence/JsonConfigTunSerialization.h"
 
+#include "common/TunRouteExclusion.h"
 #include "persistence/JsonConfigUtils.h"
 
 namespace {
@@ -24,6 +25,10 @@ TunModeItem parseTunModeItem(const QJsonObject& object)
         item.udpRouting = QStringLiteral("direct");
     }
     item.enableLegacyProtect = readBool(object, QStringLiteral("enableLegacyProtect"), false);
+    // A hand-edited entry that is not a CIDR is dropped here rather than handed
+    // to the core, which would refuse the whole config over it.
+    item.routeExcludeAddress = TunRouteExclusion::normalizedCidrList(
+        readStringList(object, QStringLiteral("routeExcludeAddress")));
     return item;
 }
 
@@ -43,6 +48,10 @@ QJsonObject toTunModeItem(const TunModeItem& item)
     if (item.udpRouting.trimmed() != QStringLiteral("direct")) {
         object.insert(QStringLiteral("udpRouting"), item.udpRouting);
     }
+    writeStringListIfNotEmpty(
+        object,
+        QStringLiteral("routeExcludeAddress"),
+        TunRouteExclusion::normalizedCidrList(item.routeExcludeAddress));
     return object;
 }
 

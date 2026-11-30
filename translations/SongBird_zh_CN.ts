@@ -4133,6 +4133,18 @@ This setting still controls the fallback when the whole group fails.</source>
         <source>UDP Routing</source>
         <translation>UDP 路由</translation>
     </message>
+    <message>
+        <source>Exclude subnets from TUN (one CIDR per line):</source>
+        <translation>排除网段（不进虚拟网卡，每行一个 CIDR）：</translation>
+    </message>
+    <message>
+        <source>IPv4/IPv6 CIDR only, e.g. 192.168.0.0/16 or fd00::/8. Applies only with auto route. DNS queries to excluded subnets are no longer hijacked; if you use a VPN (10.x / 100.64.x), narrow the subnets as needed.</source>
+        <translation>仅支持 IPv4/IPv6 CIDR，例如 192.168.0.0/16 或 fd00::/8。仅在自动路由开启时生效。排除后这些网段的 DNS 查询不再被劫持；如有 VPN（10.x / 100.64.x），请按需缩小网段。</translation>
+    </message>
+    <message>
+        <source>These entries are not valid CIDRs and will be ignored:</source>
+        <translation>以下条目不是有效的 CIDR，将被忽略：</translation>
+    </message>
 </context>
 <context>
     <name>UwpLoopbackDialog</name>

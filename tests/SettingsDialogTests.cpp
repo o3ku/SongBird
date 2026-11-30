@@ -13,6 +13,7 @@
 #include <QHeaderView>
 #include <QImage>
 #include <QPalette>
+#include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -61,6 +62,7 @@ private slots:
     void themeComboStoresFollowSystemPreference();
     void tunSettingsRoundTripsConfig();
     void tunToggleControlsDependentFields();
+    void tunRouteExcludeAddressRoundTripsAndFollowsAutoRoute();
     void tunToggleControlsCoreLegacyProtect();
     void mux4SboxProtocolComboRoundTripsConfig();
     void updateTabDoesNotExposeRemovedTls13Option();
@@ -669,6 +671,43 @@ void SettingsDialogTests::tunToggleControlsDependentFields()
     enableCheck->setChecked(true);
     QVERIFY(autoRouteCheck->isEnabled());
     QVERIFY(mtuSpin->isEnabled());
+}
+
+void SettingsDialogTests::tunRouteExcludeAddressRoundTripsAndFollowsAutoRoute()
+{
+    Config config;
+    config.tun().tunModeItem.enableTun = true;
+    config.tun().tunModeItem.autoRoute = true;
+    config.tun().tunModeItem.routeExcludeAddress = QStringList{QStringLiteral("192.168.0.0/16")};
+
+    SettingsDialog dialog;
+    dialog.setConfig(config);
+
+    auto* autoRouteCheck = dialog.findChild<QCheckBox*>(QStringLiteral("settingsTunAutoRouteCheck"));
+    auto* excludeEdit = dialog.findChild<QPlainTextEdit*>(QStringLiteral("settingsTunRouteExcludeEdit"));
+    auto* warningLabel = dialog.findChild<QLabel*>(QStringLiteral("settingsTunRouteExcludeWarningLabel"));
+    QVERIFY(autoRouteCheck != nullptr);
+    QVERIFY(excludeEdit != nullptr);
+    QVERIFY(warningLabel != nullptr);
+
+    QCOMPARE(excludeEdit->toPlainText(), QStringLiteral("192.168.0.0/16"));
+    QVERIFY(excludeEdit->isEnabled());
+    QVERIFY(warningLabel->isHidden());
+    // The private ranges are a hint, not a value: an empty list stays empty.
+    QVERIFY(excludeEdit->placeholderText().contains(QStringLiteral("10.0.0.0/8")));
+
+    excludeEdit->setPlainText(QStringLiteral("192.168.1.0/24\nnot-a-cidr\n fd00::/8 \n"));
+    QVERIFY(!warningLabel->isHidden());
+    QVERIFY(warningLabel->text().contains(QStringLiteral("not-a-cidr")));
+
+    const Config updated = dialog.config();
+    QCOMPARE(updated.tun().tunModeItem.routeExcludeAddress,
+             (QStringList{QStringLiteral("192.168.1.0/24"), QStringLiteral("fd00::/8")}));
+
+    autoRouteCheck->setChecked(false);
+    QVERIFY(!excludeEdit->isEnabled());
+    autoRouteCheck->setChecked(true);
+    QVERIFY(excludeEdit->isEnabled());
 }
 
 void SettingsDialogTests::tunToggleControlsCoreLegacyProtect()

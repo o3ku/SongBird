@@ -98,6 +98,11 @@ private slots:
     void generateClientConfigsUsesDirectUdpRoutingForNativeSingBoxCore();
     void generateClientConfigsIgnoresRuleUdpRoutingForNativeSingBoxCore();
     void generateClientConfigsKeepsDefaultTunUdpRuleBeforeUserRoutingRules();
+    void generateClientConfigsOmitsTunRouteExcludeAddressByDefault();
+    void generateClientConfigsWritesSingBoxTunRouteExcludeAddress();
+    void generateClientConfigsWritesTunRouteExcludeAddressInXrayTunSidecar();
+    void generateClientConfigsWritesMihomoTunRouteExcludeAddress();
+    void generateClientConfigsSkipsTunRouteExcludeAddressWithoutAutoRoute();
     void generateClientConfigsDefaultsTunInboundToIpv4OnlyWhenIpv6AddressNotEnabled();
     void generateClientConfigsUsesServerMuxOverrideToDisableLegacyMux();
     void generateClientConfigsUsesServerMuxOverrideToEnableLegacyMux();
@@ -2190,6 +2195,116 @@ void ClientConfigWriterTests::generateClientConfigsIgnoresRuleUdpRoutingForNativ
     }
 
     QVERIFY(!foundDirectUdpRule);
+}
+
+namespace {
+
+QJsonObject singBoxTunInbound(const QJsonObject& root)
+{
+    return findObjectByTag(root.value(QStringLiteral("inbounds")).toArray(), QStringLiteral("tun-in"));
+}
+
+QStringList jsonStrings(const QJsonValue& value)
+{
+    QStringList strings;
+    for (const QJsonValue& item : value.toArray()) {
+        strings.append(item.toString());
+    }
+    return strings;
+}
+
+} // namespace
+
+void ClientConfigWriterTests::generateClientConfigsOmitsTunRouteExcludeAddressByDefault()
+{
+    // Excluding a subnet also stops its DNS from being hijacked, so nothing is excluded unless the
+    // user asked for it -- the same default v2rayN and clash-verge-rev ship.
+    Config config = baseConfig();
+    VmessItem server = baseServer();
+    server.coreType = CoreType::SingBox;
+
+    ClientConfigWriter writer;
+    const ClientConfigWriter::GeneratedConfigSet generated = writer.generateClientConfigs(config, server);
+
+    const QJsonObject tunInbound = singBoxTunInbound(generated.primary.root);
+    QCOMPARE(tunInbound.value(QStringLiteral("type")).toString(), QStringLiteral("tun"));
+    QVERIFY(!tunInbound.contains(QStringLiteral("route_exclude_address")));
+}
+
+void ClientConfigWriterTests::generateClientConfigsWritesSingBoxTunRouteExcludeAddress()
+{
+    Config config = baseConfig();
+    config.tun().tunModeItem.routeExcludeAddress = QStringList{
+        QStringLiteral("192.168.0.0/16"),
+        QStringLiteral(" 10.1.2.3/8 "),
+        QStringLiteral("not-a-cidr"),
+        QStringLiteral("fd00::/8"),
+        QStringLiteral("192.168.0.0/16")};
+    VmessItem server = baseServer();
+    server.coreType = CoreType::SingBox;
+
+    ClientConfigWriter writer;
+    const ClientConfigWriter::GeneratedConfigSet generated = writer.generateClientConfigs(config, server);
+
+    const QJsonObject tunInbound = singBoxTunInbound(generated.primary.root);
+    QCOMPARE(jsonStrings(tunInbound.value(QStringLiteral("route_exclude_address"))),
+             (QStringList{QStringLiteral("192.168.0.0/16"),
+                          QStringLiteral("10.0.0.0/8"),
+                          QStringLiteral("fd00::/8")}));
+}
+
+void ClientConfigWriterTests::generateClientConfigsWritesTunRouteExcludeAddressInXrayTunSidecar()
+{
+    // Xray has no TUN of its own; the adapter belongs to the auxiliary sing-box process, so the
+    // exclusion has to land there for the three cores to behave the same.
+    Config config = tunCompatXrayBaseConfig();
+    config.tun().tunModeItem.routeExcludeAddress = QStringList{QStringLiteral("192.168.1.0/24")};
+    const VmessItem server = baseServer();
+
+    ClientConfigWriter writer;
+    const ClientConfigWriter::GeneratedConfigSet generated = writer.generateClientConfigs(config, server);
+
+    QCOMPARE(generated.auxiliary.size(), 1);
+    const QJsonObject tunInbound = singBoxTunInbound(generated.auxiliary.constFirst().root);
+    QCOMPARE(jsonStrings(tunInbound.value(QStringLiteral("route_exclude_address"))),
+             QStringList{QStringLiteral("192.168.1.0/24")});
+}
+
+void ClientConfigWriterTests::generateClientConfigsWritesMihomoTunRouteExcludeAddress()
+{
+    Config config = baseConfig();
+    setProtocolCore(config, ConfigType::VMess, CoreType::Mihomo);
+    config.tun().tunModeItem.routeExcludeAddress = QStringList{QStringLiteral("172.16.0.0/12")};
+    VmessItem server = baseServer();
+    server.coreType = CoreType::Mihomo;
+
+    ClientConfigWriter writer;
+    const ClientConfigWriter::GeneratedConfigSet generated = writer.generateClientConfigs(config, server);
+
+    const QJsonObject tun = generated.primary.root.value(QStringLiteral("tun")).toObject();
+    QCOMPARE(jsonStrings(tun.value(QStringLiteral("route-exclude-address"))),
+             QStringList{QStringLiteral("172.16.0.0/12")});
+}
+
+void ClientConfigWriterTests::generateClientConfigsSkipsTunRouteExcludeAddressWithoutAutoRoute()
+{
+    // Without auto route the core does not own the routing table, so there is nothing to exclude
+    // from; the saved list is kept but not emitted.
+    Config config = baseConfig();
+    config.tun().tunModeItem.autoRoute = false;
+    config.tun().tunModeItem.routeExcludeAddress = QStringList{QStringLiteral("192.168.0.0/16")};
+    VmessItem server = baseServer();
+    server.coreType = CoreType::SingBox;
+
+    ClientConfigWriter writer;
+    const ClientConfigWriter::GeneratedConfigSet singBox = writer.generateClientConfigs(config, server);
+    QVERIFY(!singBoxTunInbound(singBox.primary.root).contains(QStringLiteral("route_exclude_address")));
+
+    setProtocolCore(config, ConfigType::VMess, CoreType::Mihomo);
+    server.coreType = CoreType::Mihomo;
+    const ClientConfigWriter::GeneratedConfigSet mihomo = writer.generateClientConfigs(config, server);
+    QVERIFY(!mihomo.primary.root.value(QStringLiteral("tun")).toObject().contains(
+        QStringLiteral("route-exclude-address")));
 }
 
 void ClientConfigWriterTests::generateClientConfigsKeepsDefaultTunUdpRuleBeforeUserRoutingRules()

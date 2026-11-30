@@ -3,6 +3,7 @@
 #include "backends/singbox/SingBoxOutboundConfigFragments.h"
 #include "backends/singbox/SingBoxTunCompatConfigFragments.h"
 #include "common/LocalInboundPorts.h"
+#include "common/TunRouteExclusion.h"
 #include "runtime/RoutingConfigFragments.h"
 #include "runtime/TunAdapterNames.h"
 
@@ -63,6 +64,15 @@ QJsonObject SingBoxConfigFragments::buildTunInbound(const Config& config)
     inbound.insert(QStringLiteral("auto_route"), tun.autoRoute);
     inbound.insert(QStringLiteral("strict_route"), tun.strictRoute);
     inbound.insert(QStringLiteral("stack"), tun.stack.isEmpty() ? QStringLiteral("system") : tun.stack);
+
+    // Kernel-level exclusion: these subnets never reach the TUN adapter. It only
+    // means something when sing-box owns the routing table (auto_route). The Xray
+    // path runs this same inbound in the auxiliary sing-box TUN process, so all
+    // three cores share one behaviour without a route_address complement.
+    const QStringList excluded = TunRouteExclusion::normalizedCidrList(tun.routeExcludeAddress);
+    if (tun.autoRoute && !excluded.isEmpty()) {
+        inbound.insert(QStringLiteral("route_exclude_address"), QJsonArray::fromStringList(excluded));
+    }
 
     return inbound;
 }

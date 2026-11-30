@@ -50,7 +50,7 @@ Download the build for your platform from the [latest release](https://github.co
 - Start and stop the core with a single toggle, with live logs in the main window.
 - On first launch, when no core is found anywhere, SongBird offers to download one.
 - Toggle the **Windows** or **macOS** system proxy, start at login, run from the tray, and start hidden.
-- **TUN mode** and UWP loopback exemptions on Windows.
+- **TUN mode** (with per-subnet route exclusion) and UWP loopback exemptions on Windows.
 - Configure routing rules and DNS behaviour: separate remote, direct and bootstrap DNS servers (including DNS-over-HTTPS endpoints), domain strategy for direct and proxied traffic, a hosts table, and expected direct IPs.
 - Single-instance handling, and an elevation prompt where a feature needs it.
 

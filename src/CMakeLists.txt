@@ -63,6 +63,7 @@ set(SONGBIRD_SHARED_SOURCES
     common/LocalInboundPorts.h
     common/LocalPortConflictCheck.h
     common/LocalPortOption.h
+    common/TunRouteExclusion.h
     common/PortValidator.h
     common/RoutingValuePattern.h
     common/RoutingValuePattern.cpp

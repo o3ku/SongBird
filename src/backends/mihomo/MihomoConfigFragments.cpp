@@ -7,6 +7,7 @@
 #include "backends/singbox/SingBoxOutboundConfigSupport.h"
 #include "common/LocalInboundPorts.h"
 #include "common/RoutingValuePattern.h"
+#include "common/TunRouteExclusion.h"
 #include "runtime/ProtocolConfigMapper.h"
 #include "runtime/ProxyGroupTags.h"
 #include "runtime/RoutingConfigFragments.h"
@@ -234,6 +235,11 @@ QJsonObject buildTun(const Config& config)
     tunConfig.insert(QStringLiteral("strict-route"), tun.strictRoute);
     tunConfig.insert(QStringLiteral("mtu"), tun.mtu > 0 ? tun.mtu : 9000);
     tunConfig.insert(QStringLiteral("dns-hijack"), QJsonArray{QStringLiteral("any:53")});
+    // Same meaning as sing-box's route_exclude_address; only applied with auto-route.
+    const QStringList excluded = TunRouteExclusion::normalizedCidrList(tun.routeExcludeAddress);
+    if (tun.autoRoute && !excluded.isEmpty()) {
+        tunConfig.insert(QStringLiteral("route-exclude-address"), QJsonArray::fromStringList(excluded));
+    }
     return tunConfig;
 }
 

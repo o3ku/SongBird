@@ -15,6 +15,9 @@ private slots:
     void dnsChangeRequestsRuntimeHotApply();
     void coreFieldChangeRequestsRuntimeHotApply();
     void sniffingChangeRequestsRuntimeHotApply();
+    void changingTunRouteExcludeAddressRequestsRestart();
+    void tunRouteExcludeAddressComparesNormalized();
+    void tunRouteExclusionAcceptsOnlyCidrs();
 };
 
 void TunSettingsApplyDecisionTests::enablingTunWhileCoreRunningRequestsRestartWhenElevated()
@@ -156,6 +159,60 @@ void TunSettingsApplyDecisionTests::sniffingChangeRequestsRuntimeHotApply()
 
     QVERIFY(!decision.tunRuntimeChanged);
     QVERIFY(shouldHotApplyRuntimeSettings(previous, updated, decision));
+}
+
+void TunSettingsApplyDecisionTests::changingTunRouteExcludeAddressRequestsRestart()
+{
+    Config previous;
+    previous.tun().tunModeItem.enableTun = true;
+    Config updated = previous;
+    updated.tun().tunModeItem.routeExcludeAddress = QStringList{QStringLiteral("192.168.0.0/16")};
+
+    const TunSettingsApplyDecision decision =
+        evaluateTunSettingsApply(previous, updated, true, true, true);
+
+    QVERIFY(decision.tunSettingsChanged);
+    QVERIFY(decision.tunRuntimeChanged);
+    QVERIFY(decision.shouldRestartRunningCore);
+}
+
+void TunSettingsApplyDecisionTests::tunRouteExcludeAddressComparesNormalized()
+{
+    // Pressing OK on an unchanged page must not restart the core just because the text was
+    // spelled differently or carried an entry that is dropped anyway.
+    TunModeItem lhs;
+    lhs.routeExcludeAddress = QStringList{QStringLiteral("192.168.0.0/16")};
+    TunModeItem rhs;
+    rhs.routeExcludeAddress = QStringList{
+        QStringLiteral(" 192.168.4.4/16"),
+        QStringLiteral("garbage"),
+        QStringLiteral("192.168.0.0/16")};
+    QVERIFY(areTunModeItemsEqual(lhs, rhs));
+
+    rhs.routeExcludeAddress.append(QStringLiteral("10.0.0.0/8"));
+    QVERIFY(!areTunModeItemsEqual(lhs, rhs));
+}
+
+void TunSettingsApplyDecisionTests::tunRouteExclusionAcceptsOnlyCidrs()
+{
+    QCOMPARE(TunRouteExclusion::canonicalCidr(QStringLiteral("192.168.1.7/24")), QStringLiteral("192.168.1.0/24"));
+    QCOMPARE(TunRouteExclusion::canonicalCidr(QStringLiteral("10.0.0.0/8")), QStringLiteral("10.0.0.0/8"));
+    QCOMPARE(TunRouteExclusion::canonicalCidr(QStringLiteral("fd00::/8")), QStringLiteral("fd00::/8"));
+    QCOMPARE(TunRouteExclusion::canonicalCidr(QStringLiteral("0.0.0.0/0")), QStringLiteral("0.0.0.0/0"));
+    QVERIFY(!TunRouteExclusion::isValidCidr(QStringLiteral("192.168.1.1")));
+    QVERIFY(!TunRouteExclusion::isValidCidr(QStringLiteral("192.168.1.0/33")));
+    QVERIFY(!TunRouteExclusion::isValidCidr(QStringLiteral("192.168.1.0/255.255.255.0")));
+    QVERIFY(!TunRouteExclusion::isValidCidr(QStringLiteral("192.168.1.0/")));
+    QVERIFY(!TunRouteExclusion::isValidCidr(QStringLiteral("fd00::/129")));
+    QVERIFY(!TunRouteExclusion::isValidCidr(QStringLiteral("example.com/24")));
+
+    QCOMPARE(TunRouteExclusion::splitEntries(QStringLiteral("192.168.0.0/16\n\n 10.0.0.0/8, fd00::/8;x")),
+             (QStringList{QStringLiteral("192.168.0.0/16"),
+                          QStringLiteral("10.0.0.0/8"),
+                          QStringLiteral("fd00::/8"),
+                          QStringLiteral("x")}));
+    QCOMPARE(TunRouteExclusion::invalidEntries(QStringLiteral("192.168.0.0/16\nbad\nbad\n1.2.3.4")),
+             (QStringList{QStringLiteral("bad"), QStringLiteral("1.2.3.4")}));
 }
 
 QTEST_MAIN(TunSettingsApplyDecisionTests)

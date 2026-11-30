@@ -6,6 +6,8 @@
 
 class QCheckBox;
 class QComboBox;
+class QLabel;
+class QPlainTextEdit;
 class QSpinBox;
 
 class TunSettingsPageWidget final : public QWidget
@@ -25,6 +27,7 @@ signals:
 private:
     void setupUi();
     void updateFieldState();
+    void refreshRouteExcludeWarning();
 
     QCheckBox* tunEnableCheck_ = nullptr;
     QCheckBox* tunAutoRouteCheck_ = nullptr;
@@ -34,4 +37,8 @@ private:
     QCheckBox* tunEnableIPv6AddressCheck_ = nullptr;
     QComboBox* tunIcmpRoutingCombo_ = nullptr;
     QComboBox* tunUdpRoutingCombo_ = nullptr;
+    QLabel* tunRouteExcludeLabel_ = nullptr;
+    QPlainTextEdit* tunRouteExcludeEdit_ = nullptr;
+    QLabel* tunRouteExcludeHintLabel_ = nullptr;
+    QLabel* tunRouteExcludeWarningLabel_ = nullptr;
 };
