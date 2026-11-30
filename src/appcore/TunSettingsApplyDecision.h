@@ -2,6 +2,7 @@
 
 #include "common/LocalPortOption.h"
 #include "common/SystemProxyMode.h"
+#include "common/TunRouteExclusion.h"
 #include "domain/models/Config.h"
 #include "runtime/ProtocolCoreCompat.h"
 
@@ -45,6 +46,8 @@ inline TunModeItem normalizedTunModeItem(TunModeItem item)
         item.udpRouting = QStringLiteral("direct");
     }
 
+    item.routeExcludeAddress = TunRouteExclusion::normalizedCidrList(item.routeExcludeAddress);
+
     return item;
 }
 
@@ -73,7 +76,8 @@ inline bool areTunModeItemsEqual(const TunModeItem& lhs, const TunModeItem& rhs)
         && normalizedLhs.enableIPv6Address == normalizedRhs.enableIPv6Address
         && normalizedLhs.icmpRouting == normalizedRhs.icmpRouting
         && normalizedLhs.udpRouting == normalizedRhs.udpRouting
-        && normalizedLhs.enableLegacyProtect == normalizedRhs.enableLegacyProtect;
+        && normalizedLhs.enableLegacyProtect == normalizedRhs.enableLegacyProtect
+        && normalizedLhs.routeExcludeAddress == normalizedRhs.routeExcludeAddress;
 }
 
 inline TunSettingsApplyDecision evaluateTunSettingsApply(

@@ -1148,6 +1148,9 @@ void JsonConfigRepositoryTests::saveWritesCanonicalSongBirdStructure()
     config.tun().tunModeItem.icmpRouting = QStringLiteral("direct");
     config.tun().tunModeItem.udpRouting = QStringLiteral("rule");
     config.tun().tunModeItem.enableLegacyProtect = true;
+    config.tun().tunModeItem.routeExcludeAddress = QStringList{
+        QStringLiteral("192.168.0.0/16"),
+        QStringLiteral("not-a-cidr")};
     config.collection().servers = {makeServer()};
     config.collection().servers[0].testResult = QStringLiteral("123 ms");
     config.collection().subscriptions = {makeSubscription()};
@@ -1222,6 +1225,9 @@ void JsonConfigRepositoryTests::saveWritesCanonicalSongBirdStructure()
 
     const QJsonObject savedTunModeItem = savedRoot.value(QStringLiteral("tunModeItem")).toObject();
     QCOMPARE(savedTunModeItem.value(QStringLiteral("udpRouting")).toString(), QStringLiteral("rule"));
+    // Only valid CIDRs are persisted; an empty list writes no key at all.
+    QCOMPARE(savedTunModeItem.value(QStringLiteral("routeExcludeAddress")).toArray(),
+             QJsonArray{QStringLiteral("192.168.0.0/16")});
 
     const QJsonObject savedServer = savedRoot.value(QStringLiteral("servers")).toArray().at(0).toObject();
     QCOMPARE(savedServer.value(QStringLiteral("configType")).toInt(), static_cast<int>(ConfigType::Trojan));
@@ -1245,6 +1251,7 @@ void JsonConfigRepositoryTests::saveWritesCanonicalSongBirdStructure()
     const Config reloaded = repository.load();
     QVERIFY(reloaded.routeOnly);
     QCOMPARE(reloaded.ui().mainSelectedSubId, QStringLiteral("sub-1"));
+    QCOMPARE(reloaded.tun().tunModeItem.routeExcludeAddress, QStringList{QStringLiteral("192.168.0.0/16")});
     QVERIFY(reloaded.ui().coreSetupPromptShown);
     QCOMPARE(reloaded.collection().servers.size(), 1);
     QCOMPARE(reloaded.collection().servers.constFirst().subId, QStringLiteral("sub-1"));
