@@ -169,6 +169,7 @@ private slots:
     void updateRefusesPackageOnMirrorMismatch();
     void updateRefusesPackageWhenReleaseHasNoChecksum();
     void updateGzipInstallUsesInjectedExtractorAndRespectsCancellation();
+    void gzipInstallPreservesExistingFileOnFailure();
     void tarGzInstallExtractsIntoTheTargetDirectory();
     void assetNamesFollowTheTargetPlatform();
     void extractionCommandsFollowTheTargetPlatform();
@@ -730,6 +731,37 @@ void CoreUpdateServiceTests::updateGzipInstallUsesInjectedExtractorAndRespectsCa
         QVERIFY(!cancelledResult.success);
         QVERIFY(cancelledResult.cancelled);
     }
+}
+
+void CoreUpdateServiceTests::gzipInstallPreservesExistingFileOnFailure()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString archivePath = directory.filePath(QStringLiteral("core.gz"));
+    const QString targetPath = directory.filePath(QStringLiteral("core"));
+    QFile archive(archivePath);
+    QVERIFY(archive.open(QIODevice::WriteOnly));
+    QCOMPARE(archive.write(QByteArray("not-gzip")), qint64(8));
+    archive.close();
+    QFile target(targetPath);
+    QVERIFY(target.open(QIODevice::WriteOnly));
+    QCOMPARE(target.write("old-core"), qint64(8));
+    target.close();
+
+    const OperationResult failed = CoreUpdateOperations::decompressGzip(archivePath, targetPath, {});
+    QVERIFY(!failed.success);
+    QVERIFY(target.open(QIODevice::ReadOnly));
+    QCOMPARE(target.readAll(), QByteArray("old-core"));
+    target.close();
+
+    QVERIFY(archive.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    const QByteArray compressed = QByteArray::fromBase64("H4sIAAAAAAAC/8tLLddNzi9KBQA9gnIcCAAAAA==");
+    QCOMPARE(archive.write(compressed), qint64(compressed.size()));
+    archive.close();
+    const OperationResult succeeded = CoreUpdateOperations::decompressGzip(archivePath, targetPath, {});
+    QVERIFY2(succeeded.success, qPrintable(succeeded.message));
+    QVERIFY(target.open(QIODevice::ReadOnly));
+    QCOMPARE(target.readAll(), QByteArray("new-core"));
 }
 
 void CoreUpdateServiceTests::tarGzInstallExtractsIntoTheTargetDirectory()

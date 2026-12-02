@@ -10,6 +10,7 @@
 #include <QNetworkRequest>
 #include <QProcess>
 #include <QTimer>
+#include <QSaveFile>
 
 #include <memory>
 
@@ -319,6 +320,7 @@ HelperCommand archiveExtractionCommand(
     if (platform.isWindows()) {
         const QString command = QStringLiteral(
                                     "& { "
+                                    "$ErrorActionPreference = 'Stop'; "
                                     "Add-Type -AssemblyName System.IO.Compression.FileSystem; "
                                     "$src = '%1'; "
                                     "$dst = '%2'; "
@@ -361,6 +363,7 @@ HelperCommand gzipDecompressionCommand(
         // command rather than handed over as a redirect.
         const QString command = QStringLiteral(
                                     "& { "
+                                    "$ErrorActionPreference = 'Stop'; "
                                     "$src = '%1'; "
                                     "$dst = '%2'; "
                                     "$srcStream = [System.IO.File]::OpenRead($src); "
@@ -520,14 +523,47 @@ OperationResult decompressGzip(
             QCoreApplication::translate("CoreUpdateService", "Gzip extraction produced no output file."));
     }
 
-    QFile::remove(targetPath);
-    if (!QFile::rename(stagingPath, targetPath)) {
+    QFile staged(stagingPath);
+    QSaveFile target(targetPath);
+    if (!staged.open(QIODevice::ReadOnly) || !target.open(QIODevice::WriteOnly)) {
+        staged.close();
         QFile::remove(stagingPath);
         return OperationResult::fail(
             QCoreApplication::translate("CoreUpdateService", "Failed to install the extracted file to %1.")
                 .arg(QDir::toNativeSeparators(targetPath)));
     }
-
+    while (!staged.atEnd()) {
+        if (isCancellationRequested(cancelCheck)) {
+            target.cancelWriting();
+            staged.close();
+            QFile::remove(stagingPath);
+            return cancelledResult();
+        }
+        const QByteArray chunk = staged.read(256 * 1024);
+        if ((chunk.isEmpty() && staged.error() != QFileDevice::NoError)
+            || target.write(chunk) != chunk.size()) {
+            target.cancelWriting();
+            staged.close();
+            QFile::remove(stagingPath);
+            return OperationResult::fail(
+                QCoreApplication::translate("CoreUpdateService", "Failed to install the extracted file to %1.")
+                    .arg(QDir::toNativeSeparators(targetPath)));
+        }
+    }
+    if (isCancellationRequested(cancelCheck)) {
+        staged.close();
+        QFile::remove(stagingPath);
+        return cancelledResult();
+    }
+    if (!target.commit()) {
+        staged.close();
+        QFile::remove(stagingPath);
+        return OperationResult::fail(
+            QCoreApplication::translate("CoreUpdateService", "Failed to install the extracted file to %1.")
+                .arg(QDir::toNativeSeparators(targetPath)));
+    }
+    staged.close();
+    QFile::remove(stagingPath);
     return OperationResult::ok();
 }
 
