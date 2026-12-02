@@ -25,6 +25,7 @@ public:
 
     virtual QString lastLoadError() const = 0;
     virtual QString lastSaveError() const = 0;
+    virtual QString lastLoadWarning() const { return {}; }
 
     // Turns a save() that returned false into a reportable failure. `context`
     // describes what the app was doing ("Failed to save configuration after

@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QUuid>
 #include <QJsonParseError>
 #include <QStringList>
 
@@ -346,15 +347,20 @@ bool JsonConfigRepository::loadStateInto(Config& config)
     }
 
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        lastLoadWarning_ = QCoreApplication::translate("JsonConfigRepository", "The configuration state file could not be read: %1. The original system proxy settings may not be recoverable.")
+                               .arg(QDir::toNativeSeparators(path));
         return true;
     }
 
     const QByteArray payload = file.readAll();
+    const bool readFailed = file.error() != QFileDevice::NoError;
     file.close();
 
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(payload, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+    if (readFailed || parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        lastLoadWarning_ = QCoreApplication::translate("JsonConfigRepository", "The configuration state file is invalid: %1. The original system proxy settings may not be recoverable.")
+                               .arg(QDir::toNativeSeparators(path));
         return true;
     }
 
@@ -419,6 +425,28 @@ JsonFile::WriteResult JsonConfigRepository::saveStateConfig(const Config& config
     const QFileInfo fileInfo(path);
     if (!fileInfo.dir().exists() && !QDir().mkpath(fileInfo.dir().absolutePath())) {
         return {false, JsonFile::WriteFailureStage::Open};
+    }
+
+    // Preserve invalid state before replacement, even for a repository that did not load it.
+    if (QFileInfo::exists(path)) {
+        QFile existing(path);
+        if (!existing.open(QIODevice::ReadOnly)) {
+            return {false, JsonFile::WriteFailureStage::Open};
+        }
+        const QByteArray bytes = existing.readAll();
+        if (existing.error() != QFileDevice::NoError) {
+            return {false, JsonFile::WriteFailureStage::Open};
+        }
+        existing.close();
+        QJsonParseError error;
+        const QJsonDocument previous = QJsonDocument::fromJson(bytes, &error);
+        if (error.error != QJsonParseError::NoError || !previous.isObject()) {
+            const QString backupPath = path + QStringLiteral(".corrupt-")
+                + QUuid::createUuid().toString(QUuid::WithoutBraces);
+            if (!QFile::copy(path, backupPath)) {
+                return {false, JsonFile::WriteFailureStage::Commit};
+            }
+        }
     }
 
     if (root.isEmpty()) {

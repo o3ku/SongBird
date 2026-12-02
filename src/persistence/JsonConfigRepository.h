@@ -26,7 +26,7 @@ public:
     // attention: the primary file was corrupt and a backup was restored, or the file
     // was written by a newer build. Empty when the load was clean. Set by load(); read
     // it right after the call, the way lastLoadError() is read.
-    QString lastLoadWarning() const;
+    QString lastLoadWarning() const override;
     // The last secret-store outcome, if it needs the user's attention: no
     // store on this platform, a protect/decrypt failure, or a failed
     // migration. Empty when credentials are protected or there are none.

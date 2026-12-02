@@ -718,6 +718,14 @@ void JsonConfigRepositoryTests::loadMergesStateFileWithoutBlockingOnMissingOrInv
     QVERIFY(repository.lastLoadError().isEmpty());
     QCOMPARE(config.currentIndexId, QStringLiteral("server-1"));
     QVERIFY(config.collection().servers.size() == 1);
+    QVERIFY(!repository.lastLoadWarning().isEmpty());
+    QVERIFY(repository.save(config));
+    const QStringList backups = QDir(tempDir.path()).entryList(
+        QStringList{QFileInfo(makeStatePath(tempDir)).fileName() + QStringLiteral(".corrupt-*")}, QDir::Files);
+    QCOMPARE(backups.size(), 1);
+    QFile backup(QDir(tempDir.path()).filePath(backups.constFirst()));
+    QVERIFY(backup.open(QIODevice::ReadOnly));
+    QCOMPARE(backup.readAll(), QByteArray("{invalid-json"));
 }
 
 void JsonConfigRepositoryTests::loadIgnoresLegacyOnlyFields()
