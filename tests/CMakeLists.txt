@@ -836,6 +836,26 @@ songbird_add_qt_test(songbird_auto_switch_tests auto-switch
         Qt${QT_VERSION_MAJOR}::Test
 )
 
+# The UDP relay diagnosis: a pure verdict (UdpRelayDiagnosisLogic), a real STUN probe against a
+# fake server in this process (UdpRelayProbe), and the once-per-session rule on top
+# (UdpRelayDiagnosisCoordinator). The fake server is why this target needs Network.
+set(SONGBIRD_UDP_RELAY_DIAGNOSIS_TEST_SOURCES
+    UdpRelayDiagnosisTests.cpp
+    ../src/app/UdpRelayDiagnosisLogic.h
+    ../src/app/UdpRelayProbe.h
+    ../src/app/UdpRelayProbe.cpp
+    ../src/app/UdpRelayDiagnosisCoordinator.h
+    ../src/app/UdpRelayDiagnosisCoordinator.cpp
+)
+
+songbird_add_qt_test(songbird_udp_relay_diagnosis_tests udp-relay-diagnosis
+    SOURCES
+        ${SONGBIRD_UDP_RELAY_DIAGNOSIS_TEST_SOURCES}
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+        Qt${QT_VERSION_MAJOR}::Network
+)
+
 set(SONGBIRD_SUBSCRIPTION_AUTO_UPDATE_TEST_SOURCES
     SubscriptionAutoUpdateLogicTests.cpp
     ../src/app/SubscriptionAutoUpdateLogic.h

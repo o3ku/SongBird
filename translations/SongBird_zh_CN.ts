@@ -2105,6 +2105,14 @@ The running core will be stopped before installation if needed.</source>
 <context>
     <name>JsonConfigRepository</name>
     <message>
+        <source>The configuration state file could not be read: %1. The original system proxy settings may not be recoverable.</source>
+        <translation>无法读取配置状态文件：%1。可能无法恢复原来的系统代理设置。</translation>
+    </message>
+    <message>
+        <source>The configuration state file is invalid: %1. The original system proxy settings may not be recoverable.</source>
+        <translation>配置状态文件无效：%1。可能无法恢复原来的系统代理设置。</translation>
+    </message>
+    <message>
         <source>Configuration file root must be a JSON object: %1</source>
         <translation>配置文件根节点必须是 JSON 对象：%1</translation>
     </message>
@@ -4088,6 +4096,25 @@ This setting still controls the fallback when the whole group fails.</source>
     </message>
 </context>
 <context>
+    <name>UdpRelayDiagnosisCoordinator</name>
+    <message>
+        <source>UDP relay check</source>
+        <translation>UDP 转发检查</translation>
+    </message>
+    <message>
+        <source>UDP relay check failed after %1 ms (%2): %3</source>
+        <translation>UDP 转发检查在 %1 毫秒后失败（%2）：%3</translation>
+    </message>
+    <message>
+        <source>UDP relay check passed: %1 answered in %2 ms.</source>
+        <translation>UDP 转发检查通过：%1 在 %2 毫秒内应答。</translation>
+    </message>
+    <message>
+        <source>UDP Routing is set to "rule", but this node did not relay a UDP probe. Voice and video calls to servers outside China, games and QUIC will likely fail; domestic meetings (Tencent Meeting, DingTalk) and other China-hosted UDP keep going direct. Switch to a node that supports UDP, or set UDP Routing back to "direct" -- that makes your real public address readable by WebRTC and QUIC again.</source>
+        <translation>UDP 路由设置为 "rule"，但当前节点未能转发 UDP 探测。境外的语音/视频通话、游戏和 QUIC 很可能失败；境内会议（腾讯会议、钉钉）及其它国内 UDP 仍走直连。请切换到支持 UDP 的节点，或把 UDP 路由改回 "direct"——那会让 WebRTC 和 QUIC 再次读到你的真实公网地址。</translation>
+    </message>
+</context>
+<context>
     <name>TunSettingsPageWidget</name>
     <message>
         <source>Enable TUN mode (requires admin privileges)</source>
@@ -4144,6 +4171,18 @@ This setting still controls the fallback when the whole group fails.</source>
     <message>
         <source>These entries are not valid CIDRs and will be ignored:</source>
         <translation>以下条目不是有效的 CIDR，将被忽略：</translation>
+    </message>
+    <message>
+        <source>UDP bypasses the proxy: WebRTC and QUIC use your real public address, so a site can read your actual location even while TUN is on. Choose "rule" unless the node cannot relay UDP.</source>
+        <translation>UDP 绕过代理：WebRTC 与 QUIC 会使用你的真实公网地址，即使开启了 TUN，站点也能读出你的实际位置。除非节点无法转发 UDP，否则请选择 "rule"。</translation>
+    </message>
+    <message>
+        <source>UDP follows the routing rules. This is the only policy that keeps your real address private while TUN is enabled.</source>
+        <translation>UDP 跟随路由规则。这是 TUN 开启时唯一能保护你真实地址不被暴露的策略。</translation>
+    </message>
+    <message>
+        <source>UDP other than DNS is blocked: voice calls, games and QUIC will fail.</source>
+        <translation>除 DNS 外的 UDP 将被阻断：语音通话、游戏和 QUIC 会失败。</translation>
     </message>
 </context>
 <context>

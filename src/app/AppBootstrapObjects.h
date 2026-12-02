@@ -46,6 +46,7 @@ class SubscriptionWorkflowCoordinator;
 class SystemProxyCoordinator;
 class TrayController;
 class TunModeCoordinator;
+class UdpRelayDiagnosisCoordinator;
 class TunRuntimeService;
 class IAutoRunService;
 class ISystemProxyService;
@@ -132,4 +133,9 @@ struct AppBootstrapObjects {
     // Appended last, after autoSwitchCoordinator: it borrows nothing but the main window as
     // parent, and AppBootstrap drives its lifecycle from syncStatusIndicators().
     std::unique_ptr<ProxyGroupStatusPoller> proxyGroupStatusPoller;
+    // Appended last: it is parented to mainWindow and borrows the config through AppBootstrap
+    // lambdas, so it has to be destroyed before both. Constructed in
+    // AppBootstrapMainWindowWiring (wireMainWindow), the phase that owns the session signals it
+    // hangs off.
+    std::unique_ptr<UdpRelayDiagnosisCoordinator> udpRelayDiagnosisCoordinator;
 };

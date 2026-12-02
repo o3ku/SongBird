@@ -95,9 +95,9 @@ private slots:
     void generateClientConfigsUsesDirectIcmpRoutingForNativeSingBoxCore();
     void generateClientConfigsUsesRejectIcmpRoutingForNativeSingBoxCore();
     void generateClientConfigsIgnoresInvalidIcmpRoutingForNativeSingBoxCore();
-    void generateClientConfigsUsesDirectUdpRoutingForNativeSingBoxCore();
+    void generateClientConfigsUsesDirectUdpRoutingWhenConfiguredForNativeSingBoxCore();
     void generateClientConfigsIgnoresRuleUdpRoutingForNativeSingBoxCore();
-    void generateClientConfigsKeepsDefaultTunUdpRuleBeforeUserRoutingRules();
+    void generateClientConfigsKeepsDirectUdpRuleBeforeUserRoutingRules();
     void generateClientConfigsOmitsTunRouteExcludeAddressByDefault();
     void generateClientConfigsWritesSingBoxTunRouteExcludeAddress();
     void generateClientConfigsWritesTunRouteExcludeAddressInXrayTunSidecar();
@@ -2152,9 +2152,12 @@ void ClientConfigWriterTests::generateClientConfigsIgnoresInvalidIcmpRoutingForN
     QVERIFY(!foundIcmpRule);
 }
 
-void ClientConfigWriterTests::generateClientConfigsUsesDirectUdpRoutingForNativeSingBoxCore()
+void ClientConfigWriterTests::generateClientConfigsUsesDirectUdpRoutingWhenConfiguredForNativeSingBoxCore()
 {
     Config config = baseConfig();
+    // "direct" is no longer the default: TUN mode with UDP pinned to direct leaked the real
+    // public address through WebRTC and QUIC, so the policy has to be asked for now.
+    config.tun().tunModeItem.udpRouting = QStringLiteral("direct");
     VmessItem server = baseServer();
     server.coreType = CoreType::SingBox;
 
@@ -2307,9 +2310,10 @@ void ClientConfigWriterTests::generateClientConfigsSkipsTunRouteExcludeAddressWi
         QStringLiteral("route-exclude-address")));
 }
 
-void ClientConfigWriterTests::generateClientConfigsKeepsDefaultTunUdpRuleBeforeUserRoutingRules()
+void ClientConfigWriterTests::generateClientConfigsKeepsDirectUdpRuleBeforeUserRoutingRules()
 {
     Config config = baseConfig();
+    config.tun().tunModeItem.udpRouting = QStringLiteral("direct");
     config.collection().customRoutingItems = {
         createRoutingItem({
             createRoutingRule(

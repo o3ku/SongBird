@@ -43,7 +43,7 @@ inline TunModeItem normalizedTunModeItem(TunModeItem item)
 
     item.udpRouting = item.udpRouting.trimmed();
     if (item.udpRouting.isEmpty()) {
-        item.udpRouting = QStringLiteral("direct");
+        item.udpRouting = QStringLiteral("rule");
     }
 
     item.routeExcludeAddress = TunRouteExclusion::normalizedCidrList(item.routeExcludeAddress);

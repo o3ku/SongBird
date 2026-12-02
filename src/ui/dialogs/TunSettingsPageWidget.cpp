@@ -1,7 +1,9 @@
 #include "ui/dialogs/TunSettingsPageWidget.h"
 
 #include <QCheckBox>
+#include <QColor>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QFontMetrics>
 #include <QFormLayout>
 #include <QLabel>
@@ -26,6 +28,30 @@ QStringList tunRoutingPolicyOptions()
 }
 
 } // namespace
+
+QString TunSettingsPageWidget::udpRoutingHintText(const QString& policy)
+{
+    const QString normalized = policy.trimmed().toLower();
+    // One literal per sentence, on one line: the localization guard matches a translated call
+    // around a single string, and a sentence split across adjacent literals reads to it as
+    // three untranslated fragments. The translator sees the same sentence either way.
+    if (normalized == QLatin1String("direct")) {
+        return QCoreApplication::translate(
+            "TunSettingsPageWidget",
+            "UDP bypasses the proxy: WebRTC and QUIC use your real public address, so a site can read your actual location even while TUN is on. Choose \"rule\" unless the node cannot relay UDP.");
+    }
+    if (normalized == QLatin1String("rule")) {
+        return QCoreApplication::translate(
+            "TunSettingsPageWidget",
+            "UDP follows the routing rules. This is the only policy that keeps your real address private while TUN is enabled.");
+    }
+    if (normalized == QLatin1String("drop") || normalized == QLatin1String("unreachable")) {
+        return QCoreApplication::translate(
+            "TunSettingsPageWidget",
+            "UDP other than DNS is blocked: voice calls, games and QUIC will fail.");
+    }
+    return QString();
+}
 
 TunSettingsPageWidget::TunSettingsPageWidget(QWidget* parent)
     : QWidget(parent)
@@ -161,6 +187,10 @@ void TunSettingsPageWidget::setupUi()
     tunLayout->addRow(tr("Stack"), tunStackCombo_);
     tunLayout->addRow(tr("ICMP Routing"), tunIcmpRoutingCombo_);
     tunLayout->addRow(tr("UDP Routing"), tunUdpRoutingCombo_);
+    tunUdpRoutingHint_ = new QLabel(this);
+    tunUdpRoutingHint_->setObjectName(QStringLiteral("settingsTunUdpRoutingHint"));
+    tunUdpRoutingHint_->setWordWrap(true);
+    tunLayout->setWidget(tunLayout->rowCount(), QFormLayout::SpanningRole, tunUdpRoutingHint_);
 
     connect(tunEnableCheck_, &QCheckBox::toggled, this, [this](bool enabled) {
         updateFieldState();
@@ -172,6 +202,10 @@ void TunSettingsPageWidget::setupUi()
     connect(tunRouteExcludeEdit_, &QPlainTextEdit::textChanged, this, [this]() {
         refreshRouteExcludeWarning();
     });
+    connect(tunUdpRoutingCombo_, &QComboBox::currentTextChanged, this, [this](const QString&) {
+        updateUdpRoutingHint();
+    });
+    updateUdpRoutingHint();
 }
 
 void TunSettingsPageWidget::refreshRouteExcludeWarning()
@@ -217,6 +251,9 @@ void TunSettingsPageWidget::updateFieldState()
     if (tunUdpRoutingCombo_ != nullptr) {
         tunUdpRoutingCombo_->setEnabled(tunEnabled);
     }
+    if (tunUdpRoutingHint_ != nullptr) {
+        tunUdpRoutingHint_->setVisible(tunEnabled && !tunUdpRoutingHint_->text().isEmpty());
+    }
     const bool routeExcludeEnabled =
         tunEnabled && tunAutoRouteCheck_ != nullptr && tunAutoRouteCheck_->isChecked();
     for (QWidget* widget : {static_cast<QWidget*>(tunRouteExcludeLabel_),
@@ -226,4 +263,27 @@ void TunSettingsPageWidget::updateFieldState()
             widget->setEnabled(routeExcludeEnabled);
         }
     }
+}
+
+void TunSettingsPageWidget::updateUdpRoutingHint()
+{
+    if (tunUdpRoutingHint_ == nullptr || tunUdpRoutingCombo_ == nullptr) {
+        return;
+    }
+
+    const QString policy = tunUdpRoutingCombo_->currentText().trimmed();
+    tunUdpRoutingHint_->setText(udpRoutingHintText(policy));
+
+    // The leaking policy is the one that must not read as an ordinary footnote. Colours come
+    // from AppTheme (the palette owns every literal) and are re-applied on each change, so a
+    // theme switch that rebuilds the dialog lands on the right one.
+    const bool leaks = policy.compare(QLatin1String("direct"), Qt::CaseInsensitive) == 0;
+    QPalette hintPalette = tunUdpRoutingHint_->palette();
+    hintPalette.setColor(
+        QPalette::WindowText,
+        QColor(leaks ? AppTheme::warningColor() : AppTheme::mutedTextColor()));
+    tunUdpRoutingHint_->setPalette(hintPalette);
+
+    const bool tunEnabled = tunEnableCheck_ != nullptr && tunEnableCheck_->isChecked();
+    tunUdpRoutingHint_->setVisible(tunEnabled && !tunUdpRoutingHint_->text().isEmpty());
 }

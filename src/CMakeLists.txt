@@ -417,6 +417,11 @@ set(SONGBIRD_SOURCES
     app/SettingsWorkflowCoordinator.cpp
     app/AutoSwitchGroupLogic.h
     app/SubscriptionAutoUpdateLogic.h
+    app/UdpRelayDiagnosisLogic.h
+    app/UdpRelayProbe.h
+    app/UdpRelayProbe.cpp
+    app/UdpRelayDiagnosisCoordinator.h
+    app/UdpRelayDiagnosisCoordinator.cpp
     app/AutoSwitchCoordinator.h
     app/AutoSwitchCoordinator.cpp
     app/SpeedTestCoordinator.h

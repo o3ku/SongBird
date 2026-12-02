@@ -73,6 +73,7 @@
 #include "app/SubscriptionAutoUpdateLogic.h"
 #include "app/SystemProxyCoordinator.h"
 #include "app/TunModeCoordinator.h"
+#include "app/UdpRelayDiagnosisCoordinator.h"
 #include "appcore/TunRuntimeState.h"
 #include "appcore/TunRuntimeService.h"
 #include "common/ServerDisplayName.h"

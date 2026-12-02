@@ -16,6 +16,7 @@
 #include "app/ServerEditorCoordinator.h"
 #include "app/SpeedTestCoordinator.h"
 #include "app/SubscriptionWorkflowCoordinator.h"
+#include "app/UdpRelayDiagnosisCoordinator.h"
 #include "common/DialogUtils.h"
 #include "common/LogSeverity.h"
 #include "common/OperationResult.h"
@@ -155,6 +156,38 @@ void AppBootstrap::wireProxySessionSignals()
                              objects_->defaultServerSwitchCoordinator->resumePendingActivationSwitch();
                          }
                          autoSwitchWithinGroupOnFailure();
+                     });
+    // UDP relay diagnosis. TUN mode plus UDP Routing = "rule" is a promise that UDP leaves
+    // through the node; this asks that promise once per session and says something once when the
+    // node cannot keep it. It never changes the setting: falling back to "direct" would trade a
+    // visible failure for an invisible address leak, which is the exact trade this exists to
+    // refuse.
+    objects_->udpRelayDiagnosisCoordinator = std::make_unique<UdpRelayDiagnosisCoordinator>(
+        UdpRelayDiagnosisCoordinator::Dependencies{
+            [this]() { return config_.tun().tunModeItem.enableTun; },
+            [this]() { return config_.tun().tunModeItem.udpRouting; },
+            [this](const QString& title, const QString& message) {
+                if (objects_->userFeedback != nullptr) {
+                    objects_->userFeedback->showTrayMessage(title, message, false, 15000);
+                }
+            },
+            [this](const QString& message, bool warning) {
+                appendResult(
+                    OperationResult::ok(message),
+                    warning ? LogSeverity::Warning : LogSeverity::Info);
+            }},
+        objects_->mainWindow.get());
+    QObject::connect(objects_->proxySession.get(), &ProxySession::activated,
+                     objects_->udpRelayDiagnosisCoordinator.get(), [this]() {
+                         if (objects_->udpRelayDiagnosisCoordinator != nullptr) {
+                             objects_->udpRelayDiagnosisCoordinator->noteSessionActivated();
+                         }
+                     });
+    QObject::connect(objects_->proxySession.get(), &ProxySession::stopped,
+                     objects_->udpRelayDiagnosisCoordinator.get(), [this]() {
+                         if (objects_->udpRelayDiagnosisCoordinator != nullptr) {
+                             objects_->udpRelayDiagnosisCoordinator->noteSessionStopped();
+                         }
                      });
     QObject::connect(objects_->proxySession.get(), &ProxySession::activated,
                      objects_->mainWindow.get(), [this]() {

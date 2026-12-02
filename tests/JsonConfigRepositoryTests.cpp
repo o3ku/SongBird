@@ -199,7 +199,6 @@ QJsonObject makeCanonicalRoot()
     tunModeItem.insert(QStringLiteral("mtu"), 1400);
     tunModeItem.insert(QStringLiteral("enableIPv6Address"), true);
     tunModeItem.insert(QStringLiteral("icmpRouting"), QStringLiteral("direct"));
-    tunModeItem.insert(QStringLiteral("udpRouting"), QStringLiteral("rule"));
     tunModeItem.insert(QStringLiteral("enableLegacyProtect"), true);
 
     QJsonObject serverObject;
@@ -322,6 +321,8 @@ class JsonConfigRepositoryTests : public QObject {
 private slots:
     void loadMissingFileBuildsDefaultSongBirdConfig();
     void loadReadsCanonicalSongBirdStructure();
+    void loadReadsLegacyConfigWithoutUdpRoutingAsRule();
+    void loadKeepsExplicitDirectUdpRouting();
     void loadTreatsMissingServerConfigTypeAsVmess();
     void loadTrojanUsesTlsWhenSecurityIsMissing();
     void loadTrojanUsesTlsWhenSecurityIsEmpty();
@@ -401,7 +402,9 @@ void JsonConfigRepositoryTests::loadMissingFileBuildsDefaultSongBirdConfig()
     QVERIFY(!config.dns().defaultAllowInsecure);
     QVERIFY(!config.ui().mainProxyEnabled);
     QCOMPARE(config.tun().tunModeItem.icmpRouting, QStringLiteral("rule"));
-    QCOMPARE(config.tun().tunModeItem.udpRouting, QStringLiteral("direct"));
+    // "rule", not "direct": TUN mode with UDP pinned to direct leaked the real public address
+    // through WebRTC and QUIC, so the compatibility default was the wrong default.
+    QCOMPARE(config.tun().tunModeItem.udpRouting, QStringLiteral("rule"));
     QVERIFY(!config.tun().tunModeItem.enableIPv6Address);
     QVERIFY(config.policy().coreTypeItems.size() > 0);
     QVERIFY(RoutingProfiles::routingItems(config.collection()).size() >= 3);
@@ -513,6 +516,47 @@ void JsonConfigRepositoryTests::loadReadsCanonicalSongBirdStructure()
     QCOMPARE(config.policy().coreTypeItems.size(), 1);
     QCOMPARE(config.policy().coreTypeItems.constFirst().configType, static_cast<int>(ConfigType::Trojan));
     QCOMPARE(config.policy().coreTypeItems.constFirst().coreType, static_cast<int>(CoreType::SingBox));
+}
+
+// The UDP routing key is only written when it is not the default, so every file written before
+// the default changed has no such key at all. Reading it as "rule" is the deliberate flip that
+// closes the WebRTC/QUIC leak; this test is the one that says the flip was intended rather than
+// an oversight.
+void JsonConfigRepositoryTests::loadReadsLegacyConfigWithoutUdpRoutingAsRule()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    QJsonObject root = makeCanonicalRoot();
+    QJsonObject tun = root.value(QStringLiteral("tunModeItem")).toObject();
+    tun.remove(QStringLiteral("udpRouting"));
+    QVERIFY(!tun.contains(QStringLiteral("udpRouting")));
+    root.insert(QStringLiteral("tunModeItem"), tun);
+
+    const QString configPath = makeConfigPath(tempDir);
+    QVERIFY(writeJsonFile(configPath, root));
+
+    JsonConfigRepository repository(configPath);
+    const Config config = repository.load();
+    QCOMPARE(config.tun().tunModeItem.udpRouting, QStringLiteral("rule"));
+}
+
+void JsonConfigRepositoryTests::loadKeepsExplicitDirectUdpRouting()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    QJsonObject root = makeCanonicalRoot();
+    QJsonObject tun = root.value(QStringLiteral("tunModeItem")).toObject();
+    tun.insert(QStringLiteral("udpRouting"), QStringLiteral("direct"));
+    root.insert(QStringLiteral("tunModeItem"), tun);
+
+    const QString configPath = makeConfigPath(tempDir);
+    QVERIFY(writeJsonFile(configPath, root));
+
+    JsonConfigRepository repository(configPath);
+    const Config config = repository.load();
+    QCOMPARE(config.tun().tunModeItem.udpRouting, QStringLiteral("direct"));
 }
 
 void JsonConfigRepositoryTests::loadTreatsMissingServerConfigTypeAsVmess()
@@ -1146,7 +1190,7 @@ void JsonConfigRepositoryTests::saveWritesCanonicalSongBirdStructure()
     config.tun().tunModeItem.mtu = 1500;
     config.tun().tunModeItem.enableIPv6Address = true;
     config.tun().tunModeItem.icmpRouting = QStringLiteral("direct");
-    config.tun().tunModeItem.udpRouting = QStringLiteral("rule");
+    config.tun().tunModeItem.udpRouting = QStringLiteral("direct");
     config.tun().tunModeItem.enableLegacyProtect = true;
     config.tun().tunModeItem.routeExcludeAddress = QStringList{
         QStringLiteral("192.168.0.0/16"),
@@ -1224,7 +1268,8 @@ void JsonConfigRepositoryTests::saveWritesCanonicalSongBirdStructure()
     QCOMPARE(savedDefaults.value(QStringLiteral("ieProxyExceptions")).toString(), QStringLiteral("localhost;127.*"));
 
     const QJsonObject savedTunModeItem = savedRoot.value(QStringLiteral("tunModeItem")).toObject();
-    QCOMPARE(savedTunModeItem.value(QStringLiteral("udpRouting")).toString(), QStringLiteral("rule"));
+    // "direct" is the one value the writer still emits: "rule" is the default and writes no key.
+    QCOMPARE(savedTunModeItem.value(QStringLiteral("udpRouting")).toString(), QStringLiteral("direct"));
     // Only valid CIDRs are persisted; an empty list writes no key at all.
     QCOMPARE(savedTunModeItem.value(QStringLiteral("routeExcludeAddress")).toArray(),
              QJsonArray{QStringLiteral("192.168.0.0/16")});

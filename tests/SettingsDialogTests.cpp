@@ -619,6 +619,7 @@ void SettingsDialogTests::tunSettingsRoundTripsConfig()
     auto* ipv6Check = dialog.findChild<QCheckBox*>(QStringLiteral("settingsTunEnableIPv6AddressCheck"));
     auto* icmpCombo = dialog.findChild<QComboBox*>(QStringLiteral("settingsTunIcmpRoutingCombo"));
     auto* udpCombo = dialog.findChild<QComboBox*>(QStringLiteral("settingsTunUdpRoutingCombo"));
+    auto* udpHint = dialog.findChild<QLabel*>(QStringLiteral("settingsTunUdpRoutingHint"));
     QVERIFY(enableCheck != nullptr);
     QVERIFY(autoRouteCheck != nullptr);
     QVERIFY(strictRouteCheck != nullptr);
@@ -627,15 +628,24 @@ void SettingsDialogTests::tunSettingsRoundTripsConfig()
     QVERIFY(ipv6Check != nullptr);
     QVERIFY(icmpCombo != nullptr);
     QVERIFY(udpCombo != nullptr);
+    QVERIFY(udpHint != nullptr);
     QVERIFY(enableCheck->isChecked());
     QVERIFY(autoRouteCheck->isEnabled());
     QCOMPARE(mtuSpin->value(), 1400);
     QCOMPARE(stackCombo->currentText(), QStringLiteral("gvisor"));
 
+    // "direct" is the policy that hands the real public address to WebRTC and QUIC, so the row
+    // has to say out loud what it means -- a user who never hears about the leak cannot weigh it.
+    QCOMPARE(udpCombo->currentText(), QStringLiteral("direct"));
+    QVERIFY(!udpHint->text().isEmpty());
+    QVERIFY(udpHint->text().contains(QStringLiteral("WebRTC")));
+
     mtuSpin->setValue(1500);
     stackCombo->setCurrentText(QStringLiteral("mixed"));
     icmpCombo->setCurrentText(QStringLiteral("udp"));
     udpCombo->setCurrentText(QStringLiteral("rule"));
+    QVERIFY(!udpHint->text().isEmpty());
+    QVERIFY(!udpHint->text().contains(QStringLiteral("WebRTC")));
     strictRouteCheck->setChecked(true);
     ipv6Check->setChecked(false);
 
