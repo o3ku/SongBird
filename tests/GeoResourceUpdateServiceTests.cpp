@@ -6,6 +6,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QThread>
+
+#include "services/GeoResourceDownload.h"
 
 #include <algorithm>
 
@@ -42,6 +47,7 @@ private slots:
     void updateRefusesGeoFileWhenReleaseMetadataIsUnavailable();
     void updateRefusesGeoFileOnChecksumMismatch();
     void updateReportsWarningWhenDigestComesFromAMirror();
+    void downloadCancelsDuringNetworkWait();
 };
 
 void GeoResourceUpdateServiceTests::updateReportsProgressAndWritesGeoFile()
@@ -327,6 +333,32 @@ void GeoResourceUpdateServiceTests::updateReportsWarningWhenDigestComesFromAMirr
     QVERIFY(result.message.contains(QStringLiteral("mirror")));
 }
 
+void GeoResourceUpdateServiceTests::downloadCancelsDuringNetworkWait()
+{
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    OperationResult result;
+    const quint16 port = server.serverPort();
+    QThread* worker = QThread::create([&]() {
+        QByteArray content;
+        result = GeoResourceDownload::downloadBytes(
+            QUrl(QStringLiteral("http://127.0.0.1:%1/geo.dat").arg(port)),
+            QStringLiteral("geo.dat"), &content, {}, {});
+    });
+    worker->start();
+    QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingConnections(), 5000);
+    QTcpSocket* socket = server.nextPendingConnection();
+    QVERIFY(socket != nullptr);
+    worker->requestInterruption();
+    const bool stopped = worker->wait(5000);
+    if (!stopped) {
+        socket->disconnectFromHost();
+        worker->wait(35000);
+    }
+    delete worker;
+    QVERIFY(stopped);
+    QVERIFY(result.cancelled);
+}
 QTEST_MAIN(GeoResourceUpdateServiceTests)
 
 #include "GeoResourceUpdateServiceTests.moc"

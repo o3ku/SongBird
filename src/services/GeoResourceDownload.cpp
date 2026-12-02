@@ -13,6 +13,7 @@
 #include "common/DataSizeFormatter.h"
 #include "common/GitHubMirrorHelper.h"
 #include "common/UserAgent.h"
+#include "services/ServiceTimeouts.h"
 
 namespace {
 
@@ -57,7 +58,7 @@ OperationResult GeoResourceDownload::downloadBytes(
         // at shutdown so we stop trying additional mirrors when the app is exiting.
         QThread* const currentThread = QThread::currentThread();
         if (currentThread != nullptr && currentThread->isInterruptionRequested()) {
-            return OperationResult::fail(lastError.isEmpty()
+            return OperationResult::cancel(lastError.isEmpty()
                 ? QCoreApplication::translate("GeoResourceUpdateService", "Geo update cancelled by shutdown.")
                 : lastError);
         }
@@ -90,8 +91,11 @@ OperationResult GeoResourceDownload::downloadBytes(
         request.setHeader(QNetworkRequest::UserAgentHeader, fallbackUserAgent());
 
         bool timedOut = false;
+        bool cancelled = false;
         QEventLoop loop;
         QTimer timeoutTimer;
+        QTimer cancellationTimer;
+        cancellationTimer.setInterval(ServiceTimeouts::kCancellationPollIntervalMs);
         timeoutTimer.setSingleShot(true);
 
         QNetworkReply* reply = manager.get(request);
@@ -143,9 +147,23 @@ OperationResult GeoResourceDownload::downloadBytes(
             reply->abort();
             loop.quit();
         });
+        QObject::connect(&cancellationTimer, &QTimer::timeout, &loop, [&]() {
+            if (QThread::currentThread()->isInterruptionRequested()) {
+                cancelled = true;
+                reply->abort();
+                loop.quit();
+            }
+        });
+        cancellationTimer.start();
         timeoutTimer.start(kGeoDownloadTimeoutMs);
         loop.exec();
         timeoutTimer.stop();
+        cancellationTimer.stop();
+        if (cancelled || QThread::currentThread()->isInterruptionRequested()) {
+            reply->abort();
+            return OperationResult::cancel(
+                QCoreApplication::translate("GeoResourceUpdateService", "Geo update cancelled by shutdown."));
+        }
 
         const int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (timedOut) {
