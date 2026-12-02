@@ -178,7 +178,11 @@ function Remove-CppComments {
     return $builder.ToString()
 }
 
-$files = @(Get-ChildItem -LiteralPath $sourcePath -Recurse -File -Include *.cpp, *.h -ErrorAction SilentlyContinue)
+# -Include only filters when the path itself is a wildcard, so it was silently ignored here:
+# every .svg and .manifest under src/ was scanned for download URLs. Filter on the
+# extension instead, which is what the py implementation does.
+$files = @(Get-ChildItem -LiteralPath $sourcePath -Recurse -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Extension -eq '.cpp' -or $_.Extension -eq '.h' })
 if ($files.Count -eq 0) {
     Stop-CheckWithError "No C++ sources under '$SourceRoot'; refusing to report a pass on an empty scan."
 }
