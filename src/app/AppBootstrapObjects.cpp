@@ -34,6 +34,7 @@
 #include "app/SubscriptionWorkflowCoordinator.h"
 #include "app/SystemProxyCoordinator.h"
 #include "app/TunModeCoordinator.h"
+#include "app/NetworkCheckCoordinator.h"
 #include "app/UdpRelayDiagnosisCoordinator.h"
 #include "appcore/TunRuntimeService.h"
 #include "common/LogFileWriter.h"

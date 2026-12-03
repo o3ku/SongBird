@@ -48,6 +48,9 @@ ALLOWED_EXACT_HOSTS = frozenset(
         "detectportal.firefox.com",
         "www.msftconnecttest.com",
         "www.google.com",
+        # Network check (NetworkCheckCoordinator): the trace endpoint answers "what address do you
+        # see" as key=value lines, which is the one thing this program can parse without a schema.
+        "www.cloudflare.com",
         # Exit-location lookups (OutboundLocationProbeService).
         "ifconfig.co",
         "ip-api.com",

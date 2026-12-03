@@ -61,6 +61,10 @@ set(SONGBIRD_SHARED_SOURCES
     common/LogSeverity.h
     common/LogSeverity.cpp
     common/LocalInboundPorts.h
+    common/NetworkCheckParsing.h
+    common/NetworkCheckPolicy.h
+    common/NetworkCheckReport.h
+    common/NetworkCheckText.h
     common/LocalPortConflictCheck.h
     common/LocalPortOption.h
     common/TunRouteExclusion.h
@@ -422,6 +426,8 @@ set(SONGBIRD_SOURCES
     app/UdpRelayProbe.cpp
     app/UdpRelayDiagnosisCoordinator.h
     app/UdpRelayDiagnosisCoordinator.cpp
+    app/NetworkCheckCoordinator.h
+    app/NetworkCheckCoordinator.cpp
     app/AutoSwitchCoordinator.h
     app/AutoSwitchCoordinator.cpp
     app/SpeedTestCoordinator.h
@@ -488,6 +494,8 @@ set(SONGBIRD_SOURCES
     ui/dialogs/SubscriptionSettingsPageWidget.cpp
     ui/dialogs/SettingsDialog.h
     ui/dialogs/SettingsDialog.cpp
+    ui/dialogs/NetworkCheckDialog.h
+    ui/dialogs/NetworkCheckDialog.cpp
     ui/dialogs/TunSettingsPageWidget.h
     ui/dialogs/TunSettingsPageWidget.cpp
     ui/dialogs/UwpLoopbackDialog.h

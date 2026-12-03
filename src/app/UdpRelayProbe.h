@@ -32,6 +32,10 @@ public:
 
     struct Result {
         bool answered = false;
+        // The address the STUN server saw as the sender, when the answer carried one. This is the
+        // fact the leak check is built on: equal to the proxy exit means UDP is inside the tunnel,
+        // equal to the direct baseline means it is not.
+        QString mappedIp;
         int latencyMs = 0;
         // The endpoint that answered, or the last one tried when none did.
         QString endpoint;
@@ -47,6 +51,9 @@ public:
     static QByteArray buildBindingRequest(const QByteArray& transactionId);
     // True when `datagram` is a binding success response that echoes `transactionId`.
     static bool isBindingSuccess(const QByteArray& datagram, const QByteArray& transactionId);
+    // The IPv4 address from the XOR-MAPPED-ADDRESS attribute (RFC 5389), or an empty string when
+    // the answer carries none. Any other attribute is skipped rather than guessed at.
+    static QString mappedIpv4(const QByteArray& datagram);
 
     explicit UdpRelayProbe(QObject* parent = nullptr);
     UdpRelayProbe(QList<Endpoint> endpoints, QObject* parent = nullptr);
@@ -74,6 +81,7 @@ private:
     QByteArray transactionId_;
     int endpointIndex_ = 0;
     QString pendingLabel_;
+    QString answeredMappedIp_;
     int endpointTimeoutMs_ = kEndpointTimeoutMs;
     bool running_ = false;
 };

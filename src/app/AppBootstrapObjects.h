@@ -46,6 +46,7 @@ class SubscriptionWorkflowCoordinator;
 class SystemProxyCoordinator;
 class TrayController;
 class TunModeCoordinator;
+class NetworkCheckCoordinator;
 class UdpRelayDiagnosisCoordinator;
 class TunRuntimeService;
 class IAutoRunService;
@@ -138,4 +139,7 @@ struct AppBootstrapObjects {
     // AppBootstrapMainWindowWiring (wireMainWindow), the phase that owns the session signals it
     // hangs off.
     std::unique_ptr<UdpRelayDiagnosisCoordinator> udpRelayDiagnosisCoordinator;
+    // Parented to mainWindow (so it dies with the window) and appended last for the same reason
+    // as the two above it: it borrows the config through AppBootstrap lambdas.
+    std::unique_ptr<NetworkCheckCoordinator> networkCheckCoordinator;
 };

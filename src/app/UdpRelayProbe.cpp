@@ -83,6 +83,46 @@ bool UdpRelayProbe::isBindingSuccess(const QByteArray& datagram, const QByteArra
     return datagram.mid(8, kTransactionIdBytes) == transactionId.left(kTransactionIdBytes);
 }
 
+QString UdpRelayProbe::mappedIpv4(const QByteArray& datagram)
+{
+    if (datagram.size() < kStunHeaderBytes) {
+        return {};
+    }
+    int offset = kStunHeaderBytes;
+    while (offset + 4 <= datagram.size()) {
+        const quint16 attributeType =
+            (static_cast<quint16>(static_cast<quint8>(datagram.at(offset))) << 8)
+            | static_cast<quint8>(datagram.at(offset + 1));
+        const int attributeLength =
+            (static_cast<int>(static_cast<quint8>(datagram.at(offset + 2))) << 8)
+            | static_cast<int>(static_cast<quint8>(datagram.at(offset + 3)));
+        const int valueOffset = offset + 4;
+        if (attributeLength < 0 || valueOffset + attributeLength > datagram.size()) {
+            return {};
+        }
+
+        // XOR-MAPPED-ADDRESS: 0 reserved, 1 family, 2 XOR'd port, then the XOR'd address. The XOR
+        // key is the magic cookie, which is what keeps a middlebox from rewriting the answer.
+        constexpr quint16 kXorMappedAddress = 0x0020;
+        if (attributeType == kXorMappedAddress && attributeLength >= 8) {
+            const quint8 family = static_cast<quint8>(datagram.at(valueOffset + 1));
+            if (family != 0x01) {
+                return {};
+            }
+            static const quint8 cookie[4] = {0x21, 0x12, 0xA4, 0x42};
+            QStringList parts;
+            for (int index = 0; index < 4; ++index) {
+                parts.append(QString::number(static_cast<quint8>(datagram.at(valueOffset + 4 + index)) ^ cookie[index]));
+            }
+            return parts.join(QLatin1Char('.'));
+        }
+
+        // Attributes are padded to a four-byte boundary.
+        offset = valueOffset + attributeLength + ((4 - (attributeLength % 4)) % 4);
+    }
+    return {};
+}
+
 UdpRelayProbe::UdpRelayProbe(QObject* parent)
     : UdpRelayProbe(defaultEndpoints(), parent)
 {
@@ -110,6 +150,7 @@ UdpRelayProbe::UdpRelayProbe(QList<Endpoint> endpoints, QObject* parent)
             }
             datagram.truncate(static_cast<int>(received));
             if (isBindingSuccess(datagram, transactionId_)) {
+                answeredMappedIp_ = mappedIpv4(datagram);
                 finish(true, QString());
                 return;
             }
@@ -195,6 +236,7 @@ void UdpRelayProbe::finish(bool answered, const QString& error)
 
     Result result;
     result.answered = answered;
+    result.mappedIp = answered ? answeredMappedIp_ : QString();
     result.latencyMs = static_cast<int>(elapsed_.elapsed());
     result.endpoint = pendingLabel_;
     result.error = answered ? QString() : error;

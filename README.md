@@ -51,6 +51,7 @@ Download the build for your platform from the [latest release](https://github.co
 - On first launch, when no core is found anywhere, SongBird offers to download one.
 - Toggle the **Windows** or **macOS** system proxy, start at login, run from the tray, and start hidden.
 - **TUN mode** (with per-subnet route exclusion) and UWP loopback exemptions on Windows.
+- **Network check** (Help → Network Check) measures the proxy exit, the direct baseline, the address your UDP leaves as, and the subnet your DNS resolver advertises — then says which of those implies a leak and which cannot be judged. It never changes a setting.
 - Configure routing rules and DNS behaviour: separate remote, direct and bootstrap DNS servers (including DNS-over-HTTPS endpoints), domain strategy for direct and proxied traffic, a hosts table, and expected direct IPs.
 - Single-instance handling, and an elevation prompt where a feature needs it.
 

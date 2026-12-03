@@ -160,6 +160,9 @@ signals:
     void aboutRequested();
     void shortcutsRequested();
     void checkAppUpdateRequested();
+    // The Help menu's network check. The window only asks; AppBootstrap owns the probes and the
+    // report, so `ui/` never includes a service.
+    void networkCheckRequested();
     void downloadAppUpdateRequested();
     void uwpLoopbackRequested();
     void retryCoreStartupRequested();
@@ -308,6 +311,7 @@ private:
     QAction* aboutAction_ = nullptr;
     QAction* shortcutsAction_ = nullptr;
     QAction* checkAppUpdateAction_ = nullptr;
+    QAction* networkCheckAction_ = nullptr;
     QAction* uwpLoopbackAction_ = nullptr;
     QAction* proxyToggleAction_ = nullptr;
     QAction* tunToggleAction_ = nullptr;

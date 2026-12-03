@@ -856,6 +856,23 @@ songbird_add_qt_test(songbird_udp_relay_diagnosis_tests udp-relay-diagnosis
         Qt${QT_VERSION_MAJOR}::Network
 )
 
+# The network check's brain: the two wire parsers and the verdict table. Pure headers, so this
+# target needs nothing but Qt Test -- the probes themselves are not unit-testable by design.
+set(SONGBIRD_NETWORK_CHECK_TEST_SOURCES
+    NetworkCheckTests.cpp
+    ../src/common/NetworkCheckParsing.h
+    ../src/common/NetworkCheckPolicy.h
+    ../src/common/NetworkCheckReport.h
+    ../src/common/NetworkCheckText.h
+)
+
+songbird_add_qt_test(songbird_network_check_tests network-check
+    SOURCES
+        ${SONGBIRD_NETWORK_CHECK_TEST_SOURCES}
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+)
+
 set(SONGBIRD_SUBSCRIPTION_AUTO_UPDATE_TEST_SOURCES
     SubscriptionAutoUpdateLogicTests.cpp
     ../src/app/SubscriptionAutoUpdateLogic.h

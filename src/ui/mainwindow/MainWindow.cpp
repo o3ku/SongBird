@@ -947,6 +947,7 @@ void MainWindow::createToolbarActions()
     aboutAction_ = actions.aboutAction;
     shortcutsAction_ = actions.shortcutsAction;
     checkAppUpdateAction_ = actions.checkAppUpdateAction;
+    networkCheckAction_ = actions.networkCheckAction;
     uwpLoopbackAction_ = actions.uwpLoopbackAction;
     proxyToggleAction_ = actions.proxyToggleAction;
     tunToggleAction_ = actions.tunToggleAction;
@@ -984,6 +985,7 @@ void MainWindow::createToolbarMenus(QToolBar* toolBar, QMenu*& helpMenu)
     helpMenu->setObjectName(QStringLiteral("helpMenu"));
     helpMenu->addAction(aboutAction_);
     helpMenu->addAction(shortcutsAction_);
+    helpMenu->addAction(networkCheckAction_);
     helpMenu->addAction(checkAppUpdateAction_);
     helpMenu->addSeparator();
     // The loopback exemption is a Windows-only concept, and there is no IUwpLoopbackService
@@ -1428,6 +1430,7 @@ void MainWindow::setupHelpActionConnections()
     connect(aboutAction_, &QAction::triggered, this, &MainWindow::aboutRequested);
     connect(shortcutsAction_, &QAction::triggered, this, &MainWindow::shortcutsRequested);
     connect(checkAppUpdateAction_, &QAction::triggered, this, &MainWindow::checkAppUpdateRequested);
+    connect(networkCheckAction_, &QAction::triggered, this, &MainWindow::networkCheckRequested);
     connect(uwpLoopbackAction_, &QAction::triggered, this, &MainWindow::uwpLoopbackRequested);
 }
 

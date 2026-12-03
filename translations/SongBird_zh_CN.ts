@@ -1007,6 +1007,10 @@ Open the package now? It will mount in Finder — drag SongBird to Applications 
         <source>No core executable was installed. Use Settings &gt; Core to download one later.</source>
         <translation>尚未安装内核可执行文件。可稍后通过「设置 &gt; 内核」下载。</translation>
     </message>
+    <message>
+        <source>Starting the check...</source>
+        <translation>正在开始检查……</translation>
+    </message>
 </context>
 <context>
     <name>AppPlatform</name>
@@ -2412,6 +2416,10 @@ The running core will be stopped before installation if needed.</source>
     <message>
         <source>Reorder Subscriptions...</source>
         <translation>重新排序订阅...</translation>
+    </message>
+    <message>
+        <source>Network Check</source>
+        <translation>网络检查</translation>
     </message>
 </context>
 <context>
@@ -4533,6 +4541,251 @@ Fix the reason above, then import again. The log panel below has the full report
     <message>
         <source>Update the current subscription</source>
         <translation>更新当前订阅</translation>
+    </message>
+</context>
+<context>
+    <name>NetworkCheckCoordinator</name>
+    <message>
+        <source>Asking what the resolver tells the authorities…</source>
+        <translation>正在询问解析器对外声明了什么……</translation>
+    </message>
+    <message>
+        <source>Measuring the UDP exit…</source>
+        <translation>正在测量 UDP 出口……</translation>
+    </message>
+    <message>
+        <source>Measuring the direct baseline…</source>
+        <translation>正在测量直连基线……</translation>
+    </message>
+    <message>
+        <source>Measuring the proxy exit…</source>
+        <translation>正在测量代理出口……</translation>
+    </message>
+    <message>
+        <source>The trace answer carried no address.</source>
+        <translation>trace 应答里没有地址。</translation>
+    </message>
+    <message>
+        <source>The whoami answer carried neither an address nor a subnet.</source>
+        <translation>whoami 应答里既没有地址也没有网段。</translation>
+    </message>
+</context>
+<context>
+    <name>NetworkCheckDialog</name>
+    <message>
+        <source>%1 edge</source>
+        <translation>%1 边缘节点</translation>
+    </message>
+    <message>
+        <source>%1, %2 ms</source>
+        <translation>%1，%2 毫秒</translation>
+    </message>
+    <message>
+        <source>Channel</source>
+        <translation>通道</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Copy report</source>
+        <translation>复制报告</translation>
+    </message>
+    <message>
+        <source>DNS declaration</source>
+        <translation>DNS 声明</translation>
+    </message>
+    <message>
+        <source>Direct baseline</source>
+        <translation>直连基线</translation>
+    </message>
+    <message>
+        <source>Finished. Compare the three addresses below; findings list what they imply.</source>
+        <translation>已完成。对比下面三个地址；结论列出它们意味着什么。</translation>
+    </message>
+    <message>
+        <source>Measured</source>
+        <translation>实测</translation>
+    </message>
+    <message>
+        <source>Network Check</source>
+        <translation>网络检查</translation>
+    </message>
+    <message>
+        <source>Not run yet.</source>
+        <translation>尚未运行。</translation>
+    </message>
+    <message>
+        <source>Note</source>
+        <translation>说明</translation>
+    </message>
+    <message>
+        <source>Proxy exit</source>
+        <translation>代理出口</translation>
+    </message>
+    <message>
+        <source>Resolver %1</source>
+        <translation>解析器 %1</translation>
+    </message>
+    <message>
+        <source>Run again</source>
+        <translation>重新检查</translation>
+    </message>
+    <message>
+        <source>This machine, no proxy</source>
+        <translation>本机，未设代理</translation>
+    </message>
+    <message>
+        <source>UDP exit</source>
+        <translation>UDP 出口</translation>
+    </message>
+</context>
+<context>
+    <name>NetworkCheckPolicy</name>
+    <message>
+        <source>Browsers with their own proxy settings, UWP apps, games and almost all UDP traffic are not controlled.</source>
+        <translation>自带代理设置的浏览器、UWP 应用、游戏以及几乎所有 UDP 流量都不受控。</translation>
+    </message>
+    <message>
+        <source>DNS advertises %1</source>
+        <translation>DNS 对外声明 %1</translation>
+    </message>
+    <message>
+        <source>DNS advertises the proxy subnet</source>
+        <translation>DNS 声明的是代理网段</translation>
+    </message>
+    <message>
+        <source>DNS tells authoritative servers the real subnet</source>
+        <translation>DNS 把真实网段告诉了权威服务器</translation>
+    </message>
+    <message>
+        <source>Either the host process is not excluded from the tunnel (the process-name rule did not match), or nothing is proxied at all. Read every result below as "direct = proxy".</source>
+        <translation>要么宿主进程没有被排除在隧道之外（进程名规则未命中），要么根本没有走代理。下面的结果请按“直连 = 代理”理解。</translation>
+    </message>
+    <message>
+        <source>Every probe failed; that is not evidence of no leak.</source>
+        <translation>所有探测都失败；这不能当作“没有泄露”的证据。</translation>
+    </message>
+    <message>
+        <source>Found %1. Without a TUN IPv6 address, IPv6 traffic bypasses the tunnel. Enable IPv6 in the TUN settings, or disable IPv6 on this machine.</source>
+        <translation>检测到 %1。未启用 TUN 的 IPv6 地址时，IPv6 流量会绕过隧道。请在 TUN 设置里启用 IPv6，或在本机关闭 IPv6。</translation>
+    </message>
+    <message>
+        <source>Make sure TUN carries IPv6 and covers the v6 routes: %1</source>
+        <translation>确认 TUN 已启用 IPv6 并覆盖 v6 路由：%1</translation>
+    </message>
+    <message>
+        <source>No address was measured</source>
+        <translation>没有测量到任何地址</translation>
+    </message>
+    <message>
+        <source>Non-DNS UDP follows the direct rules, so WebRTC and QUIC use the real public address. Setting the TUN UDP Routing to rule closes this channel.</source>
+        <translation>非 DNS 的 UDP 按直连规则出网，WebRTC 与 QUIC 会使用真实公网地址。把 TUN 的 UDP 路由改成 rule 可以关闭这条通道。</translation>
+    </message>
+    <message>
+        <source>STUN saw %1 as the sender, the same as the direct baseline and not the proxy exit %2. Browser WebRTC and QUIC can read that address.</source>
+        <translation>STUN 看到的发送方是 %1，与直连基线相同、而不是代理出口 %2。浏览器 WebRTC 与 QUIC 能读到这个地址。</translation>
+    </message>
+    <message>
+        <source>STUN saw %1; the proxy exit is %2 and the direct baseline is %3. A node with its own UDP egress address looks like this.</source>
+        <translation>STUN 看到 %1；代理出口是 %2，直连基线是 %3。节点拥有独立 UDP 出口地址时就是这个样子。</translation>
+    </message>
+    <message>
+        <source>STUN saw the proxy exit %1 (%2 ms via %3).</source>
+        <translation>STUN 看到的是代理出口 %1（经 %3，%2 毫秒）。</translation>
+    </message>
+    <message>
+        <source>TUN is off: only programs that honour the system proxy are proxied</source>
+        <translation>未启用 TUN：只有遵循系统代理的程序走代理</translation>
+    </message>
+    <message>
+        <source>That is a valid privacy choice; the cost is that voice calls, games and QUIC fail.</source>
+        <translation>这是合理的隐私选择；代价是语音通话、游戏和 QUIC 会失败。</translation>
+    </message>
+    <message>
+        <source>That is neither the direct baseline's /24 nor the proxy exit's; usually a public resolver's own transit network.</source>
+        <translation>既不是直连基线的 /24，也不是代理出口的 /24；通常是公共解析器自己的中转网段。</translation>
+    </message>
+    <message>
+        <source>The DNS declaration is unavailable</source>
+        <translation>取不到 DNS 声明</translation>
+    </message>
+    <message>
+        <source>The STUN probe failed: %1</source>
+        <translation>STUN 探测失败：%1</translation>
+    </message>
+    <message>
+        <source>The UDP exit matches neither known address</source>
+        <translation>UDP 出口与两个已知地址都不同</translation>
+    </message>
+    <message>
+        <source>The direct baseline equals the proxy exit; this check cannot judge anything</source>
+        <translation>直连基线与代理出口相同，本次检查无法判定</translation>
+    </message>
+    <message>
+        <source>The direct baseline is unavailable</source>
+        <translation>取不到直连基线</translation>
+    </message>
+    <message>
+        <source>The probe through the local inbound failed: %1</source>
+        <translation>经由本机入口的探测失败：%1</translation>
+    </message>
+    <message>
+        <source>The probe through the local inbound got no answer.</source>
+        <translation>经由本机入口的探测没有得到应答。</translation>
+    </message>
+    <message>
+        <source>The proxy exit is unavailable</source>
+        <translation>取不到代理出口</translation>
+    </message>
+    <message>
+        <source>The resolver advertises %1, the same /24 as the direct baseline; an authoritative server for a foreign domain can infer the city from that.</source>
+        <translation>解析器对外声明 %1，与直连基线同 /24；境外域名的权威服务器可以据此推断出城市。</translation>
+    </message>
+    <message>
+        <source>The resolver advertises %1, the same /24 as the proxy exit; the local subnet stays hidden.</source>
+        <translation>解析器对外声明 %1，与代理出口同 /24；本机网段没有暴露。</translation>
+    </message>
+    <message>
+        <source>The unproxied probe failed: %1</source>
+        <translation>未设代理的探测失败：%1</translation>
+    </message>
+    <message>
+        <source>The unproxied probe got no answer.</source>
+        <translation>未设代理的探测没有得到应答。</translation>
+    </message>
+    <message>
+        <source>This machine has global IPv6, but TUN only carries IPv4</source>
+        <translation>本机有全局 IPv6，但 TUN 只接管 IPv4</translation>
+    </message>
+    <message>
+        <source>This machine has global IPv6: %1</source>
+        <translation>本机有全局 IPv6：%1</translation>
+    </message>
+    <message>
+        <source>UDP did not answer: this node most likely cannot relay UDP</source>
+        <translation>UDP 没有应答：当前节点很可能不支持 UDP 转发</translation>
+    </message>
+    <message>
+        <source>UDP goes through the proxy too</source>
+        <translation>UDP 也走代理</translation>
+    </message>
+    <message>
+        <source>UDP leaves with the real public address</source>
+        <translation>UDP 以真实公网地址出网</translation>
+    </message>
+    <message>
+        <source>UDP routing is %1: non-DNS UDP is deliberately blocked</source>
+        <translation>UDP 路由为 %1：非 DNS 的 UDP 被主动阻断</translation>
+    </message>
+    <message>
+        <source>UDP routing is direct: UDP bypasses the proxy</source>
+        <translation>UDP 路由为 direct：UDP 绕过代理</translation>
+    </message>
+    <message>
+        <source>Voice and video calls to servers outside China, games and QUIC will fail; China-hosted UDP still goes direct.</source>
+        <translation>对境外服务器的语音/视频通话、游戏和 QUIC 会失败；境内目标的 UDP 仍然直连。</translation>
     </message>
 </context>
 </TS>

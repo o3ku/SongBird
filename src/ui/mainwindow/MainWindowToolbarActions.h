@@ -33,6 +33,7 @@ struct MainWindowToolbarActions {
     QAction* aboutAction = nullptr;
     QAction* shortcutsAction = nullptr;
     QAction* checkAppUpdateAction = nullptr;
+    QAction* networkCheckAction = nullptr;
     QAction* uwpLoopbackAction = nullptr;
     QAction* proxyToggleAction = nullptr;
     QAction* tunToggleAction = nullptr;

@@ -108,6 +108,12 @@ MainWindowToolbarActions createMainWindowToolbarActions(QObject* owner, bool qrP
         owner,
         trMainWindow("Check for Updates"),
         QStringLiteral("checkAppUpdateAction"));
+    // Sits next to "Check for Updates" on purpose: both answer "is what I am running what I
+    // think it is", one for the build and one for the network path.
+    actions.networkCheckAction = createAction(
+        owner,
+        trMainWindow("Network Check"),
+        QStringLiteral("networkCheckAction"));
     actions.uwpLoopbackAction = createAction(owner, trMainWindow("UWP Loopback"), QStringLiteral("uwpLoopbackAction"));
 
     actions.proxyToggleAction = createAction(owner, trMainWindow("START"), QStringLiteral("proxyToggleAction"));

@@ -10,6 +10,7 @@
 #include "appcore/BackgroundTaskCoordinator.h"
 #include "app/CoreUpdateCoordinator.h"
 #include "app/DefaultServerSwitchCoordinator.h"
+#include "app/NetworkCheckCoordinator.h"
 #include "app/GeoResourceUpdateCoordinator.h"
 #include "appcore/ProxySession.h"
 #include "app/ServerCollectionCoordinator.h"
@@ -25,7 +26,9 @@
 #include "domain/models/Config.h"
 #include "domain/models/CoreTypeItem.h"
 #include "domain/models/RuntimeState.h"
+#include "platform/ISystemProxyService.h"
 #include "runtime/CoreLaunchCompatDecision.h"
+#include "ui/dialogs/NetworkCheckDialog.h"
 #include "services/ProxyGroupStatusPoller.h"
 #include "services/RoutingService.h"
 #include "services/ServerService.h"
@@ -189,6 +192,57 @@ void AppBootstrap::wireProxySessionSignals()
                              objects_->udpRelayDiagnosisCoordinator->noteSessionStopped();
                          }
                      });
+
+    // Network check. A manual, on-demand report: it reads the config, measures four things and
+    // says what they imply. It never feeds computeProxyUiState() (the location probe owns that)
+    // and never changes a setting -- see NetworkCheckCoordinator's header for why.
+    objects_->networkCheckCoordinator = std::make_unique<NetworkCheckCoordinator>(
+        NetworkCheckCoordinator::Dependencies{
+            [this]() { return config_; },
+            [this]() {
+                return objects_->systemProxyService != nullptr
+                    && objects_->systemProxyService->isEnabled();
+            }},
+        objects_->mainWindow.get());
+    auto* networkCheckDialog = new NetworkCheckDialog(objects_->mainWindow.get());
+    QObject::connect(
+        objects_->mainWindow.get(),
+        &MainWindow::networkCheckRequested,
+        networkCheckDialog,
+        [this, networkCheckDialog]() {
+            if (objects_->networkCheckCoordinator == nullptr) {
+                return;
+            }
+            networkCheckDialog->show();
+            networkCheckDialog->raise();
+            networkCheckDialog->activateWindow();
+            networkCheckDialog->setRunning(
+                QCoreApplication::translate("AppBootstrap", "Starting the check..."));
+            objects_->networkCheckCoordinator->start();
+        });
+    QObject::connect(
+        networkCheckDialog,
+        &NetworkCheckDialog::runAgainRequested,
+        networkCheckDialog,
+        [this, networkCheckDialog]() {
+            if (objects_->networkCheckCoordinator == nullptr) {
+                return;
+            }
+            networkCheckDialog->setRunning(
+                QCoreApplication::translate("AppBootstrap", "Starting the check..."));
+            objects_->networkCheckCoordinator->start();
+        });
+    QObject::connect(
+        objects_->networkCheckCoordinator.get(),
+        &NetworkCheckCoordinator::progress,
+        networkCheckDialog,
+        &NetworkCheckDialog::setRunning);
+    QObject::connect(
+        objects_->networkCheckCoordinator.get(),
+        &NetworkCheckCoordinator::finished,
+        networkCheckDialog,
+        &NetworkCheckDialog::setReport);
+
     QObject::connect(objects_->proxySession.get(), &ProxySession::activated,
                      objects_->mainWindow.get(), [this]() {
                          setCurrentActivationPending_ = false;
