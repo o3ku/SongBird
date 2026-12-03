@@ -10,11 +10,15 @@
 
 class JsonConfigRepository final : public IConfigRepository {
 public:
-    explicit JsonConfigRepository(QString configPath);
+    // `stateDirectory` is the test seam for where the session state file lives: an empty value
+    // resolves to AppPaths::localDataDirectory(), the machine-local data directory. The primary
+    // config stays beside the executable; only the state file moves.
+    explicit JsonConfigRepository(QString configPath, QString stateDirectory = QString());
     // Test seam: a caller that owns a store (a fake in tests, a platform
     // store in production) passes it in; the default constructor builds the
     // platform store itself.
-    JsonConfigRepository(QString configPath, std::unique_ptr<const ISecretStore> secretStore);
+    JsonConfigRepository(QString configPath, std::unique_ptr<const ISecretStore> secretStore,
+                         QString stateDirectory = QString());
 
     Config load() override;
     bool save(const Config& config) override;
@@ -49,6 +53,10 @@ private:
     QString lastLoadWarning_;
     QString lastSaveError_;
     QString lastSecretStoreWarning_;
+    // Where the session state file lives. Empty at construction resolves to
+    // AppPaths::localDataDirectory(); tests pass a temporary directory here so
+    // session state never touches the real machine-local directory.
+    QString stateDirectory_;
     // Set by loadPrimaryConfig when legacy plaintext credentials were found
     // while a store is available: load() re-saves them protected.
     bool secretMigrationPending_ = false;

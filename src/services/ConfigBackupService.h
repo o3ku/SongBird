@@ -7,7 +7,10 @@
 
 class ConfigBackupService {
 public:
-    explicit ConfigBackupService(QString configPath);
+    // `stateDirectory` is the test seam for where the session state file lives: an empty value
+    // resolves to AppPaths::localDataDirectory(), the machine-local data directory. The primary
+    // config and its backups stay beside the executable; only the state file moves.
+    explicit ConfigBackupService(QString configPath, QString stateDirectory = QString());
 
     QString configPath() const;
     QString backupDirectoryPath() const;
@@ -22,4 +25,5 @@ private:
     static QString buildBackupFileName();
 
     QString configPath_;
+    QString stateDirectory_;
 };

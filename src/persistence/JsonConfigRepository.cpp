@@ -11,6 +11,7 @@
 #include <QJsonParseError>
 #include <QStringList>
 
+#include "common/AppPaths.h"
 #include "common/JsonFile.h"
 #include "common/LocalInboundPorts.h"
 #include "persistence/JsonConfigRootSerialization.h"
@@ -22,6 +23,7 @@
 // service's header does not include this header, so the include graph stays acyclic
 // (the service itself builds a repository only when writing a backup).
 #include "services/ConfigBackupService.h"
+#include "services/ConfigBackupStateDocument.h"
 
 #include <utility>
 
@@ -93,14 +95,17 @@ bool primaryConfigLogicallyUnchanged(
 
 } // namespace
 
-JsonConfigRepository::JsonConfigRepository(QString configPath)
-    : JsonConfigRepository(std::move(configPath), createSecretStore())
+JsonConfigRepository::JsonConfigRepository(QString configPath, QString stateDirectory)
+    : JsonConfigRepository(std::move(configPath), createSecretStore(), std::move(stateDirectory))
 {
 }
 
-JsonConfigRepository::JsonConfigRepository(QString configPath, std::unique_ptr<const ISecretStore> secretStore)
+JsonConfigRepository::JsonConfigRepository(QString configPath, std::unique_ptr<const ISecretStore> secretStore,
+                                           QString stateDirectory)
     : configPath_(std::move(configPath))
     , secretStore_(std::move(secretStore))
+    , stateDirectory_(stateDirectory.isEmpty() ? AppPaths::localDataDirectory()
+                                               : std::move(stateDirectory))
 {
 }
 
@@ -235,11 +240,10 @@ QString JsonConfigRepository::lastSecretStoreWarning() const
 
 QString JsonConfigRepository::stateConfigPath() const
 {
-    const QFileInfo fileInfo(configPath_);
-    const QString baseName = fileInfo.completeBaseName().trimmed().isEmpty()
-        ? QStringLiteral("songbird")
-        : fileInfo.completeBaseName();
-    return fileInfo.dir().filePath(QStringLiteral("%1.state.json").arg(baseName));
+    // One spelling of the state location, shared with ConfigBackupService: the state file keeps
+    // the primary's base name but lives in the machine-local data directory, not beside the
+    // primary, so a synced portable folder never carries session state.
+    return ConfigBackupStateDocument::stateConfigPathFor(configPath_, stateDirectory_);
 }
 
 Config JsonConfigRepository::loadPrimaryConfig()
@@ -329,7 +333,7 @@ QString JsonConfigRepository::restoreNewestUsableBackup()
         return left.lastModified() > right.lastModified();
     });
 
-    ConfigBackupService backupService(configPath_);
+    ConfigBackupService backupService(configPath_, stateDirectory_);
     for (const QFileInfo& backupFile : backupFiles) {
         if (backupService.restoreFromPath(backupFile.absoluteFilePath()).success) {
             return backupFile.absoluteFilePath();
