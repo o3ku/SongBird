@@ -3,11 +3,18 @@
 #include <QJsonObject>
 #include <QString>
 
+#include "common/AppPaths.h"
 #include "common/OperationResult.h"
 
 namespace ConfigBackupStateDocument {
 
-QString stateConfigPathFor(const QString& configPath);
+// The state file keeps the primary config's base name ("songbird.json" pairs with
+// "songbird.state.json") but lives in the machine-local data directory, not beside the primary,
+// so a synced portable folder never carries session state. `localDataDirectory` is the test seam:
+// production callers omit it. An empty directory falls back to the historical companion location
+// beside the primary, for platforms that cannot name a local data directory.
+QString stateConfigPathFor(const QString& configPath,
+                           const QString& localDataDirectory = AppPaths::localDataDirectory());
 QJsonObject readJsonObject(const QString& path);
 
 // Writes `root` to `path`. On failure the message names the file, the step that failed and

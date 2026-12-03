@@ -1154,6 +1154,15 @@ songbird_add_qt_test(songbird_config_backup_state_document_tests config-backup-s
         Qt${QT_VERSION_MAJOR}::Widgets
 )
 
+# Pins the portable-mode contract: runtime state lives in the machine-local data directory,
+# never beside the executable. AppPaths is header-only, so no production sources are listed.
+songbird_add_qt_test(songbird_app_paths_tests app-paths
+    SOURCES
+        AppPathsTests.cpp
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+)
+
 set(SONGBIRD_PROXY_AVAILABILITY_CHECK_TEST_SOURCES
     ProxyAvailabilityCheckServiceTests.cpp
 )

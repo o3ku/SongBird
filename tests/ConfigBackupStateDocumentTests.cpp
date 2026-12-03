@@ -1,30 +1,85 @@
 #include <QtTest>
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QTemporaryDir>
 
+#include "common/AppPaths.h"
 #include "services/ConfigBackupStateDocument.h"
 
 class ConfigBackupStateDocumentTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void initTestCase();
+    void cleanupTestCase();
     void stateConfigPathUsesPrimaryBaseName();
+    void stateConfigPathDefaultsToLocalDataDirectory();
+    void stateConfigPathFallsBackBesidePrimaryWithoutLocalDataDirectory();
     void mergeStateIntoPrimaryCopiesUiAndMatchingServerState();
     void extractStateFromMergedRootRemovesStateOnlyFields();
     void writeJsonObjectNamesTheFileAndTheStepThatFailed();
+
+private:
+    QString previousOrganization_;
+    QString previousApplication_;
 };
+
+void ConfigBackupStateDocumentTests::initTestCase()
+{
+    // The default state location is derived from the application name, so pin it: the tests must
+    // not depend on whatever the test runner happened to be named.
+    previousOrganization_ = QCoreApplication::organizationName();
+    previousApplication_ = QCoreApplication::applicationName();
+    QCoreApplication::setOrganizationName(QStringLiteral("SongBird"));
+    QCoreApplication::setApplicationName(QStringLiteral("SongBird"));
+}
+
+void ConfigBackupStateDocumentTests::cleanupTestCase()
+{
+    QCoreApplication::setOrganizationName(previousOrganization_);
+    QCoreApplication::setApplicationName(previousApplication_);
+}
 
 void ConfigBackupStateDocumentTests::stateConfigPathUsesPrimaryBaseName()
 {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
+    QTemporaryDir localData;
+    QVERIFY(localData.isValid());
 
     const QString configPath = QDir(directory.path()).filePath(QStringLiteral("songbird.json"));
     QCOMPARE(
-        ConfigBackupStateDocument::stateConfigPathFor(configPath),
+        ConfigBackupStateDocument::stateConfigPathFor(configPath, localData.path()),
+        QDir(localData.path()).filePath(QStringLiteral("songbird.state.json")));
+}
+
+void ConfigBackupStateDocumentTests::stateConfigPathDefaultsToLocalDataDirectory()
+{
+    // The default keeps session state out of a synced portable folder: the state file lives in
+    // the machine-local data directory, not beside the primary config.
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    const QString configPath = QDir(directory.path()).filePath(QStringLiteral("songbird.json"));
+    const QString statePath = ConfigBackupStateDocument::stateConfigPathFor(configPath);
+    QCOMPARE(statePath,
+             QDir(AppPaths::localDataDirectory()).filePath(QStringLiteral("songbird.state.json")));
+    QVERIFY(!statePath.startsWith(directory.path()));
+}
+
+void ConfigBackupStateDocumentTests::stateConfigPathFallsBackBesidePrimaryWithoutLocalDataDirectory()
+{
+    // A platform that cannot name a local data directory keeps the historical companion
+    // location beside the primary config, so session state is still written somewhere.
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    const QString configPath = QDir(directory.path()).filePath(QStringLiteral("songbird.json"));
+    QCOMPARE(
+        ConfigBackupStateDocument::stateConfigPathFor(configPath, QString()),
         QDir(directory.path()).filePath(QStringLiteral("songbird.state.json")));
 }
 

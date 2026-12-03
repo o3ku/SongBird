@@ -35,7 +35,7 @@ A shared `appcore/` class must not grow a seam that exists for one host only. Th
 
 ## Configuration Persistence
 
-`JsonConfigRepository`; primary config at runtime (e.g. `songbird.json`), state beside it as `<base>.state.json`. Primary data via `JsonConfigSerialization`; state-only data (UI state, `serverStates[].testResult`) via `JsonConfigStateSerialization`. No legacy names like `guiNConfig.json`.
+`JsonConfigRepository`; primary config at runtime (e.g. `songbird.json`), state as `<base>.state.json` in the machine-local data directory (`AppPaths::localDataDirectory()`), never beside the primary — a synced portable folder must not carry session state. Primary data via `JsonConfigSerialization`; state-only data (UI state, `serverStates[].testResult`) via `JsonConfigStateSerialization`. No legacy names like `guiNConfig.json`.
 
 ## Testing Guidelines
 

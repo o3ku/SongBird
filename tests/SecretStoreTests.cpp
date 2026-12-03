@@ -185,10 +185,12 @@ void SecretStoreTests::repositoryMigratesLegacyPlaintextSecretsOnLoad()
 {
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
+    QTemporaryDir stateDir;
+    QVERIFY(stateDir.isValid());
     const QString configPath = makeConfigPath(tempDir);
     QVERIFY(writeJsonFile(configPath, makeLegacyRoot()));
 
-    JsonConfigRepository repository(configPath, std::make_unique<FakeSecretStore>());
+    JsonConfigRepository repository(configPath, std::make_unique<FakeSecretStore>(), stateDir.path());
     const Config config = repository.load();
 
     QVERIFY(repository.lastLoadError().isEmpty());
@@ -211,10 +213,12 @@ void SecretStoreTests::repositoryKeepsPlaintextAndWarnsWhenNoStoreIsAvailable()
 {
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
+    QTemporaryDir stateDir;
+    QVERIFY(stateDir.isValid());
     const QString configPath = makeConfigPath(tempDir);
     QVERIFY(writeJsonFile(configPath, makeLegacyRoot()));
 
-    JsonConfigRepository repository(configPath, std::make_unique<NullSecretStore>());
+    JsonConfigRepository repository(configPath, std::make_unique<NullSecretStore>(), stateDir.path());
     const Config config = repository.load();
 
     QVERIFY(repository.lastLoadError().isEmpty());
@@ -232,6 +236,8 @@ void SecretStoreTests::repositoryWarnsAndKeepsPlaintextWhenProtectFails()
 {
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
+    QTemporaryDir stateDir;
+    QVERIFY(stateDir.isValid());
 
     Config config;
     VmessItem server;
@@ -242,7 +248,7 @@ void SecretStoreTests::repositoryWarnsAndKeepsPlaintextWhenProtectFails()
     server.id = QStringLiteral("secret-uuid");
     config.collection().servers.append(server);
 
-    JsonConfigRepository repository(makeConfigPath(tempDir), std::make_unique<FailingSecretStore>());
+    JsonConfigRepository repository(makeConfigPath(tempDir), std::make_unique<FailingSecretStore>(), stateDir.path());
     QVERIFY(repository.save(config));
 
     // The credential must not be dropped just because it could not be
@@ -256,6 +262,8 @@ void SecretStoreTests::repositoryIgnoresUndecryptableValuesAndWarns()
 {
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
+    QTemporaryDir stateDir;
+    QVERIFY(stateDir.isValid());
     const QString configPath = makeConfigPath(tempDir);
 
     QJsonObject root = makeLegacyRoot();
@@ -268,7 +276,7 @@ void SecretStoreTests::repositoryIgnoresUndecryptableValuesAndWarns()
     root.insert(QStringLiteral("servers"), servers);
     QVERIFY(writeJsonFile(configPath, root));
 
-    JsonConfigRepository repository(configPath, std::make_unique<FakeSecretStore>());
+    JsonConfigRepository repository(configPath, std::make_unique<FakeSecretStore>(), stateDir.path());
     const Config config = repository.load();
 
     QVERIFY(repository.lastLoadError().isEmpty());
@@ -284,10 +292,12 @@ void SecretStoreTests::repositoryDoesNotDoubleEncryptProtectedValues()
 {
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
+    QTemporaryDir stateDir;
+    QVERIFY(stateDir.isValid());
     const QString configPath = makeConfigPath(tempDir);
     QVERIFY(writeJsonFile(configPath, makeLegacyRoot()));
 
-    JsonConfigRepository repository(configPath, std::make_unique<FakeSecretStore>());
+    JsonConfigRepository repository(configPath, std::make_unique<FakeSecretStore>(), stateDir.path());
     const Config firstLoad = repository.load();
     QVERIFY(repository.lastLoadError().isEmpty());
 

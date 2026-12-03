@@ -13,6 +13,7 @@
 
 #include <utility>
 
+#include "common/AppPaths.h"
 #include "common/JsonFile.h"
 #include "persistence/JsonConfigRepository.h"
 #include "services/ConfigBackupStateDocument.h"
@@ -49,8 +50,10 @@ OperationResult pruneBackupDirectory(const QString& directoryPath)
 
 } // namespace
 
-ConfigBackupService::ConfigBackupService(QString configPath)
+ConfigBackupService::ConfigBackupService(QString configPath, QString stateDirectory)
     : configPath_(std::move(configPath))
+    , stateDirectory_(stateDirectory.isEmpty() ? AppPaths::localDataDirectory()
+                                               : std::move(stateDirectory))
 {
 }
 
@@ -131,7 +134,7 @@ OperationResult ConfigBackupService::restoreFromPath(const QString& backupPath) 
                 : QCoreApplication::translate("ConfigBackupService", "Failed to commit the restored configuration file."));
     }
 
-    const QString statePath = ConfigBackupStateDocument::stateConfigPathFor(configPath_);
+    const QString statePath = ConfigBackupStateDocument::stateConfigPathFor(configPath_, stateDirectory_);
     if (stateRoot.isEmpty()) {
         if (QFileInfo::exists(statePath) && !QFile::remove(statePath)) {
             return OperationResult::fail(QCoreApplication::translate("ConfigBackupService", "Failed to remove the restored UI/runtime state file."));
@@ -175,7 +178,7 @@ OperationResult ConfigBackupService::backupToPath(const QString& targetPath, con
         QJsonObject backupRoot = document.object();
         ConfigBackupStateDocument::mergeStateIntoPrimary(
             backupRoot,
-            ConfigBackupStateDocument::readJsonObject(ConfigBackupStateDocument::stateConfigPathFor(configPath_)));
+            ConfigBackupStateDocument::readJsonObject(ConfigBackupStateDocument::stateConfigPathFor(configPath_, stateDirectory_)));
         const OperationResult backupWritten = ConfigBackupStateDocument::writeJsonObject(targetPath, backupRoot);
         if (!backupWritten.success) {
             return OperationResult::fail(
@@ -192,7 +195,7 @@ OperationResult ConfigBackupService::backupToPath(const QString& targetPath, con
         QJsonObject backupRoot = ConfigBackupStateDocument::readJsonObject(targetPath);
         ConfigBackupStateDocument::mergeStateIntoPrimary(
             backupRoot,
-            ConfigBackupStateDocument::readJsonObject(ConfigBackupStateDocument::stateConfigPathFor(targetPath)));
+            ConfigBackupStateDocument::readJsonObject(ConfigBackupStateDocument::stateConfigPathFor(targetPath, stateDirectory_)));
         const OperationResult finalized = ConfigBackupStateDocument::writeJsonObject(targetPath, backupRoot);
         if (!finalized.success) {
             return OperationResult::fail(
@@ -200,7 +203,7 @@ OperationResult ConfigBackupService::backupToPath(const QString& targetPath, con
                     .arg(QCoreApplication::translate("ConfigBackupService", "Failed to finalize the backup file."),
                          finalized.message));
         }
-        const QString targetStatePath = ConfigBackupStateDocument::stateConfigPathFor(targetPath);
+        const QString targetStatePath = ConfigBackupStateDocument::stateConfigPathFor(targetPath, stateDirectory_);
         if (QFileInfo::exists(targetStatePath) && !QFile::remove(targetStatePath)) {
             return OperationResult::fail(QCoreApplication::translate("ConfigBackupService", "Failed to remove the temporary backup state file."));
         }

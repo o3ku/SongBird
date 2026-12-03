@@ -13,13 +13,20 @@
 
 #include "common/JsonFile.h"
 
-QString ConfigBackupStateDocument::stateConfigPathFor(const QString& configPath)
+QString ConfigBackupStateDocument::stateConfigPathFor(const QString& configPath,
+                                                      const QString& localDataDirectory)
 {
     const QFileInfo fileInfo(configPath);
     const QString baseName = fileInfo.completeBaseName().trimmed().isEmpty()
         ? QStringLiteral("songbird")
         : fileInfo.completeBaseName();
-    return fileInfo.dir().filePath(QStringLiteral("%1.state.json").arg(baseName));
+    const QString stateFileName = QStringLiteral("%1.state.json").arg(baseName);
+    if (localDataDirectory.trimmed().isEmpty()) {
+        // No machine-local directory on this platform: keep the historical companion location
+        // beside the primary config so session state is still written somewhere.
+        return fileInfo.dir().filePath(stateFileName);
+    }
+    return QDir(localDataDirectory).filePath(stateFileName);
 }
 
 QJsonObject ConfigBackupStateDocument::readJsonObject(const QString& path)
