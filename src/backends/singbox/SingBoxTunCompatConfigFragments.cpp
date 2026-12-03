@@ -1,5 +1,7 @@
 #include "backends/singbox/SingBoxTunCompatConfigFragments.h"
 
+#include <QCoreApplication>
+#include <QFileInfo>
 #include <QSet>
 
 #include "backends/singbox/SingBoxOutboundConfigFragments.h"
@@ -247,7 +249,19 @@ QStringList buildDnsProcessNames()
 
 QStringList buildDirectProcessNames()
 {
-    QStringList processNames{QStringLiteral("SongBird.exe")};
+    // The host process has to be excluded from the tunnel by name, and the name has to be its
+    // real one: the binary is `songbird.exe` from CMake on Windows and `songbird` elsewhere, and
+    // the historical spelling below is capitalised. A mismatch turns the rule into a no-op that
+    // nothing reports -- and the failure is invisible, because the connectivity probes then
+    // measure the tunnel while claiming to measure the machine.
+    QStringList processNames;
+    const QString applicationFilePath = QCoreApplication::applicationFilePath();
+    if (!applicationFilePath.isEmpty()) {
+        processNames.append(QFileInfo(applicationFilePath).fileName());
+    }
+    // Kept for a renamed or differently built binary; a name that matches nothing costs nothing.
+    processNames.append(QStringLiteral("SongBird.exe"));
+    processNames.removeDuplicates();
     processNames.append(buildDnsProcessNames());
     processNames.append(QStringLiteral("sing-box-client.exe"));
     processNames.append(QStringLiteral("sing-box.exe"));
