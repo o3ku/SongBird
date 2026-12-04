@@ -186,14 +186,27 @@ void appendProcessRules(QJsonArray& rules)
     dnsHijackRule.insert(QStringLiteral("process_name"), dnsProcessNames);
     rules.append(dnsHijackRule);
 
-    QJsonObject directProcessRule;
-    directProcessRule.insert(QStringLiteral("outbound"), QStringLiteral("direct"));
-    QJsonArray processNames;
-    for (const QString& processName : buildDirectProcessNames()) {
-        processNames.append(processName);
+    // Two rules, not one: the cores need the exemption on every network, the host application
+    // only on TCP. See buildHostProcessNames() for why the difference matters to the network
+    // check -- it sends its UDP probe from the host process.
+    QJsonArray coreProcessNames;
+    for (const QString& processName : buildCoreProcessNames()) {
+        coreProcessNames.append(processName);
     }
-    directProcessRule.insert(QStringLiteral("process_name"), processNames);
-    rules.append(directProcessRule);
+    QJsonObject coreProcessRule;
+    coreProcessRule.insert(QStringLiteral("outbound"), QStringLiteral("direct"));
+    coreProcessRule.insert(QStringLiteral("process_name"), coreProcessNames);
+    rules.append(coreProcessRule);
+
+    QJsonArray hostProcessNames;
+    for (const QString& processName : buildHostProcessNames()) {
+        hostProcessNames.append(processName);
+    }
+    QJsonObject hostProcessRule;
+    hostProcessRule.insert(QStringLiteral("outbound"), QStringLiteral("direct"));
+    hostProcessRule.insert(QStringLiteral("process_name"), hostProcessNames);
+    hostProcessRule.insert(QStringLiteral("network"), QJsonArray{QStringLiteral("tcp")});
+    rules.append(hostProcessRule);
 }
 
 void appendIcmpRouteRule(QJsonArray& rules, const TunModeItem& tun)
@@ -247,6 +260,27 @@ QStringList buildDnsProcessNames()
     return deduplicated;
 }
 
+QStringList buildCoreProcessNames()
+{
+    QStringList processNames = buildDnsProcessNames();
+    processNames.append(QStringLiteral("sing-box-client.exe"));
+    processNames.append(QStringLiteral("sing-box.exe"));
+    return processNames;
+}
+
+QStringList buildHostProcessNames()
+{
+    QStringList processNames;
+    const QString applicationFilePath = QCoreApplication::applicationFilePath();
+    if (!applicationFilePath.isEmpty()) {
+        processNames.append(QFileInfo(applicationFilePath).fileName());
+    }
+    // Kept for a renamed or differently built binary; a name that matches nothing costs nothing.
+    processNames.append(QStringLiteral("SongBird.exe"));
+    processNames.removeDuplicates();
+    return processNames;
+}
+
 QStringList buildDirectProcessNames()
 {
     // The host process has to be excluded from the tunnel by name, and the name has to be its
@@ -262,9 +296,8 @@ QStringList buildDirectProcessNames()
     // Kept for a renamed or differently built binary; a name that matches nothing costs nothing.
     processNames.append(QStringLiteral("SongBird.exe"));
     processNames.removeDuplicates();
-    processNames.append(buildDnsProcessNames());
-    processNames.append(QStringLiteral("sing-box-client.exe"));
-    processNames.append(QStringLiteral("sing-box.exe"));
+    processNames.append(buildCoreProcessNames());
+    processNames.removeDuplicates();
     return processNames;
 }
 

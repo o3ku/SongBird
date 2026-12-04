@@ -53,6 +53,11 @@ inline QString buildPlainTextReport(const NetworkCheckReport& report)
     }
     if (!report.udpEndpoint.isEmpty()) {
         lines.append(QStringLiteral("udp stun       : %1, %2 ms").arg(report.udpEndpoint).arg(report.udpLatencyMs));
+        // Said out loud because it decides how to read the line above: the probe leaves from this
+        // program's own socket, and the host process is exempt from the tunnel on TCP only -- so
+        // the address really is what any other program's UDP would leave as.
+        lines.append(QStringLiteral("udp probe      : this program's socket (host process is TCP-only "
+                                    "in the tunnel exclusion)"));
     }
     if (!report.udpError.isEmpty()) {
         lines.append(QStringLiteral("udp error      : %1").arg(report.udpError));

@@ -275,6 +275,19 @@ bool jsonArrayContainsString(const QJsonArray& array, const QString& value)
     return false;
 }
 
+// The direct-process rules come in pairs now (cores on every network, the host on TCP only), so a
+// test has to say which one it means.
+QJsonObject findRouteRuleByProcessName(const QJsonArray& rules, const QString& processName)
+{
+    for (const QJsonValue& value : rules) {
+        const QJsonObject object = value.toObject();
+        if (jsonArrayContainsString(object.value(QStringLiteral("process_name")).toArray(), processName)) {
+            return object;
+        }
+    }
+    return {};
+}
+
 bool ruleHasNetwork(const QJsonObject& rule, const QString& network)
 {
     return jsonArrayContainsString(rule.value(QStringLiteral("network")).toArray(), network);
@@ -1974,12 +1987,21 @@ void ClientConfigWriterTests::generateClientConfigsSplitsTunCompatDnsAndDirectPr
     QVERIFY(!jsonArrayContainsString(dnsProcessNames, QStringLiteral("sing-box.exe")));
     QVERIFY(!jsonArrayContainsString(dnsProcessNames, QStringLiteral("sing-box-client.exe")));
 
-    const QJsonObject directProcessRule = findRouteRuleByOutbound(rules, QStringLiteral("direct"));
-    const QJsonArray directProcessNames = directProcessRule.value(QStringLiteral("process_name")).toArray();
-    QVERIFY(jsonArrayContainsString(directProcessNames, QStringLiteral("SongBird.exe")));
-    QVERIFY(jsonArrayContainsString(directProcessNames, QStringLiteral("xray.exe")));
-    QVERIFY(jsonArrayContainsString(directProcessNames, QStringLiteral("sing-box-client.exe")));
-    QVERIFY(jsonArrayContainsString(directProcessNames, QStringLiteral("sing-box.exe")));
+    // Two direct-process rules: the cores keep the exemption on every network (their own UDP would
+    // loop back into the tunnel otherwise), the host application is TCP-only so the network check's
+    // UDP probe follows the routing rules like any other program's UDP does.
+    const QJsonObject coreProcessRule = findRouteRuleByProcessName(rules, QStringLiteral("sing-box.exe"));
+    const QJsonArray coreProcessNames = coreProcessRule.value(QStringLiteral("process_name")).toArray();
+    QVERIFY(jsonArrayContainsString(coreProcessNames, QStringLiteral("xray.exe")));
+    QVERIFY(jsonArrayContainsString(coreProcessNames, QStringLiteral("sing-box-client.exe")));
+    QVERIFY(!jsonArrayContainsString(coreProcessNames, QStringLiteral("SongBird.exe")));
+    QVERIFY(!coreProcessRule.contains(QStringLiteral("network")));
+
+    const QJsonObject hostProcessRule = findRouteRuleByProcessName(rules, QStringLiteral("SongBird.exe"));
+    const QJsonArray hostProcessNames = hostProcessRule.value(QStringLiteral("process_name")).toArray();
+    QVERIFY(jsonArrayContainsString(hostProcessNames, QStringLiteral("SongBird.exe")));
+    QVERIFY(!jsonArrayContainsString(hostProcessNames, QStringLiteral("sing-box.exe")));
+    QCOMPARE(hostProcessRule.value(QStringLiteral("network")).toArray(), QJsonArray{QStringLiteral("tcp")});
 }
 
 void ClientConfigWriterTests::generateClientConfigsAddsPrivateAddressDirectRuleForTunCompatRelay()
