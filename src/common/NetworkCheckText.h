@@ -47,6 +47,10 @@ inline QString buildPlainTextReport(const NetworkCheckReport& report)
         lines.append(QStringLiteral("direct error   : %1").arg(report.directError));
     }
     lines.append(QStringLiteral("udp exit       : %1").arg(addressOrDash(report.udpMappedIp)));
+    if (!report.udpMappedCountryCode.isEmpty()) {
+        lines.append(QStringLiteral("udp exit org   : %1 / %2")
+                         .arg(addressOrDash(report.udpMappedCountry), addressOrDash(report.udpMappedIsp)));
+    }
     if (!report.udpEndpoint.isEmpty()) {
         lines.append(QStringLiteral("udp stun       : %1, %2 ms").arg(report.udpEndpoint).arg(report.udpLatencyMs));
     }

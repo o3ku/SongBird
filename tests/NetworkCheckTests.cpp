@@ -52,6 +52,10 @@ private slots:
     void udpInsideTheProxyIsReportedAsOk();
     void udpEqualToTheDirectBaselineIsAWarning();
     void udpWithNoAnswerIsANoticeNotASuccess();
+    void udpThirdAddressInAnotherCountryIsAWarning();
+    void udpThirdAddressInTheProxyCountryIsANotice();
+    void udpThirdAddressWithNoCountryKeepsBothExplanations();
+    void strictRouteOffIsANotice();
     void directBaselineEqualToTheExitMakesTheCheckUnusable();
     void aMissingDirectBaselineIsUnknownNotOk();
     void directUdpPolicyIsAWarning();
@@ -136,7 +140,8 @@ void NetworkCheckTests::udpInsideTheProxyIsReportedAsOk()
     NetworkCheckReport report = baseReport();
     NetworkCheckPolicy::evaluate(report);
     QVERIFY(hasFinding(report, NetworkCheckSeverity::Ok, QStringLiteral("UDP goes through the proxy")));
-    QVERIFY(report.findings.size() == 1);
+    // baseReport has strict_route on, so the UDP verdict is the only finding.
+    QCOMPARE(report.findings.size(), 1);
 }
 
 void NetworkCheckTests::udpEqualToTheDirectBaselineIsAWarning()
@@ -156,6 +161,67 @@ void NetworkCheckTests::udpWithNoAnswerIsANoticeNotASuccess()
     // Silence is not evidence of safety: it must not read as Ok.
     QVERIFY(!hasFinding(report, NetworkCheckSeverity::Ok, QStringLiteral("UDP")));
     QVERIFY(hasFinding(report, NetworkCheckSeverity::Notice, QStringLiteral("cannot relay UDP")));
+}
+
+void NetworkCheckTests::udpThirdAddressInAnotherCountryIsAWarning()
+{
+    // The shape a real report had: a Los Angeles node, and UDP answering from Chengdu Unicom.
+    NetworkCheckReport report = baseReport();
+    report.proxyExitIp = QStringLiteral("84.75.216.15");
+    report.proxyExitCountry = QStringLiteral("US");
+    report.udpMappedIp = QStringLiteral("175.155.229.220");
+    report.udpMappedCountryCode = QStringLiteral("CN");
+    report.udpMappedCountry = QStringLiteral("China");
+    report.udpMappedIsp = QStringLiteral("China Unicom Sichuan Province Network");
+    NetworkCheckPolicy::evaluate(report);
+
+    QVERIFY(hasFinding(report, NetworkCheckSeverity::Warning, QStringLiteral("different country")));
+    QVERIFY(!hasFinding(report, NetworkCheckSeverity::Notice, QStringLiteral("neither known address")));
+}
+
+void NetworkCheckTests::udpThirdAddressInTheProxyCountryIsANotice()
+{
+    // Same country as the node: that is the "relays UDP from its own address" shape, not a leak.
+    NetworkCheckReport report = baseReport();
+    report.proxyExitCountry = QStringLiteral("US");
+    report.udpMappedIp = QStringLiteral("198.51.100.9");
+    report.udpMappedCountryCode = QStringLiteral("US");
+    report.udpMappedCountry = QStringLiteral("United States");
+    report.udpMappedIsp = QStringLiteral("Example Hosting");
+    NetworkCheckPolicy::evaluate(report);
+
+    QVERIFY(hasFinding(report, NetworkCheckSeverity::Notice, QStringLiteral("third address")));
+    QVERIFY(!hasFinding(report, NetworkCheckSeverity::Warning, QStringLiteral("different country")));
+}
+
+void NetworkCheckTests::udpThirdAddressWithNoCountryKeepsBothExplanations()
+{
+    // A failed geo lookup must not turn into a verdict: both explanations stay, plus the test that
+    // separates them.
+    NetworkCheckReport report = baseReport();
+    report.proxyExitIp = QStringLiteral("84.75.216.15");
+    report.proxyExitCountry = QStringLiteral("US");
+    report.udpMappedIp = QStringLiteral("175.155.229.220");
+    NetworkCheckPolicy::evaluate(report);
+
+    QVERIFY(hasFinding(report, NetworkCheckSeverity::Notice, QStringLiteral("neither known address")));
+    bool mentionsDrop = false;
+    for (const NetworkCheckFinding& finding : report.findings) {
+        if (finding.detail.contains(QStringLiteral("Routing to drop"))) {
+            mentionsDrop = true;
+        }
+    }
+    QVERIFY(mentionsDrop);
+    QVERIFY(!hasFinding(report, NetworkCheckSeverity::Warning, QStringLiteral("different country")));
+}
+
+void NetworkCheckTests::strictRouteOffIsANotice()
+{
+    NetworkCheckReport report = baseReport();
+    report.autoRoute = true;
+    report.strictRoute = false;
+    NetworkCheckPolicy::evaluate(report);
+    QVERIFY(hasFinding(report, NetworkCheckSeverity::Notice, QStringLiteral("strict route is off")));
 }
 
 void NetworkCheckTests::directBaselineEqualToTheExitMakesTheCheckUnusable()

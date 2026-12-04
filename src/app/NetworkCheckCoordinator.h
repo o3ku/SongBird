@@ -56,6 +56,10 @@ private:
     void measureDirect();
     void measureProxyExit(const QString& directError);
     void measureUdp();
+    // Only when the STUN answer is an address that is neither of the two known ones: whose
+    // address it is decides whether the finding is a leak or a node quirk.
+    void measureUdpGeo();
+    bool udpGeoLookupWanted() const;
     void measureDns();
     void fetchTrace(bool throughProxy, const std::function<void(const NetworkCheckReport&)>& done);
     void finish();

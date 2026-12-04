@@ -5,6 +5,8 @@
 #include <QCoreApplication>
 #include <QDnsLookup>
 #include <QHostAddress>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QNetworkInterface>
 #include <QNetworkProxy>
@@ -34,6 +36,15 @@ QUrl traceUrl()
 QString dnsWhoamiName()
 {
     return QStringLiteral("whoami.ds.akahelp.net");
+}
+
+// Whose address a third UDP exit is. `ip-api.com` is already on the mirror allowlist (the
+// exit-location probe has used it since before this check existed), and the query is made through
+// the proxy so the service learns the node's address rather than this machine's.
+QUrl geoLookupUrl(const QString& address)
+{
+    return QUrl(QStringLiteral("http://ip-api.com/json/%1?fields=status,message,country,countryCode,isp")
+                    .arg(address));
 }
 
 QStringList globalIpv6Addresses()
@@ -212,10 +223,61 @@ void NetworkCheckCoordinator::measureUdp()
             report_.udpEndpoint = result.endpoint;
             report_.udpLatencyMs = result.latencyMs;
             report_.udpError = result.error;
+            if (udpGeoLookupWanted()) {
+                measureUdpGeo();
+                return;
+            }
             measureDns();
         });
     }
     udpProbe_->start();
+}
+
+bool NetworkCheckCoordinator::udpGeoLookupWanted() const
+{
+    // Nothing to look up when there is no answer, when the answer is one of the two addresses
+    // already explained, or when the two are the same address (then "a third one" means nothing).
+    return !report_.udpMappedIp.isEmpty()
+        && report_.udpMappedIp != report_.proxyExitIp
+        && report_.udpMappedIp != report_.directIp
+        && report_.directIp != report_.proxyExitIp;
+}
+
+void NetworkCheckCoordinator::measureUdpGeo()
+{
+    emit progress(QCoreApplication::translate("NetworkCheckCoordinator", "Looking up whose address the UDP exit is…"));
+
+    const Config config = deps_.config ? deps_.config() : Config{};
+    const int port = LocalInboundPorts::locationProbePort(config);
+    network_->setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"), port));
+
+    QNetworkRequest request(geoLookupUrl(report_.udpMappedIp));
+    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+    request.setTransferTimeout(kRequestTimeoutMs);
+
+    QNetworkReply* reply = network_->get(request);
+    pendingReply_ = reply;
+    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+        reply->deleteLater();
+        if (pendingReply_ == reply) {
+            pendingReply_ = nullptr;
+        }
+        if (cancelled_) {
+            return;
+        }
+        // A failed lookup is not a finding: the verdict falls back to "a third address, two
+        // possible explanations" instead of guessing.
+        if (reply->error() == QNetworkReply::NoError) {
+            const QJsonObject object = QJsonDocument::fromJson(reply->readAll()).object();
+            if (object.value(QStringLiteral("status")).toString() == QLatin1String("success")) {
+                report_.udpMappedCountryCode =
+                    object.value(QStringLiteral("countryCode")).toString().trimmed().toUpper();
+                report_.udpMappedCountry = object.value(QStringLiteral("country")).toString().trimmed();
+                report_.udpMappedIsp = object.value(QStringLiteral("isp")).toString().trimmed();
+            }
+        }
+        measureDns();
+    });
 }
 
 void NetworkCheckCoordinator::measureDns()

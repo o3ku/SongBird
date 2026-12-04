@@ -128,14 +128,43 @@ inline void evaluate(NetworkCheckReport& report)
                     .arg(report.udpMappedIp)
                     .arg(report.udpLatencyMs)
                     .arg(report.udpEndpoint)));
+        } else if (!report.udpMappedCountryCode.isEmpty() && !report.proxyExitCountry.isEmpty()
+                   && report.udpMappedCountryCode.compare(report.proxyExitCountry, Qt::CaseInsensitive) != 0) {
+            // The decisive case: the answer came back claiming the sender sits in another country
+            // than the node. That is not a "this node relays UDP from elsewhere" quirk -- a node in
+            // one country does not answer from another one.
+            report.findings.append(makeFinding(
+                NetworkCheckSeverity::Warning,
+                QCoreApplication::translate("NetworkCheckPolicy", "UDP leaves from a different country than the proxy"),
+                QCoreApplication::translate(
+                    "NetworkCheckPolicy",
+                    "STUN saw %1 (%2, %3), while the proxy exits in %4 (%5). The datagram did not "
+                    "come back through the tunnel. Check the TUN UDP routing policy, and whether a "
+                    "second uplink or a carrier-grade NAT can carry UDP out.")
+                    .arg(report.udpMappedIp,
+                         report.udpMappedCountry,
+                         report.udpMappedIsp,
+                         report.proxyExitCountry,
+                         report.proxyExitIp)));
+        } else if (!report.udpMappedCountryCode.isEmpty()) {
+            report.findings.append(makeFinding(
+                NetworkCheckSeverity::Notice,
+                QCoreApplication::translate("NetworkCheckPolicy", "The UDP exit is a third address inside the proxy's country"),
+                QCoreApplication::translate(
+                    "NetworkCheckPolicy",
+                    "STUN saw %1 (%2, %3); the proxy exit is %4. A node that relays UDP from its own "
+                    "address looks like this.")
+                    .arg(report.udpMappedIp, report.udpMappedCountry, report.udpMappedIsp, report.proxyExitIp)));
         } else {
             report.findings.append(makeFinding(
                 NetworkCheckSeverity::Notice,
                 QCoreApplication::translate("NetworkCheckPolicy", "The UDP exit matches neither known address"),
                 QCoreApplication::translate(
                     "NetworkCheckPolicy",
-                    "STUN saw %1; the proxy exit is %2 and the direct baseline is %3. A node with its "
-                    "own UDP egress address looks like this.")
+                    "STUN saw %1; the proxy exit is %2 and the direct baseline is %3. Two explanations: "
+                    "the node relays UDP from a separate address, or the datagram left outside the "
+                    "tunnel. Set the TUN UDP Routing to drop and run the check again -- an answer that "
+                    "survives proves the second.")
                     .arg(report.udpMappedIp, report.proxyExitIp, report.directIp)));
         }
     } else if (policy == QLatin1String("direct")) {
@@ -166,6 +195,18 @@ inline void evaluate(NetworkCheckReport& report)
                 "NetworkCheckPolicy",
                 "Browsers with their own proxy settings, UWP apps, games and almost all UDP traffic "
                 "are not controlled.")));
+    }
+    if (report.tunEnabled && report.autoRoute && !report.strictRoute) {
+        // strict_route is what installs the rules that keep traffic from escaping the tunnel; with
+        // it off, a program that binds to an interface (or another user's traffic) can leave
+        // directly, and nothing reports it.
+        report.findings.append(makeFinding(
+            NetworkCheckSeverity::Notice,
+            QCoreApplication::translate("NetworkCheckPolicy", "TUN strict route is off"),
+            QCoreApplication::translate(
+                "NetworkCheckPolicy",
+                "Without it sing-box installs no rules that force traffic into the tunnel, so a "
+                "program that binds to an interface can leave directly.")));
     }
     if (!report.globalIpv6Addresses.isEmpty()) {
         const QString addresses = report.globalIpv6Addresses.join(QStringLiteral(", "));

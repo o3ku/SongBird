@@ -40,6 +40,13 @@ struct NetworkCheckReport {
 
     // --- UDP side: a STUN binding request sent from this machine ---
     QString udpMappedIp;
+    // Whose address that is, when it matches neither of the two above. A third address means
+    // nothing on its own -- a node with its own UDP relay looks exactly like a leak -- so the
+    // country is what separates "the node relays UDP from elsewhere" from "this datagram left
+    // outside the tunnel".
+    QString udpMappedCountryCode;
+    QString udpMappedCountry;
+    QString udpMappedIsp;
     QString udpEndpoint;
     int udpLatencyMs = 0;
     QString udpError;

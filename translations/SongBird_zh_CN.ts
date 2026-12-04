@@ -4569,6 +4569,10 @@ Fix the reason above, then import again. The log panel below has the full report
         <source>The whoami answer carried neither an address nor a subnet.</source>
         <translation>whoami 应答里既没有地址也没有网段。</translation>
     </message>
+    <message>
+        <source>Looking up whose address the UDP exit is…</source>
+        <translation>正在查询 UDP 出口属于谁……</translation>
+    </message>
 </context>
 <context>
     <name>NetworkCheckDialog</name>
@@ -4786,6 +4790,34 @@ Fix the reason above, then import again. The log panel below has the full report
     <message>
         <source>Voice and video calls to servers outside China, games and QUIC will fail; China-hosted UDP still goes direct.</source>
         <translation>对境外服务器的语音/视频通话、游戏和 QUIC 会失败；境内目标的 UDP 仍然直连。</translation>
+    </message>
+    <message>
+        <source>STUN saw %1 (%2, %3), while the proxy exits in %4 (%5). The datagram did not come back through the tunnel. Check the TUN UDP routing policy, and whether a second uplink or a carrier-grade NAT can carry UDP out.</source>
+        <translation>STUN 看到的发送方是 %1（%2，%3），而代理出口在 %4（%5）。这个报文没有从隧道回来。请检查 TUN 的 UDP 路由策略，并确认是否存在第二条上行线路或运营商级 NAT 能让 UDP 绕出去。</translation>
+    </message>
+    <message>
+        <source>STUN saw %1 (%2, %3); the proxy exit is %4. A node that relays UDP from its own address looks like this.</source>
+        <translation>STUN 看到 %1（%2，%3）；代理出口是 %4。节点用自己的地址转发 UDP 时就是这个样子。</translation>
+    </message>
+    <message>
+        <source>STUN saw %1; the proxy exit is %2 and the direct baseline is %3. Two explanations: the node relays UDP from a separate address, or the datagram left outside the tunnel. Set the TUN UDP Routing to drop and run the check again -- an answer that survives proves the second.</source>
+        <translation>STUN 看到 %1；代理出口是 %2，直连基线是 %3。两种可能：节点用独立地址转发 UDP，或这个报文压根没有进隧道。把 TUN 的 UDP 路由临时改成 drop 再跑一次——仍然有应答就证明是后者。</translation>
+    </message>
+    <message>
+        <source>TUN strict route is off</source>
+        <translation>TUN 严格路由未开启</translation>
+    </message>
+    <message>
+        <source>The UDP exit is a third address inside the proxy's country</source>
+        <translation>UDP 出口是第三个地址，但与代理出口同属一个国家</translation>
+    </message>
+    <message>
+        <source>UDP leaves from a different country than the proxy</source>
+        <translation>UDP 从与代理出口不同的国家出网</translation>
+    </message>
+    <message>
+        <source>Without it sing-box installs no rules that force traffic into the tunnel, so a program that binds to an interface can leave directly.</source>
+        <translation>未开启时 sing-box 不会安装强制流量进入隧道的规则，绑定网卡的程序可以直连出网。</translation>
     </message>
 </context>
 </TS>
