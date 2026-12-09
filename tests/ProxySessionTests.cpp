@@ -86,6 +86,7 @@ private slots:
     void aSpentRestartBudgetOnTheMainCoreAnnouncesOneEvent();
     void aSpentRestartBudgetOnTheAuxiliaryCoreAnnouncesOneEvent();
     void aSpentRestartBudgetOnTheAuxiliaryCoreForgetsOwnershipOnce();
+    void aSpentMainCoreRestartBudgetStopsTheTunSidecar();
     void theDeadCoreForgetNeverWritesToADestroyedSession();
 
     void healthWatchWarnsAfterTwoConsecutiveFailedProbes();
@@ -2289,6 +2290,34 @@ void ProxySessionTests::aSpentRestartBudgetOnTheAuxiliaryCoreForgetsOwnershipOnc
     }
     QCOMPARE(undoLines + undoFailedSpy.count(), 1);
     QVERIFY(!harness.session->isManagedProxyActive());
+}
+
+// When the main core burns its restart budget, the session is over -- but the
+// TUN sidecar it launched is not part of that exit, so without an explicit
+// stop it keeps intercepting traffic for a core that will never come back.
+// The sidecar is modelled as live here (running = true) rather than started
+// through a full Xray+TUN startup: the exit path under test does not consult
+// how the sidecar got there, only that it must be stopped.
+void ProxySessionTests::aSpentMainCoreRestartBudgetStopsTheTunSidecar()
+{
+    ProxySessionHarness harness;
+    harness.auxiliaryCore.running = true;
+    QSignalSpy stoppedSpy(harness.session.get(), &ProxySession::stopped);
+    QSignalSpy failedSpy(harness.session.get(), &ProxySession::failed);
+
+    for (int round = 1; round <= 5; ++round) {
+        harness.session->handleCoreExitedForTest(0, QProcess::CrashExit, false, false);
+    }
+
+    QCOMPARE(harness.auxiliaryCore.stopCount, 0);
+    QCOMPARE(failedSpy.count(), 0);
+
+    harness.session->handleCoreExitedForTest(0, QProcess::CrashExit, false, false);
+
+    QCOMPARE(harness.auxiliaryCore.stopCount, 1);
+    QVERIFY(!harness.auxiliaryCore.lastImmediate);
+    QCOMPARE(failedSpy.count(), 1);
+    QCOMPARE(stoppedSpy.count(), 0);
 }
 
 void ProxySessionTests::theDeadCoreForgetNeverWritesToADestroyedSession()

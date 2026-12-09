@@ -1734,6 +1734,11 @@ void ProxySession::handleCoreExited(int exitCode, int status, bool stopRequested
         // around to retry a write that failed.
         managedSystemProxyActive_ = false;
         clearProxyStateAfterStopped();
+        // The main core will never come back, so a TUN sidecar left running would
+        // keep intercepting traffic for a core that is gone. Only Xray declares a
+        // sidecar, so this is a no-op for the other cores -- and a no-op for the
+        // auxiliary's own budget, whose core already exited.
+        stopAuxiliaryCore(false);
         emit statusSyncRequested();
         emit failed(restartDecision.message);
         return;
