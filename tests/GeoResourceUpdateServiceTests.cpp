@@ -35,12 +35,41 @@ QByteArray releaseMetadataJson(const QString& assetName, const QString& digestHe
     return QJsonDocument(QJsonArray{release}).toJson(QJsonDocument::Compact);
 }
 
+// The asset list the live SagerNet/sing-geosite release actually publishes
+// (tag 20261205032744, checked 2026-12-09): the two databases and their checksum
+// files, and nothing else. No .srs file is published, which is the point: a rule-set
+// download can never find a checksum for its file in this list. Only the names are
+// asserted anywhere, so no digest values are invented here.
+QByteArray singGeositeReleaseMetadataJson()
+{
+    QJsonArray assets;
+    for (const QString& name : {
+             QStringLiteral("geosite.db"),
+             QStringLiteral("geosite-cn.db"),
+             QStringLiteral("geosite.db.sha256sum"),
+             QStringLiteral("geosite-cn.db.sha256sum"),
+         }) {
+        QJsonObject asset;
+        asset.insert(QStringLiteral("name"), name);
+        asset.insert(
+            QStringLiteral("browser_download_url"),
+            QStringLiteral("https://github.com/SagerNet/sing-geosite/releases/download/20261205032744/") + name);
+        assets.append(asset);
+    }
+    QJsonObject release;
+    release.insert(QStringLiteral("tag_name"), QStringLiteral("20261205032744"));
+    release.insert(QStringLiteral("prerelease"), false);
+    release.insert(QStringLiteral("draft"), false);
+    release.insert(QStringLiteral("assets"), assets);
+    return QJsonDocument(QJsonArray{release}).toJson(QJsonDocument::Compact);
+}
+
 class GeoResourceUpdateServiceTests : public QObject {
     Q_OBJECT
 
 private slots:
     void updateReportsProgressAndWritesGeoFile();
-    void updateSingBoxRuleSetWritesRuleSetFile();
+    void updateSingBoxRuleSetSucceedsWithWarningWhenReleasePublishesNoChecksum();
     void updateSingBoxRuleSetRejectsUnsupportedTag();
     void updateCoreGeoFileSavesUnderTheNameTheCoreReads();
     void updateCoreGeoFileRejectsAnIncompleteRequirement();
@@ -105,37 +134,51 @@ void GeoResourceUpdateServiceTests::updateReportsProgressAndWritesGeoFile()
         }));
 }
 
-void GeoResourceUpdateServiceTests::updateSingBoxRuleSetWritesRuleSetFile()
+void GeoResourceUpdateServiceTests::updateSingBoxRuleSetSucceedsWithWarningWhenReleasePublishesNoChecksum()
 {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
 
     QString requestedUrl;
+    QStringList progressMessages;
     GeoResourceUpdateService service(
         directory.path(),
         [&requestedUrl](const QUrl& url, QByteArray* content) {
             requestedUrl = url.toString();
             if (url.toString().contains(QStringLiteral("api.github.com"))) {
-                *content = releaseMetadataJson(
-                    QStringLiteral("geosite-google.srs"),
-                    // SHA-256 of "rule-set-payload".
-                    QStringLiteral("bd76240a216c52f7643892302821f7c4d4c8e1d82f78f6ef14cda232614668bc"));
+                // The real sing-geosite release list: no .srs asset exists to verify
+                // against, so the download must proceed unverified instead of refusing.
+                *content = singGeositeReleaseMetadataJson();
                 return OperationResult::ok();
             }
             *content = QByteArray("rule-set-payload");
             return OperationResult::ok();
+        },
+        [&progressMessages](const QString& message) {
+            progressMessages.append(message);
         });
 
-    const OperationResult result = service.updateSingBoxRuleSet(QStringLiteral("geosite-google"));
+    const OperationResult result = service.updateSingBoxRuleSet(QStringLiteral("geosite-cn"));
 
-    QVERIFY(result.success);
-    QVERIFY(requestedUrl.contains(QStringLiteral("SagerNet/sing-geosite/rule-set/geosite-google.srs")));
+    QVERIFY2(result.success, qPrintable(result.message));
+    QVERIFY(requestedUrl.contains(QStringLiteral("SagerNet/sing-geosite/rule-set/geosite-cn.srs")));
 
-    const QString ruleSetPath = QDir(directory.path()).filePath(QStringLiteral("rule-set/geosite-google.srs"));
+    const QString ruleSetPath = QDir(directory.path()).filePath(QStringLiteral("rule-set/geosite-cn.srs"));
     QVERIFY(QFile::exists(ruleSetPath));
     QFile file(ruleSetPath);
     QVERIFY(file.open(QIODevice::ReadOnly));
     QCOMPARE(file.readAll(), QByteArray("rule-set-payload"));
+
+    // The file is saved -- a fresh sing-box install needs it to start -- but the
+    // warning is loud in both places the user can see it: the log panel and the
+    // result message.
+    QVERIFY(std::any_of(
+        progressMessages.cbegin(),
+        progressMessages.cend(),
+        [](const QString& message) {
+            return message.contains(QStringLiteral("no SHA-256 checksum is published for geosite-cn.srs"));
+        }));
+    QVERIFY(result.message.contains(QStringLiteral("no SHA-256 checksum is published for this file")));
 }
 
 void GeoResourceUpdateServiceTests::updateSingBoxRuleSetRejectsUnsupportedTag()

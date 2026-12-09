@@ -2105,6 +2105,14 @@ The running core will be stopped before installation if needed.</source>
         <source>Warning: GitHub was unreachable, so this file was verified against a checksum from a download mirror only.</source>
         <translation>警告：无法访问 GitHub，因此此文件仅通过下载镜像提供的校验和进行了验证。</translation>
     </message>
+    <message>
+        <source>Warning: no SHA-256 checksum is published for %1, so the downloaded file could not be verified. Saving it anyway because the release publishes no checksum for this file; keep it only if you trust the source it was downloaded from.</source>
+        <translation>警告：没有为 %1 发布 SHA-256 校验和，因此无法验证下载的文件。仍会保存，因为该版本没有为此文件发布校验和；只有在你信任下载来源时才保留此文件。</translation>
+    </message>
+    <message>
+        <source>Warning: no SHA-256 checksum is published for this file, so it could not be verified.</source>
+        <translation>警告：没有为此文件发布 SHA-256 校验和，因此无法验证。</translation>
+    </message>
 </context>
 <context>
     <name>JsonConfigRepository</name>
