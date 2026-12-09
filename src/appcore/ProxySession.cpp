@@ -842,6 +842,14 @@ bool ProxySession::ensureTunCleanupCompleted(const StartupContext& context)
         if (tunCleanupState_ != TunCleanupState::Idle) {
             keepChecklistForUserDismissal(context.steps.environment,
                 QCoreApplication::translate("ProxySession", "TUN adapter cleanup is already in progress."));
+            // The attempt started nothing -- no core, no proxy, no config -- so there
+            // is nothing to fail, only an attempt to abandon. Leaving the phase at
+            // EnvironmentCleanup would keep Start/Stop, the TUN switch, subscription
+            // updates and speed tests disabled until the program restarts: nothing else
+            // ever moves the phase out of it. Cancel the attempt and sync, so the user
+            // can start again once the cleanup finishes.
+            cancelActivation();
+            emit statusSyncRequested();
             return false;
         }
 

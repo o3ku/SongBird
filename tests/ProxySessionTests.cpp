@@ -71,6 +71,7 @@ private slots:
     void stopCancelsPendingRestartResume();
     void stopCancelsARestartScheduledAfterTheCoreExited();
     void stopDuringTunCleanupCancelsStartupResume();
+    void startDuringTunCleanupRecoversInsteadOfSticking();
     void stopClearsAdoptedManagedSystemProxy();
     void stopForCoreUpdateKeepsManagedProxyFlagWhenTheClearFails();
     void stopRestoresThroughTheCapturedSnapshotWhenWired();
@@ -1728,6 +1729,45 @@ void ProxySessionTests::stopDuringTunCleanupCancelsStartupResume()
     QCOMPARE(failedSpy.count(), 0);
     QCOMPARE(harness.mainCore.startCount, 0);
     QVERIFY(!harness.session->isActivationInProgress());
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
+}
+
+// A start that arrives while a TUN cleanup is still running is rejected, but
+// the rejection must not strand the session: before this fix the phase stayed
+// at EnvironmentCleanup with nothing ever moving it out, which disabled
+// Start/Stop, the TUN switch, subscription updates and speed tests until the
+// program restarted. The assertions are synchronous, on purpose: the first
+// start resumes once its cleanup finishes (the CleaningThenResume machinery),
+// so a later phase read would describe that start, not the rejected one.
+void ProxySessionTests::startDuringTunCleanupRecoversInsteadOfSticking()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+
+    harness.tunCleanupDelayMs = 500;
+    harness.tunCleanupResult = OperationResult::ok(QStringLiteral("tun cleanup completed"));
+
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy statusSpy(harness.session.get(), &ProxySession::statusSyncRequested);
+
+    ProxySession::StartRequest request;
+    request.config = Config{};
+    request.config.tun().tunModeItem.enableTun = true;
+    harness.session->start(request);
+
+    QTRY_COMPARE(harness.tunCleanupCount.load(), 1);
+    harness.session->start(request);
+
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
+    QVERIFY(!harness.session->isActivationInProgress());
+    QVERIFY(statusSpy.count() > 0);
+    QCOMPARE(failedSpy.count(), 0);
+    QCOMPARE(harness.mainCore.startCount, 0);
+
+    // The first start still resumes once its cleanup finishes, and terminates
+    // cleanly for this bare config -- the fix abandons only the rejected
+    // attempt, it does not cancel the one that was already running.
+    QTRY_COMPARE(failedSpy.count(), 1);
     QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
 }
 
