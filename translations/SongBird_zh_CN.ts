@@ -2913,6 +2913,14 @@ Switch this protocol to %3?</source>
         <translation>辅助核心退出（代码=%1）。</translation>
     </message>
     <message>
+        <source>Warning: the auxiliary core (sing-box) has stopped, so TUN traffic is down. Its automatic restart cannot run while the main core is still running; restart the proxy to bring it back.</source>
+        <translation>警告：辅助核心（sing-box）已停止，因此 TUN 流量已中断。主核心仍在运行时无法执行自动重启；请重启代理以恢复辅助核心。</translation>
+    </message>
+    <message>
+        <source>Auxiliary core stopped; TUN traffic is down.</source>
+        <translation>辅助核心已停止；TUN 流量已中断。</translation>
+    </message>
+    <message>
         <source>%1 Auto-restart disabled after %2 consecutive failures.</source>
         <translation>%1 连续失败 %2 次后已禁用自动重启。</translation>
     </message>

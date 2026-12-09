@@ -1744,6 +1744,25 @@ void ProxySession::handleCoreExited(int exitCode, int status, bool stopRequested
         return;
     }
 
+    if (restartDecision.action == ProxyCrashRestartPolicy::Action::ScheduleRestart
+        && auxiliary
+        && deps_.mainCore.isRunning()) {
+        // The scheduled restart is a full startInternal, and rejectOverlappingStart
+        // refuses it while the main core is running -- so this restart will never
+        // run, and without this the only trace would be the "Restarting in Ns..."
+        // line above. Say so plainly instead: the auxiliary core is down, TUN
+        // traffic is down with it, and the session still reports connected
+        // because the health check only probes the main core's HTTP inbound.
+        // A real auxiliary-only restart is a later change; this step only makes
+        // the no-op visible.
+        const QString message = tr("Warning: the auxiliary core (sing-box) has stopped, so TUN traffic is down. Its automatic restart cannot run while the main core is still running; restart the proxy to bring it back.");
+        emit logMessage(message);
+        // A sidecar warning must not replace a stronger health-watch warning.
+        if (currentServerWarning_.isEmpty()) {
+            setServerWarning(tr("Auxiliary core stopped; TUN traffic is down."));
+        }
+    }
+
     scheduleCoreRestart(restartDecision.message, restartDecision.auxiliary, restartDecision.delayMs);
 }
 

@@ -87,6 +87,7 @@ private slots:
     void aSpentRestartBudgetOnTheAuxiliaryCoreAnnouncesOneEvent();
     void aSpentRestartBudgetOnTheAuxiliaryCoreForgetsOwnershipOnce();
     void aSpentMainCoreRestartBudgetStopsTheTunSidecar();
+    void auxiliaryCrashWarnsThatTunTrafficIsDown();
     void theDeadCoreForgetNeverWritesToADestroyedSession();
 
     void healthWatchWarnsAfterTwoConsecutiveFailedProbes();
@@ -2318,6 +2319,35 @@ void ProxySessionTests::aSpentMainCoreRestartBudgetStopsTheTunSidecar()
     QVERIFY(!harness.auxiliaryCore.lastImmediate);
     QCOMPARE(failedSpy.count(), 1);
     QCOMPARE(stoppedSpy.count(), 0);
+}
+
+// The auxiliary core dies while the main core keeps running. The scheduled
+// restart is a full startInternal, which rejectOverlappingStart refuses
+// while the main core is up -- so without this fix the only trace is the
+// misleading "Restarting in Ns..." line and the UI keeps reporting connected
+// with a green health check. The fix says so in the log and in the server
+// warning instead. Asserted synchronously: the restart timer fires 3 s
+// later and its rejection is the same no-op, already warned about.
+void ProxySessionTests::auxiliaryCrashWarnsThatTunTrafficIsDown()
+{
+    ProxySessionHarness harness;
+    QVERIFY2(driveToProxying(harness), "session did not reach Proxying");
+
+    QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+    QSignalSpy failedSpy(harness.session.get(), &ProxySession::failed);
+    QSignalSpy stoppedSpy(harness.session.get(), &ProxySession::stopped);
+
+    harness.session->handleCoreExitedForTest(0, QProcess::CrashExit, false, true);
+
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+    QVERIFY(harness.mainCore.isRunning());
+    QVERIFY(!harness.session->serverWarning().isEmpty());
+    QVERIFY(harness.session->serverWarning().contains(QStringLiteral("Auxiliary core stopped")));
+    QVERIFY(!findLogLine(logLines(logSpy),
+        QStringLiteral("auxiliary core (sing-box) has stopped")).isEmpty());
+    QCOMPARE(failedSpy.count(), 0);
+    QCOMPARE(stoppedSpy.count(), 0);
+    QCOMPARE(harness.mainCore.stopCount, 0);
 }
 
 void ProxySessionTests::theDeadCoreForgetNeverWritesToADestroyedSession()
