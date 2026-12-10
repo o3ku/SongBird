@@ -55,8 +55,9 @@ QString coreStatusText(ProxyUiState state)
     case ProxyUiState::Active:
         return trayText("Running");
     case ProxyUiState::Transitioning:
-    case ProxyUiState::Inconsistent:
         return trayText("Starting");
+    case ProxyUiState::Inconsistent:
+        return trayText("Inconsistent");
     case ProxyUiState::Idle:
         break;
     }

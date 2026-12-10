@@ -326,6 +326,10 @@ private:
     bool hideToTrayEnabled_ = false;
     bool allowClose_ = false;
     ProxyUiState proxyUiState_ = ProxyUiState::Idle;
+    bool coreRunning_ = false;
+    bool coreReady_ = false;
+    bool systemProxyApplied_ = false;
+    bool outboundReachable_ = false;
     bool qrPreviewVisible_ = false;
     QString currentServerLocation_;
     QString currentServerWarning_;

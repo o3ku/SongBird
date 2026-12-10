@@ -85,6 +85,7 @@
 #include "platform/ISystemProxyService.h"
 #include "platform/IThemePreferenceService.h"
 #if defined(Q_OS_WIN)
+#include "platform/windows/WindowsSystemProxyChangeWatcher.h"
 #include "platform/windows/WindowsThemePreferenceService.h"
 #include "platform/windows/WindowsUwpLoopbackService.h"
 #endif
@@ -250,6 +251,7 @@ bool AppBootstrap::run()
     sequencer.addStep(QStringLiteral("initialize-tray"), [this]() { initializeTray(); });
     sequencer.addStep(QStringLiteral("refresh-existing-core-types"), [this]() { refreshExistingCoreTypes(); });
     sequencer.addStep(QStringLiteral("watch-system-theme"), [this]() { setupSystemThemeWatcher(); });
+    sequencer.addStep(QStringLiteral("watch-system-proxy-changes"), [this]() { setupSystemProxyChangeWatcher(); });
     sequencer.addGate(QStringLiteral("reload-config"), [this]() { return reloadConfig(); });
     sequencer.addStep(QStringLiteral("backup-config"), [this]() { autoBackupCurrentConfig(); });
     sequencer.addStep(QStringLiteral("adopt-managed-system-proxy"), [this]() { adoptManagedSystemProxyOnStartup(); });
@@ -505,6 +507,39 @@ void AppBootstrap::setupSystemThemeWatcher()
 #endif
 }
 
+void AppBootstrap::setupSystemProxyChangeWatcher()
+{
+#if !defined(Q_OS_WIN)
+    // Only Windows broadcasts Internet Settings changes; the other platforms
+    // keep the existing event-driven sync.
+    return;
+#else
+    if (qApp == nullptr) {
+        return;
+    }
+
+    // Parented to qApp so it lives as long as the app and needs no member in
+    // AppBootstrapObjects: it only emits, and the connect below is its only
+    // consumer. The startup sequencer runs this step once.
+    auto* watcher = new WindowsSystemProxyChangeWatcher(qApp);
+    if (!watcher->startWatching()) {
+        watcher->deleteLater();
+        return;
+    }
+
+    // A re-read only: syncStatusIndicators() sees the live ProxyEnable value
+    // and the snapshot turns Inconsistent with the warning below. The proxy is
+    // never re-applied here -- a deliberate manual change is not fought.
+    QObject::connect(
+        watcher,
+        &WindowsSystemProxyChangeWatcher::systemProxyChanged,
+        qApp,
+        [this]() {
+            syncStatusIndicators();
+        });
+#endif
+}
+
 void AppBootstrap::syncWindow()
 {
     applyConfiguredTheme();
@@ -535,10 +570,44 @@ bool AppBootstrap::isProxyActivationInProgress() const
     return objects_->proxySession != nullptr && objects_->proxySession->isActivationInProgress();
 }
 
+void AppBootstrap::syncExternalSystemProxyOffWarning(bool systemProxyEnabled)
+{
+    if (objects_->proxySession == nullptr) {
+        return;
+    }
+
+    // A transition is still applying the proxy, so an off value there is the
+    // app's own not-yet state, not an external change. Once the core runs
+    // outside a transition, the proxy should be on; off then means somebody
+    // turned it off outside the app.
+    const bool externallyOff = objects_->proxySession->isCoreRunning()
+        && !objects_->proxySession->isTransitioning()
+        && !systemProxyEnabled;
+    const QString warning = QCoreApplication::translate(
+        "AppBootstrap",
+        "System proxy was turned off outside the app while the session is running. "
+        "Traffic is no longer going through the proxy. "
+        "Stop the session, then start it again to restore the proxy.");
+    const QString currentWarning = objects_->proxySession->serverWarning();
+    if (externallyOff) {
+        // setServerWarning() deduplicates and emits statusSyncRequested, which
+        // re-enters syncStatusIndicators() once; the re-entry sees the warning
+        // already set and does not emit again, so the recursion is bounded.
+        if (currentWarning != warning) {
+            objects_->proxySession->setServerWarning(warning);
+        }
+    } else if (currentWarning == warning) {
+        // Clear only this warning: a health-watch warning set in the meantime
+        // is not ours to remove.
+        objects_->proxySession->setServerWarning(QString());
+    }
+}
+
 void AppBootstrap::syncStatusIndicators()
 {
     systemProxyMode_ = normalizeSystemProxyMode(config_.sysProxyType);
     const bool systemProxyEnabled = objects_->systemProxyService != nullptr && objects_->systemProxyService->isEnabled();
+    syncExternalSystemProxyOffWarning(systemProxyEnabled);
     const bool autoRunEnabled = objects_->autoRunService != nullptr && objects_->autoRunService->isEnabled();
     const VmessItem* currentServer = findServerById(config_.currentIndexId);
     const QString currentServerName = currentServer == nullptr ? QString() : serverDisplayName(*currentServer);

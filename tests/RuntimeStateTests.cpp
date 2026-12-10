@@ -1,5 +1,6 @@
 #include <QtTest>
 
+#include "app/RuntimeStateSnapshotBuilder.h"
 #include "domain/models/RuntimeState.h"
 
 class RuntimeStateTests : public QObject {
@@ -8,6 +9,8 @@ class RuntimeStateTests : public QObject {
 private slots:
     void applySnapshotEmitsOnlyChangedGroups();
     void undoWarningAloneCountsAsCurrentServerChange();
+    void snapshotCarriesTheDecisionInputs();
+    void externalProxyOffLogsTheCauseOncePerEntry();
 };
 
 void RuntimeStateTests::applySnapshotEmitsOnlyChangedGroups()
@@ -79,6 +82,71 @@ void RuntimeStateTests::undoWarningAloneCountsAsCurrentServerChange()
     state.applySnapshot(snapshot);
     QCOMPARE(currentServerSpy.count(), 2);
     QCOMPARE(proxyUiStateSpy.count(), 0);
+}
+
+void RuntimeStateTests::snapshotCarriesTheDecisionInputs()
+{
+    RuntimeStateSnapshotBuilder builder;
+    RuntimeStateSnapshotBuilder::Inputs inputs;
+    inputs.proxyPhaseName = QStringLiteral("Proxying");
+    inputs.coreRunning = true;
+    inputs.coreReady = true;
+    inputs.systemProxyApplied = true;
+    inputs.outboundReachable = true;
+
+    const RuntimeStateSnapshot snapshot = builder.buildSnapshot(inputs);
+    QCOMPARE(snapshot.proxyUiState, ProxyUiState::Active);
+    QVERIFY(snapshot.coreRunning);
+    QVERIFY(snapshot.coreReady);
+    QVERIFY(snapshot.systemProxyApplied);
+    QVERIFY(snapshot.outboundReachable);
+}
+
+void RuntimeStateTests::externalProxyOffLogsTheCauseOncePerEntry()
+{
+    QStringList loggedLines;
+    RuntimeStateSnapshotBuilder::Callbacks callbacks;
+    callbacks.appendLog = [&loggedLines](const QString& line) {
+        loggedLines.append(line);
+    };
+    RuntimeStateSnapshotBuilder builder(callbacks);
+
+    // The #4 shape: the core runs and the outbound answers, but the system
+    // proxy is off.
+    RuntimeStateSnapshotBuilder::Inputs inputs;
+    inputs.proxyPhaseName = QStringLiteral("Proxying");
+    inputs.coreRunning = true;
+    inputs.coreReady = true;
+    inputs.systemProxyApplied = false;
+    inputs.outboundReachable = true;
+    inputs.systemProxyMode = SystemProxyMode::ForcedChange;
+
+    const RuntimeStateSnapshot snapshot = builder.buildSnapshot(inputs);
+    QCOMPARE(snapshot.proxyUiState, ProxyUiState::Inconsistent);
+    QVERIFY(!snapshot.systemProxyApplied);
+
+    // One diagnostic plus one plain-language cause line, and the cause names
+    // the external change rather than restating the booleans.
+    QCOMPARE(loggedLines.size(), 2);
+    QVERIFY(loggedLines.at(0).contains(QStringLiteral("Proxy UI state inconsistent: phase=Proxying")));
+    QVERIFY(loggedLines.at(1).contains(QStringLiteral("turned off outside the app")));
+
+    // Rebuilding the same entry logs nothing more: the once-per-entry dedup
+    // covers the cause line too.
+    builder.buildSnapshot(inputs);
+    QCOMPARE(loggedLines.size(), 2);
+
+    // Leaving Inconsistent logs the recovery, and re-entering logs both lines
+    // again exactly once.
+    inputs.systemProxyApplied = true;
+    const RuntimeStateSnapshot recovered = builder.buildSnapshot(inputs);
+    QCOMPARE(recovered.proxyUiState, ProxyUiState::Active);
+    QCOMPARE(loggedLines.size(), 3);
+    QVERIFY(loggedLines.at(2).contains(QStringLiteral("recovered to Active")));
+
+    inputs.systemProxyApplied = false;
+    builder.buildSnapshot(inputs);
+    QCOMPARE(loggedLines.size(), 5);
 }
 QTEST_MAIN(RuntimeStateTests)
 

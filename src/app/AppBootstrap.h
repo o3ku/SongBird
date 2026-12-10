@@ -130,6 +130,12 @@ private:
 
     void syncWindow();
     void syncStatusIndicators();
+    // Shows the server warning while the session runs with the system proxy
+    // off, and clears it -- only when it is the warning set here -- once the
+    // proxy is back or the session ends. Called at the top of
+    // syncStatusIndicators() so the warning is already in the snapshot built
+    // below.
+    void syncExternalSystemProxyOffWarning(bool systemProxyEnabled);
     bool reloadConfig();
     void applyStartupSystemProxyPreference();
     void appendStartupResourceCheckResults();
@@ -198,6 +204,10 @@ private:
     // Subscribes to the OS light/dark broadcast so a "System" theme follows a
     // change made while the app is running. No-op where there is no broadcast.
     void setupSystemThemeWatcher();
+    // Subscribes to the Internet Settings broadcast so a system proxy turned
+    // off outside the app is noticed promptly. Windows-only; the watcher only
+    // triggers a status sync and never re-applies the proxy.
+    void setupSystemProxyChangeWatcher();
     void openUwpLoopbackDialog();
     void openExternalUrl(const QString& url);
     bool askRestartAsAdministratorForTun() const;
