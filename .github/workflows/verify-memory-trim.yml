@@ -1,4 +1,4 @@
-name: Verify memory trim (PR #13)
+name: 'Verify memory trim (PR #13)'
 
 # Throwaway verification workflow for draft PR #13 (fix/memory-trim-2026-12-11 @ c3c6d54).
 # It lives only on ci/verify-memory-trim-2026-12-11 and is meant to be deleted with that
@@ -36,14 +36,31 @@ jobs:
           - variant: main
             sha: e6496fb7515b74ebe59d6dc38fcd6b16612b699d
             tests: 'OFF'
-          - variant: pr
+          # The PR head as-is fails to link on Windows (run 48765990773: LNK2019
+          # qt_static_plugin_QGenericEnginePlugin). pr-fixed is the PR head plus the one-line
+          # CMake fix proposed for it, applied here only, never pushed to the PR branch.
+          - variant: pr-fixed
             sha: c3c6d544700a5a8c4267f644fecfae62e82a3670
             tests: 'ON'
+            patch: 'true'
 
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ matrix.sha }}
+
+      - name: Apply proposed fix (pr-fixed only)
+        if: matrix.patch == 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path evidence -Force | Out-Null
+          $f = 'src/CMakeLists.txt'
+          $t = [IO.File]::ReadAllText($f)
+          $re = '(?m)^songbird_exclude_qt_bearer_plugins\(songbird\)(\r?\n)'
+          if (-not [regex]::IsMatch($t, $re)) { throw 'anchor line not found' }
+          $t = ([regex]$re).Replace($t, '$0songbird_exclude_qt_bearer_plugins(songbird_shared_objs)$1', 1)
+          [IO.File]::WriteAllText($f, $t)
+          git diff | Tee-Object evidence/applied-fix.diff
 
       - name: Install Qt5 (static)
         uses: o3ku/qt-static@f39a48465c5c788ed5e035f3a4a4e46552a6b423
@@ -173,7 +190,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           foreach ($v in 'main', 'pr') {
-            gh run download "${{ github.run_id }}" --repo "${{ github.repository }}" -n "evidence-$v" -D "art/$v"
+            $a = if ($v -eq 'pr') { 'pr-fixed' } else { $v }
+            gh run download "${{ github.run_id }}" --repo "${{ github.repository }}" -n "evidence-$a" -D "art/$v"
             Get-ChildItem "art/$v" | Select-Object Name, Length
           }
 
@@ -388,7 +406,7 @@ jobs:
 
           # Step summary.
           $rows = Import-Csv $csv
-          $s = @('## Memory: main (e6496fb) vs PR (c3c6d54), --skip-core --start-hidden, MB', '', '| variant | t (s) | Private/Pagefile | WorkingSet | windows |', '|---|---|---|---|---|')
+          $s = @('## Memory: main (e6496fb) vs PR c3c6d54 + link fix, --skip-core --start-hidden, MB', '', '| variant | t (s) | Private/Pagefile | WorkingSet | windows |', '|---|---|---|---|---|')
           foreach ($r in $rows | Where-Object { @('2','6','12','16','18','20','30','60','300','600','720') -contains $_.t_s }) {
             $s += "| $($r.variant) | $($r.t_s) | $($r.private_MB) | $($r.workingset_MB) | $($r.windows) |"
           }
