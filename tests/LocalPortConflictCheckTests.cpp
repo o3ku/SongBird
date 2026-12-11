@@ -3,6 +3,7 @@
 #include <QHostAddress>
 #include <QTcpServer>
 
+#include "appcore/CoreListenReadiness.h"
 #include "common/LocalPortConflictCheck.h"
 
 class LocalPortConflictCheckTests : public QObject {
@@ -14,7 +15,110 @@ private slots:
     void skipsInvalidPortsInsteadOfReportingThem();
     void bindProbeSeesListeningPort();
     void bindProbeRejectsInvalidPorts();
+
+    // The startup readiness wait (CoreListenReadiness) shares this target: it is the other half
+    // of "is this loopback port in use", asked from the core's side.
+    void readinessTrustsAListenerTableRowWithoutConnecting();
+    void readinessConnectsOnEveryPollWithoutAListenerTable();
+    void readinessFallsBackToConnectingWhileTheTableSaysNotYet();
+    void readinessGivesUpAtTheTimeout();
+    void readinessSeesARealListenerQuickly();
 };
+
+namespace {
+
+// A scripted clock: every sleep advances it, every probe call is counted.
+struct ScriptedReadiness {
+    qint64 now = 0;
+    int tableCalls = 0;
+    int connectCalls = 0;
+    int sleeps = 0;
+
+    CoreListenReadiness::Probes probes(
+        std::function<std::optional<bool>(int poll)> table,
+        std::function<bool(int poll)> connectAnswer)
+    {
+        CoreListenReadiness::Probes probes;
+        probes.listenerTable = [this, table](quint16) {
+            const int poll = tableCalls++;
+            return table ? table(poll) : std::optional<bool>{};
+        };
+        probes.connect = [this, connectAnswer](quint16, int timeoutMs) {
+            ++connectCalls;
+            now += timeoutMs;
+            return connectAnswer ? connectAnswer(connectCalls) : false;
+        };
+        probes.sleep = [this](int ms) {
+            ++sleeps;
+            now += ms;
+        };
+        probes.elapsedMs = [this]() { return now; };
+        return probes;
+    }
+};
+
+} // namespace
+
+void LocalPortConflictCheckTests::readinessTrustsAListenerTableRowWithoutConnecting()
+{
+    ScriptedReadiness script;
+    const bool ready = CoreListenReadiness::waitUntilListening(10809, 8000,
+        script.probes([](int poll) { return std::optional<bool>(poll >= 3); }, {}));
+    QVERIFY(ready);
+    QCOMPARE(script.connectCalls, 0);
+    // Three misses at the 50 ms poll interval: the core is seen 150 ms after it starts listening
+    // was possible, not up to 700 ms as with the old connect/sleep loop.
+    QCOMPARE(script.sleeps, 3);
+    QCOMPARE(script.now, qint64(3 * CoreListenReadiness::kPollIntervalMs));
+}
+
+void LocalPortConflictCheckTests::readinessConnectsOnEveryPollWithoutAListenerTable()
+{
+    ScriptedReadiness script;
+    const bool ready = CoreListenReadiness::waitUntilListening(10809, 8000,
+        script.probes({}, [](int call) { return call >= 4; }));
+    QVERIFY(ready);
+    QCOMPARE(script.connectCalls, 4);
+    QCOMPARE(script.sleeps, 3);
+}
+
+void LocalPortConflictCheckTests::readinessFallsBackToConnectingWhileTheTableSaysNotYet()
+{
+    // A listener the IPv4 table does not show (or a table read that keeps failing) is still found,
+    // by the periodic connect fallback.
+    ScriptedReadiness script;
+    const bool ready = CoreListenReadiness::waitUntilListening(10809, 8000,
+        script.probes([](int) { return std::optional<bool>(false); }, [](int) { return true; }));
+    QVERIFY(ready);
+    QCOMPARE(script.connectCalls, 1);
+    QCOMPARE(script.tableCalls, CoreListenReadiness::kConnectFallbackEveryPolls);
+}
+
+void LocalPortConflictCheckTests::readinessGivesUpAtTheTimeout()
+{
+    ScriptedReadiness script;
+    QVERIFY(!CoreListenReadiness::waitUntilListening(10809, 1000,
+        script.probes([](int) { return std::optional<bool>(false); }, {})));
+    QVERIFY(script.now >= 1000);
+    QVERIFY(script.now < 1000 + CoreListenReadiness::kPollIntervalMs + CoreListenReadiness::kConnectProbeTimeoutMs);
+
+    QVERIFY(!CoreListenReadiness::waitUntilListening(0, 1000));
+    QVERIFY(!CoreListenReadiness::waitUntilListening(10809, 0));
+}
+
+void LocalPortConflictCheckTests::readinessSeesARealListenerQuickly()
+{
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    QElapsedTimer timer;
+    timer.start();
+    QVERIFY(CoreListenReadiness::waitUntilListening(server.serverPort(), 5000));
+    QVERIFY2(timer.elapsed() < 1000, qPrintable(QString::number(timer.elapsed())));
+
+    const quint16 closedPort = server.serverPort();
+    server.close();
+    QVERIFY(!CoreListenReadiness::waitUntilListening(closedPort, 300));
+}
 
 void LocalPortConflictCheckTests::reportsFirstOccupiedPortInOrder()
 {

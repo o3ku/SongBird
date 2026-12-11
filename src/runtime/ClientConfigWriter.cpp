@@ -14,6 +14,7 @@
 
 #include "common/JsonFile.h"
 #include "common/ProcessRunner.h"
+#include "runtime/CoreVersionCache.h"
 #include "runtime/ProtocolConfigMapper.h"
 #include "runtime/ProtocolCoreCompat.h"
 #include "runtime/TunCompatCoreRequirement.h"
@@ -55,14 +56,16 @@ void ClientConfigWriter::setRuntimeCoreInfo(const CoreInfo& coreInfo, const QStr
     if (runtimeCoreType_ != CoreType::Xray || !runtimeCoreVersion_.isEmpty()) {
         return;
     }
-    ProcessRunner::Request request;
-    request.program = coreInfo.program;
-    request.arguments = backend->versionCommandArguments();
-    request.workingDirectory = coreInfo.workingDirectory;
-    const ProcessRunner::Outcome outcome = ProcessRunner::runToCompletion(request);
-    if (outcome.completedNormally()) {
-        runtimeCoreVersion_ = backend->extractVersionFromOutput(outcome.output);
-    }
+    // `xray version` starts a process and used to run on every start; the answer only changes
+    // with the binary, so it is cached per (path, mtime, size).
+    runtimeCoreVersion_ = CoreVersionCache::versionFor(coreInfo.program, [backend, &coreInfo]() {
+        ProcessRunner::Request request;
+        request.program = coreInfo.program;
+        request.arguments = backend->versionCommandArguments();
+        request.workingDirectory = coreInfo.workingDirectory;
+        const ProcessRunner::Outcome outcome = ProcessRunner::runToCompletion(request);
+        return outcome.completedNormally() ? backend->extractVersionFromOutput(outcome.output) : QString();
+    });
 }
 
 QList<CoreType> ClientConfigWriter::effectiveExistingCoreTypes() const

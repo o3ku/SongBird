@@ -8,7 +8,8 @@
 //
 // The declared boundary structures for this class are: `ProxySession::Dependencies`
 // (injected services), `ProxySession::StartRequest` (per-start state), the injected
-// callbacks (setCoreSwitchConfirmation / setAvailabilityCheck / setDirectConnectivityCheck),
+// callbacks (setCoreSwitchConfirmation / setAvailabilityCheck / setDirectConnectivityCheck /
+// setLocalPortAvailabilityCheck / setCoreConfigCheck),
 // and `ProxyHealthWatchdog::SessionStrings` (the satellite's own boundary). A variation a
 // host needs goes on one of those structures -- as an injected implementation, a request
 // field or a callback -- and carries a comment saying what the default is. A bare method or
@@ -41,6 +42,13 @@
 //                     start tests stand up a fake proxy on the config's own ports, so the
 //                     real probe would report the harness's own listener as a conflict).
 //      Default:       the real loopback bind probe (LocalPortConflictCheck::isLocalTcpPortFree).
+//      Boundary:      injected callback.
+//
+//  setCoreConfigCheck(CoreConfigCheck)
+//      Serves:        headless tests (a scripted config-check verdict for the early-exit
+//                     diagnostic; the start tests have no core binary to run the check with).
+//      Default:       the real check (validateCoreConfigBeforeStart), run only when a core
+//                     exits on its own before the activation reached Proxying.
 //      Boundary:      injected callback.
 //
 //  ProxyHealthWatchdog::SessionStrings::isShuttingDown()

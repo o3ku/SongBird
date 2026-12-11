@@ -103,6 +103,7 @@ private slots:
     void restoreAndCaptureUiStatePreservesQrPreviewVisibility();
     void subscriptionViewSupportMapsTabKeysAndLabels();
     void subscriptionServerIndexIdsSkipsOtherSubscriptionsAndBlankIds();
+    void serverModelMovesTheCurrentMarkWithoutAResetWhenOnlyTheCurrentIdChanged();
     void windowLayoutStateSupportCapturesAndRestoresServerColumnWidths();
     void trayMenuSupportBuildsServerAndRoutingEntries();
     void trayMenuSupportFiltersServersToCurrentSubscriptionGroup();
@@ -1606,6 +1607,34 @@ void MainWindowTests::subscriptionServerIndexIdsSkipsOtherSubscriptionsAndBlankI
         QStringList({QStringLiteral("server-1"), QStringLiteral("server-4")}));
     QVERIFY(MainWindowServerSelectionSupport::subscriptionServerIndexIds(&model, QStringLiteral("sub-missing")).isEmpty());
     QVERIFY(MainWindowServerSelectionSupport::subscriptionServerIndexIds(nullptr, QStringLiteral("sub-a")).isEmpty());
+}
+
+// Activating another node re-syncs the window with the same server list. Only the current mark
+// moves, so the model repaints the two rows instead of resetting every view and proxy row.
+void MainWindowTests::serverModelMovesTheCurrentMarkWithoutAResetWhenOnlyTheCurrentIdChanged()
+{
+    QList<VmessItem> servers;
+    servers.append(createServer(QStringLiteral("server-1"), QStringLiteral("First"), 1));
+    servers.append(createServer(QStringLiteral("server-2"), QStringLiteral("Second"), 2));
+    servers.append(createServer(QStringLiteral("server-3"), QStringLiteral("Third"), 3));
+
+    ServerTableModel model;
+    model.setItems(servers, QStringLiteral("server-1"));
+
+    QSignalSpy resetSpy(&model, &QAbstractItemModel::modelReset);
+    QSignalSpy dataChangedSpy(&model, &QAbstractItemModel::dataChanged);
+    model.setItems(servers, QStringLiteral("server-3"));
+
+    QCOMPARE(resetSpy.count(), 0);
+    QVERIFY(dataChangedSpy.count() >= 1);
+    QVERIFY(!model.data(model.index(0, 0), ServerTableModel::IsCurrentServerRole).toBool());
+    QVERIFY(model.data(model.index(2, 0), ServerTableModel::IsCurrentServerRole).toBool());
+
+    // Any change to the rows themselves still resets.
+    servers[1].testResult = QStringLiteral("120ms");
+    model.setItems(servers, QStringLiteral("server-3"));
+    QCOMPARE(resetSpy.count(), 1);
+    QVERIFY(model.data(model.index(2, 0), ServerTableModel::IsCurrentServerRole).toBool());
 }
 
 void MainWindowTests::windowLayoutStateSupportCapturesAndRestoresServerColumnWidths()
