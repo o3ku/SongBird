@@ -245,6 +245,10 @@ private:
     ExportService exportService_;
     std::unique_ptr<AppBootstrapObjects> objects_;
     QList<CoreType> existingCoreTypes_;
+    // The theme applyConfiguredTheme() last put on the application. syncWindow() runs on every
+    // node switch, and re-applying an unchanged theme re-polishes every widget
+    // (QApplication::setStyleSheet does not compare), so an unchanged name is skipped.
+    QString appliedThemeName_;
     SystemProxyMode systemProxyMode_ = SystemProxyMode::ForcedClear;
     bool uiReady_ = false;
     bool uiStateRestored_ = false;

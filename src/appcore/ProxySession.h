@@ -11,6 +11,7 @@
 #include <QString>
 #include <QStringList>
 
+#include "appcore/ActivationTiming.h"
 #include "appcore/BackgroundTaskCoordinator.h"
 #include "appcore/BackgroundThreadTracker.h"
 #include "appcore/CoreStartupCheckpoint.h"
@@ -135,6 +136,16 @@ public:
     // (LocalPortConflictCheck::isLocalTcpPortFree) is used.
     using LocalPortFreeCheck = std::function<bool(int port)>;
     void setLocalPortAvailabilityCheck(LocalPortFreeCheck check);
+
+    // The core config check (`sing-box check` / `xray run -test` / `mihomo -t`). It no longer
+    // runs before every start -- the core validates its config as it starts, and the check cost
+    // a synchronous process run on the GUI thread each time -- but it still runs as a diagnostic
+    // when a core exits before it became ready, so a rejected config is reported as the config
+    // error the check prints rather than as a crash to be restarted. Injected for the same
+    // reason LocalPortFreeCheck is: the start tests have no core binary to run. Unset means the
+    // real check (validateCoreConfigBeforeStart).
+    using CoreConfigCheck = std::function<OperationResult(const CoreInfo& coreInfo, const QString& configPath)>;
+    void setCoreConfigCheck(CoreConfigCheck check);
 
     void start(const StartRequest& request);
     void stop(bool immediate = false);
@@ -333,6 +344,11 @@ private:
     bool applySystemProxyAfterOutboundCheck();
     void stopInternal(bool immediate, bool clearPostStopAction);
     void handleCoreExited(int exitCode, int status, bool stopRequested, bool auxiliary);
+    // The early-exit diagnostic: when a core exits on its own before the activation reached
+    // Proxying, run the config check on what it was started with. A rejected config fails the
+    // startup with the check's message (no crash restart -- the same config would be rejected
+    // again); a passing check returns false and the exit is handled as before.
+    bool failStartupIfCoreConfigRejected(Phase phaseAtExit, bool auxiliary);
     void scheduleCoreStartAfterStop(bool showStartupOverlay);
     void clearAppliedProxyAfterStopped();
     void clearProxyStateAfterStopped();
@@ -361,6 +377,19 @@ private:
     // The injected loopback bind probe for the startup port check (see
     // setLocalPortAvailabilityCheck). Null means the real probe.
     LocalPortFreeCheck localPortFreeCheck_;
+    // The injected config check (see setCoreConfigCheck). Null means the real check.
+    CoreConfigCheck coreConfigCheck_;
+    // What the early-exit diagnostic checks: the main core's and the TUN relay's config as this
+    // start wrote them. Reset at the top of every startInternal(); empty while startup checks are
+    // disabled, which turns the diagnostic off with them.
+    struct StartupConfigCheckTarget {
+        CoreInfo coreInfo;
+        QString configPath;
+    };
+    std::optional<StartupConfigCheckTarget> mainConfigCheckTarget_;
+    std::optional<StartupConfigCheckTarget> auxiliaryConfigCheckTarget_;
+    // Per-stage timing of the current activation (one log line when it ends).
+    ActivationTiming activationTiming_;
 
     StartRequest currentRequest_;
     VmessItem currentServer_;

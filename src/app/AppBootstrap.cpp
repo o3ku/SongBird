@@ -472,7 +472,11 @@ void AppBootstrap::applyConfiguredTheme()
         config_.ui().themeName,
         systemPreferred,
         AppTheme::lightThemeName());
+    if (resolved == appliedThemeName_) {
+        return;
+    }
     AppTheme::applyApplicationTheme(*qApp, resolved);
+    appliedThemeName_ = resolved;
 }
 
 void AppBootstrap::setupSystemThemeWatcher()

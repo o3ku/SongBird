@@ -11,6 +11,7 @@
 #include <QTemporaryDir>
 
 #include "runtime/ClientConfigWriter.h"
+#include "runtime/CoreVersionCache.h"
 #include "runtime/TunAdapterNames.h"
 #include "runtime/core/CoreBackendRegistry.h"
 #include "runtime/core/ICoreBackend.h"
@@ -21,6 +22,7 @@ class ClientConfigWriterTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void coreVersionIsProbedOncePerBinary();
     void validateServerRejectsUnsupportedSingBoxTransportForSocks();
     void validateServerRejectsUnsupportedSingBoxTransportForShadowsocks();
     void generateClientConfigsDoesNotEmitSingBoxSocksPasswordWithoutUsername();
@@ -4098,6 +4100,61 @@ void ClientConfigWriterTests::generateClientConfigsWritesSingBoxVlessPacketEncod
     QCOMPARE(proxyOutbound.value(QStringLiteral("type")).toString(), QStringLiteral("vless"));
     QCOMPARE(proxyOutbound.value(QStringLiteral("flow")).toString(), QStringLiteral("xtls-rprx-vision"));
     QCOMPARE(proxyOutbound.value(QStringLiteral("packet_encoding")).toString(), QStringLiteral("xudp"));
+}
+
+// `xray version` used to run on every start. The answer is now cached per binary identity
+// (path, mtime, size): a second start reuses it, a replaced binary is probed again, and a failed
+// probe is not remembered.
+void ClientConfigWriterTests::coreVersionIsProbedOncePerBinary()
+{
+    CoreVersionCache::clear();
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString program = tempDir.filePath(QStringLiteral("xray"));
+    {
+        QFile file(program);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("binary-v1");
+    }
+
+    int probes = 0;
+    const auto probe = [&probes](const QString& answer) {
+        return [&probes, answer]() {
+            ++probes;
+            return answer;
+        };
+    };
+
+    QCOMPARE(CoreVersionCache::versionFor(program, probe(QStringLiteral("26.1.23"))), QStringLiteral("26.1.23"));
+    QCOMPARE(CoreVersionCache::versionFor(program, probe(QStringLiteral("ignored"))), QStringLiteral("26.1.23"));
+    QCOMPARE(probes, 1);
+
+    // A core update replaces the file: a different size is a different key.
+    {
+        QFile file(program);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("binary-v2-longer");
+    }
+    QCOMPARE(CoreVersionCache::versionFor(program, probe(QStringLiteral("26.3.27"))), QStringLiteral("26.3.27"));
+    QCOMPARE(probes, 2);
+
+    // An empty answer is a failed probe and is asked again next time.
+    const QString other = tempDir.filePath(QStringLiteral("xray-other"));
+    {
+        QFile file(other);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("x");
+    }
+    QCOMPARE(CoreVersionCache::versionFor(other, probe(QString())), QString());
+    QCOMPARE(CoreVersionCache::versionFor(other, probe(QStringLiteral("1.0.0"))), QStringLiteral("1.0.0"));
+    QCOMPARE(probes, 4);
+
+    // A program that does not exist cannot be identified and is never cached.
+    const QString missing = tempDir.filePath(QStringLiteral("missing"));
+    QCOMPARE(CoreVersionCache::versionFor(missing, probe(QStringLiteral("9"))), QStringLiteral("9"));
+    QCOMPARE(CoreVersionCache::versionFor(missing, probe(QStringLiteral("9"))), QStringLiteral("9"));
+    QCOMPARE(probes, 6);
+    CoreVersionCache::clear();
 }
 
 QTEST_MAIN(ClientConfigWriterTests)

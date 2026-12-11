@@ -2668,8 +2668,8 @@ The running core will be stopped before installation if needed.</source>
         <translation>TUN 兼容模式需要 %1，但未找到兼容的 %1 可执行文件。</translation>
     </message>
     <message>
-        <source>Validating TUN compatibility relay.</source>
-        <translation>正在校验 TUN 兼容中继。</translation>
+        <source>Runtime config written. The core checks it as it starts.</source>
+        <translation>运行时配置已生成，核心启动时会自行校验。</translation>
     </message>
     <message>
         <source>Starting TUN compatibility relay core.</source>
