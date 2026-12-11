@@ -18,6 +18,7 @@ class CoreProcessCleanupService;
 class CoreUpdateCoordinator;
 class ProxyGroupStatusPoller;
 class DefaultServerSwitchCoordinator;
+class SessionFailureFallbackCoordinator;
 class GeoResourceUpdateCoordinator;
 class GeoResourceUpdateService;
 class IProxyActivationCoordinator;
@@ -147,4 +148,8 @@ struct AppBootstrapObjects {
     // backgroundTasks, so it has to be destroyed before both (destroying it also removes its
     // event filter). Constructed in wireBackgroundTaskSignals.
     std::unique_ptr<ProcessMemoryTrimCoordinator> processMemoryTrimCoordinator;
+    // Appended last: it borrows defaultServerSwitchCoordinator, autoSwitchCoordinator, the
+    // session and the config through AppBootstrap lambdas, so it is destroyed before all of them.
+    // Constructed in wireProxySessionSignals, beside the failed() connection it answers.
+    std::unique_ptr<SessionFailureFallbackCoordinator> sessionFailureFallbackCoordinator;
 };

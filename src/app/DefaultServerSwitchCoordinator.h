@@ -41,11 +41,16 @@ public:
 
     void setDefaultServer(const QString& indexId);
     void setDefaultServerWithTun(const QString& indexId);
+    // OTHER (any case) is never a group: asking for it activates the current node alone, the
+    // same as setDefaultServer() on it (LocationCatalog::groupTargetId is the gate).
     void activateLocationGroup(const QString& locationId);
     // Applies the switch queued while an activation was in flight, if any. Called by the host
     // exactly when a session settles: after activated() and after failed(). A plain stopped()
-    // (the user's own stop) should discardPendingActivationSwitch() instead.
-    void resumePendingActivationSwitch();
+    // (the user's own stop) should discardPendingActivationSwitch() instead. Returns true when a
+    // queued switch was replayed: the user's choice then supersedes the settled activation, so a
+    // failure handler must not add an automatic fallback for the failure it replaced -- whatever
+    // the replay did (started, or failed synchronously and answered its own failure) stands.
+    bool resumePendingActivationSwitch();
     void discardPendingActivationSwitch();
     bool requestSwitchAfterCoreStop(const QString& indexId, bool enableTun);
     void scheduleSwitchAfterCoreStopped(const QString& indexId, bool enableTun, bool showStartupOverlay);

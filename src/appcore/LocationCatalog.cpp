@@ -69,6 +69,16 @@ bool LocationCatalog::isKnownLocationId(const QString& locationId)
     return false;
 }
 
+QString LocationCatalog::groupTargetId(const QString& locationId)
+{
+    const QString trimmed = locationId.trimmed();
+    const QString normalized = trimmed.toUpper();
+    if (normalized.isEmpty() || normalized == QLatin1String(kOtherId)) {
+        return {};
+    }
+    return isKnownLocationId(normalized) ? normalized : trimmed;
+}
+
 bool LocationCatalog::isCountryLocationId(const QString& locationId)
 {
     if (!isKnownLocationId(locationId)) {

@@ -6,6 +6,8 @@
 #include <QPointer>
 #include <QTimer>
 
+#include "appcore/LocationCatalog.h"
+
 DefaultServerSwitchCoordinator::DefaultServerSwitchCoordinator(Callbacks callbacks, QObject* parent)
     : QObject(parent)
     , callbacks_(std::move(callbacks))
@@ -103,8 +105,15 @@ void DefaultServerSwitchCoordinator::setDefaultServerWithTun(const QString& inde
 // enable otherwise -- and leaves the node target (currentIndexId) untouched for the anchor.
 void DefaultServerSwitchCoordinator::activateLocationGroup(const QString& locationId)
 {
-    const QString trimmedLocationId = locationId.trimmed();
+    if (locationId.trimmed().isEmpty()) {
+        return;
+    }
+    // Every entry (menu, gesture, a replayed queued switch, a legacy id) meets the same gate the
+    // session applies: OTHER is no group target, so it is a single-node activation of the
+    // current node -- which also leaves a running group session.
+    const QString trimmedLocationId = LocationCatalog::groupTargetId(locationId);
     if (trimmedLocationId.isEmpty()) {
+        setDefaultServer(currentIndexId());
         return;
     }
     if (queueSwitchUntilActivationSettles(PendingSwitch{PendingSwitch::Kind::Group, trimmedLocationId, false})) {
@@ -173,26 +182,27 @@ bool DefaultServerSwitchCoordinator::queueSwitchUntilActivationSettles(PendingSw
     return true;
 }
 
-void DefaultServerSwitchCoordinator::resumePendingActivationSwitch()
+bool DefaultServerSwitchCoordinator::resumePendingActivationSwitch()
 {
     if (!pendingSwitch_.has_value()) {
-        return;
+        return false;
     }
     const PendingSwitch pending = *pendingSwitch_;
     pendingSwitch_.reset();
     if (isShuttingDown()) {
         setCurrentActivationPending(false);
-        return;
+        return false;
     }
     if (pending.kind == PendingSwitch::Kind::Group) {
         activateLocationGroup(pending.id);
-        return;
+        return true;
     }
     if (pending.enableTun) {
         setDefaultServerWithTun(pending.id);
-        return;
+        return true;
     }
     setDefaultServer(pending.id);
+    return true;
 }
 
 void DefaultServerSwitchCoordinator::discardPendingActivationSwitch()

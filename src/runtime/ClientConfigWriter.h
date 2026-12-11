@@ -1,7 +1,9 @@
 #pragma once
 
 #include <QJsonObject>
+#include <QList>
 #include <QString>
+#include <QStringList>
 
 #include "common/OperationResult.h"
 #include "domain/models/Config.h"
@@ -31,6 +33,35 @@ public:
         QList<VmessItem> embeddedMembers;
         QStringList droppedMemberNames;
     };
+
+    // Which members a group activation embeds and which core runs them, decided before any core
+    // is resolved or launched. The launch core is the anchor's (first member) when it has a
+    // native auto-select group, otherwise the first member's that does; members on any other
+    // core are filtered out *before* the cap, so a group whose first entries are foreign still
+    // fills the cap with members that can actually run. members comes back anchor first.
+    //
+    // Static on purpose: it reads only its arguments, never a writer's runtime core (which a
+    // previous single-node session leaves behind), so the session's launch decision and a menu's
+    // "would this group activate" question get the same answer from the same inputs.
+    struct GroupLaunchPlan {
+        CoreType launchCore = CoreType::Unknown;
+        QList<VmessItem> members;
+        // Members compatible with the launch core before the cap was applied.
+        int compatibleMemberCount = 0;
+        QStringList droppedMemberNames;
+        // Set when members is empty: why no member can run as an auto-select group.
+        QString failureMessage;
+    };
+
+    // maxMembers <= 0 means uncapped. An empty existingCoreTypes means "every catalog core".
+    static GroupLaunchPlan planGroupLaunch(
+        const Config& config,
+        const QList<VmessItem>& members,
+        const QList<CoreType>& existingCoreTypes,
+        int maxMembers = 0);
+
+    // The log line for members a group activation could not embed.
+    static QString droppedMembersMessage(const QStringList& droppedMemberNames);
 
     explicit ClientConfigWriter(QString customConfigDirectory = {});
 
@@ -76,11 +107,17 @@ public:
 private:
     OperationResult writeCustomConfig(const VmessItem& server, const QString& filePath) const;
     OperationResult validateServer(const Config& config, const VmessItem& server) const;
+    static OperationResult validateServerOnCore(const Config& config, const VmessItem& server, CoreType runtimeCore);
     OperationResult writeGeneratedConfig(const GeneratedConfig& generatedConfig, const QString& filePath) const;
     QJsonObject buildRoot(const Config& config, const VmessItem& server) const;
 
     QString resolveCustomConfigPath(const QString& address) const;
     QList<CoreType> effectiveExistingCoreTypes() const;
+    // The installed cores a group generation resolves members against. Unlike
+    // effectiveExistingCoreTypes() it ignores the runtime core: the launch core of a group is
+    // chosen by planGroupLaunch, and narrowing the list to it would re-resolve unpinned members
+    // onto whatever core the previous session happened to run.
+    QList<CoreType> groupExistingCoreTypes() const;
 
     QString customConfigDirectory_;
     QList<CoreType> existingCoreTypes_;

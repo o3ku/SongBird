@@ -216,14 +216,16 @@ signals:
     // the log; this signal exists because a user offline behind a dead proxy cannot see the log.
     // Display only -- receivers must not write the registry from it (issue #14, item A).
     void systemProxyUndoFailed(const QString& warning);
-    void failed(const QString& reason);
-    // A group activation failed because its target cannot run at all: no embeddable member, or
-    // the launch core cannot build an auto-select group for these members (a mixed-core group
-    // anchored on a core without a group). Distinct from failed() (which still fires first, with
-    // the same reason): it says the *target* is spent, so a host may offer leaving group mode
-    // instead of leaving the user to fail again on START. Disk and port failures of a group
-    // start do NOT fire this -- switching nodes would not help there.
-    void groupTargetUnavailable(const QString& locationId, const QString& reason);
+    // The session is over and will not come back by itself. One event per failure, and the
+    // failure carries its own kind so a host decides its fallback in one place, from the event
+    // itself rather than from state another failure may have rewritten in between:
+    // spentGroupTargetId is the location group whose target cannot run at all (no embeddable
+    // member, or the launch core cannot build an auto-select group for these members), the
+    // host's cue to offer leaving group mode instead of retrying; it is empty for every other
+    // failure, including disk and port failures of a group start -- switching nodes would not
+    // help there, the ordinary fallback (in-group auto-switch) does. A host that opens a dialog
+    // for a spent target should do so queued, outside the failing start's call stack.
+    void failed(const QString& reason, const QString& spentGroupTargetId);
     void stopped();
     void coreOutput(const QString& line);
     void auxiliaryCoreOutput(const QString& line);
@@ -397,7 +399,7 @@ private:
     QString currentGroupLocationId_;
     QList<VmessItem> currentGroupMembers_;
     // The group target of the start now failing, when the failure is the target itself (see
-    // groupTargetUnavailable). Set at the two failure sites, spent by failStartup().
+    // failed()'s spentGroupTargetId). Set at the two failure sites, spent by failStartup().
     QString unavailableGroupTargetId_;
     QString currentServerLocation_;
     // ISO country code of the last location probe (empty when unknown). Kept beside the display

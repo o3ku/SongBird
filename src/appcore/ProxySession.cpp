@@ -1,5 +1,7 @@
 #include "appcore/ProxySession.h"
 
+#include "appcore/LocationGroupLaunch.h"
+
 #include <utility>
 
 #include <QCoreApplication>
@@ -648,9 +650,7 @@ void ProxySession::startInternal(
     const QString activationTarget = currentGroupMembers_.isEmpty()
         ? serverDisplayName(server)
         : tr("%1 group (%2 nodes, auto-select)")
-              .arg(currentGroupLocationId_ == QLatin1String("FAVORITE")
-                       ? tr("Favorite")
-                       : currentGroupLocationId_)
+              .arg(LocationGroupLaunch::displayName(currentGroupLocationId_))
               .arg(currentGroupMembers_.size());
     emit logMessage(tr("Activating %1 | %2")
         .arg(activationTarget, activationContext.join(QStringLiteral(" | "))));
@@ -929,8 +929,13 @@ std::optional<ProxySession::StartupProfile> ProxySession::resolveStartupProfile(
     // from the resolver every (re)start, so a subscription update between restarts can change
     // the member set without any extra bookkeeping. The anchor (first member) drives core
     // resolution, probes and display exactly like a single-node start's active server.
+    //
+    // The target goes through the same gate as every other activation path: OTHER (any case,
+    // e.g. a target persisted by an older version) is never a group, so it starts the current
+    // node alone; a known id in another case is canonicalised before membership compares it.
     unavailableGroupTargetId_.clear();
-    currentGroupLocationId_ = currentRequest_.config.ui().activeLocationGroupId.trimmed();
+    currentGroupLocationId_ = LocationCatalog::groupTargetId(currentRequest_.config.ui().activeLocationGroupId);
+    currentRequest_.config.ui().activeLocationGroupId = currentGroupLocationId_;
     currentGroupMembers_.clear();
     // The endpoint is per-activation: a fresh port and secret each group start, so a stale
     // poller can never read a new core's answers, and a restarted core cannot be mistaken for
@@ -938,19 +943,23 @@ std::optional<ProxySession::StartupProfile> ProxySession::resolveStartupProfile(
     currentRequest_.config.clashApiPort = 0;
     currentRequest_.config.clashApiSecret.clear();
     if (!currentGroupLocationId_.isEmpty()) {
-        currentGroupMembers_ = deps_.profileResolver.resolveGroupServers(currentGroupLocationId_);
-        // The cap is runtime policy, not membership: a huge subscription must not turn one
-        // generated config into hundreds of outbounds and a probe storm inside the core. The
-        // anchor is safe -- the resolver moved it to the front -- and the truncation is said
-        // out loud so "JP group, 20 node(s)" never looks like the group's real size.
-        constexpr int kMaxGroupMembers = 20;
-        if (currentGroupMembers_.size() > kMaxGroupMembers) {
+        // One plan decides members, anchor and launch core before anything is resolved: the
+        // anchor becomes the first member a group-capable core can run, foreign members are
+        // filtered out, and only then is the cap applied. The anchor's core is the one launched
+        // below, so the core that starts is always the core the config is written for.
+        const ClientConfigWriter::GroupLaunchPlan plan = LocationGroupLaunch::plan(
+            deps_.profileResolver, currentRequest_.config, currentGroupLocationId_,
+            currentRequest_.existingCoreTypes);
+        currentGroupMembers_ = plan.members;
+        if (plan.compatibleMemberCount > LocationGroupLaunch::kMaxGroupMembers) {
+            // Said out loud so "JP group, 20 node(s)" never looks like the group's real size.
             emit logMessage(tr("Location group '%1' has %2 server(s); the auto-select group is capped at %3.")
                 .arg(currentGroupLocationId_)
-                .arg(QString::number(currentGroupMembers_.size()))
-                .arg(QString::number(kMaxGroupMembers)));
-            currentGroupMembers_.erase(
-                currentGroupMembers_.begin() + kMaxGroupMembers, currentGroupMembers_.end());
+                .arg(QString::number(plan.compatibleMemberCount))
+                .arg(QString::number(LocationGroupLaunch::kMaxGroupMembers)));
+        }
+        if (!plan.members.isEmpty() && !plan.droppedMemberNames.isEmpty()) {
+            emit logMessage(ClientConfigWriter::droppedMembersMessage(plan.droppedMemberNames));
         }
         const int clashApiPort = pickFreeLoopbackPort();
         if (clashApiPort <= 0) {
@@ -967,9 +976,13 @@ std::optional<ProxySession::StartupProfile> ProxySession::resolveStartupProfile(
             // a retry would fail identically, so the failure is flagged for the host's
             // leave-group-mode offer.
             unavailableGroupTargetId_ = currentGroupLocationId_;
-            const QString message = QCoreApplication::translate(
-                "ProxySession", "Location group '%1' has no server this core can embed in an auto-select group.")
-                .arg(currentGroupLocationId_);
+            // A resolver that found members but none a group-capable core can run says why (the
+            // cores involved); an empty group keeps its own wording.
+            const QString message = !plan.droppedMemberNames.isEmpty() && !plan.failureMessage.isEmpty()
+                ? plan.failureMessage
+                : QCoreApplication::translate(
+                    "ProxySession", "Location group '%1' has no server this core can embed in an auto-select group.")
+                    .arg(currentGroupLocationId_);
             setCheckpointStatus(CoreStartupCheckpointStatus::Failed, context.steps.validateConfig, message);
             failStartup(OperationResult::fail(message));
             return std::nullopt;
@@ -1108,10 +1121,9 @@ void ProxySession::failStartup(const OperationResult& result)
     if (currentRequest_.warnOnFailure) {
         setServerWarning(tr("Please verify manually"));
     }
-    emit failed(result.message);
-    if (!unavailableGroupTarget.isEmpty()) {
-        emit groupTargetUnavailable(unavailableGroupTarget, result.message);
-    }
+    // The failure carries its kind: a spent target has one fallback (leave group mode), any
+    // other failure the ordinary one, and the host picks between them from this event alone.
+    emit failed(result.message, unavailableGroupTarget);
 }
 
 void ProxySession::cleanupAfterFailedStartup()
@@ -1769,7 +1781,7 @@ void ProxySession::handleCoreExited(int exitCode, int status, bool stopRequested
         managedSystemProxyActive_ = false;
         clearProxyStateAfterStopped();
         emit statusSyncRequested();
-        emit failed(restartDecision.message);
+        emit failed(restartDecision.message, QString());
         return;
     }
 

@@ -131,6 +131,7 @@ private slots:
     void aQueuedGroupSwitchAppliesOnSettle();
     void aUsersStopDiscardsAQueuedSwitch();
     void resumeWithoutAQueuedSwitchDoesNothing();
+    void activatingOtherConnectsTheCurrentNodeAlone();
 };
 
 void DefaultServerSwitchCoordinatorTests::leavingAGroupSessionOnTheAnchorReloadsTheCore()
@@ -331,6 +332,39 @@ void DefaultServerSwitchCoordinatorTests::resumeWithoutAQueuedSwitchDoesNothing(
     QCOMPARE(recorder.enableProxyCalls, 0);
     QCOMPARE(recorder.restartCoreCalls, 0);
     QCOMPARE(recorder.switchCoreCalls, 0);
+}
+
+// OTHER is never a group, whichever entry asks for it (menu, gesture, a replayed queued switch,
+// a legacy id in any case): activating it is a single-node activation of the current node. A
+// running OTHER-free group session leaves group mode on the way (restart); a stopped proxy
+// starts on the current node with no group target recorded.
+void DefaultServerSwitchCoordinatorTests::activatingOtherConnectsTheCurrentNodeAlone()
+{
+    {
+        Config config = makeSingleNodeConfig();
+        SwitchRecorder recorder;
+        recorder.coreRunning = false;
+        DefaultServerSwitchCoordinator coordinator(recorder.callbacks(config));
+
+        coordinator.activateLocationGroup(QStringLiteral("other"));
+
+        QVERIFY(config.ui().activeLocationGroupId.isEmpty());
+        QCOMPARE(config.currentIndexId, QStringLiteral("node-1"));
+        QCOMPARE(recorder.enableProxyCalls, 1);
+        QCOMPARE(recorder.restartCoreCalls, 0);
+    }
+    {
+        Config config = makeGroupSessionConfig();
+        SwitchRecorder recorder;
+        DefaultServerSwitchCoordinator coordinator(recorder.callbacks(config));
+
+        coordinator.activateLocationGroup(QStringLiteral("OTHER"));
+
+        QVERIFY(config.ui().activeLocationGroupId.isEmpty());
+        QCOMPARE(config.currentIndexId, QStringLiteral("member-0"));
+        QCOMPARE(recorder.restartCoreCalls, 1);
+        QCOMPARE(recorder.enableProxyCalls, 0);
+    }
 }
 
 QTEST_MAIN(DefaultServerSwitchCoordinatorTests)
