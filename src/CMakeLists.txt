@@ -39,6 +39,7 @@ set(SONGBIRD_SHARED_SOURCES
     appcore/CountryNameInference.cpp
     appcore/LocationCatalog.h
     appcore/LocationCatalog.cpp
+    appcore/LocationGroupLaunch.h
     domain/models/RuntimeState.h
     domain/models/RuntimeState.cpp
     appcore/AppRuntimeResolver.h
@@ -403,6 +404,8 @@ set(SONGBIRD_SOURCES
     app/ConfigBackupCoordinator.cpp
     app/DefaultServerSwitchCoordinator.h
     app/DefaultServerSwitchCoordinator.cpp
+    app/SessionFailureFallbackCoordinator.h
+    app/SessionFailureFallbackCoordinator.cpp
     app/CoreUpdateCoordinator.h
     app/CoreUpdateCoordinator.cpp
     app/CoreUpdatePendingState.h

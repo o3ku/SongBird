@@ -288,6 +288,14 @@ void MainWindow::setLocationGroupActivatableProvider(std::function<bool(const QS
     locationGroupActivatableProvider_ = std::move(provider);
 }
 
+QString MainWindow::viewedLocationId() const
+{
+    if (subscriptionViewController_ == nullptr || !subscriptionViewController_->groupByLocation()) {
+        return {};
+    }
+    return SubscriptionViewSupport::locationIdFromTabKey(subscriptionViewController_->currentTabKey());
+}
+
 void MainWindow::exportServersToFile(
     const QStringList& indexIds,
     const std::function<QString(const QStringList&)>& provider,

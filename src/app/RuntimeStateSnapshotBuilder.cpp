@@ -6,6 +6,7 @@
 
 #include "common/LocalInboundPorts.h"
 #include "domain/models/RoutingProfiles.h"
+#include "appcore/LocationGroupLaunch.h"
 #include "appcore/ProxyUiStateDecision.h"
 
 RuntimeStateSnapshotBuilder::RuntimeStateSnapshotBuilder(Callbacks callbacks)
@@ -22,9 +23,7 @@ QString RuntimeStateSnapshotBuilder::displayServerName(const Inputs& inputs) con
         return inputs.currentServerName;
     }
 
-    const QString groupName = inputs.activeLocationGroupId == QLatin1String("FAVORITE")
-        ? QCoreApplication::translate("AppBootstrap", "Favorite")
-        : inputs.activeLocationGroupId;
+    const QString groupName = LocationGroupLaunch::displayName(inputs.activeLocationGroupId);
     const QString withGroup = QCoreApplication::translate("AppBootstrap", "%1 group, %2 node(s)")
         .arg(groupName)
         .arg(inputs.activeLocationGroupMemberCount);
