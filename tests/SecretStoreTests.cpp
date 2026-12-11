@@ -59,6 +59,59 @@ public:
     QString unprotect(const QString&) const override { return {}; }
 };
 
+// Counts the calls that reach the platform store, and -- like the macOS store, which draws a
+// fresh IV per call -- never returns the same stored form twice for the same plaintext.
+struct StoreCalls {
+    int protect = 0;
+    int unprotect = 0;
+};
+
+class CountingSecretStore final : public ISecretStore {
+public:
+    explicit CountingSecretStore(std::shared_ptr<StoreCalls> calls)
+        : calls_(std::move(calls))
+    {
+    }
+
+    bool available() const override { return true; }
+
+    QString protect(const QString& plaintext) const override
+    {
+        if (plaintext.isEmpty()) {
+            return {};
+        }
+        ++calls_->protect;
+        return SecretStoreFormat::protectedPrefix() + QStringLiteral("count:%1:").arg(calls_->protect)
+            + QString::fromLatin1(plaintext.toUtf8().toBase64());
+    }
+
+    QString unprotect(const QString& stored) const override
+    {
+        ++calls_->unprotect;
+        if (!SecretStoreFormat::isProtectedValue(stored)) {
+            return {};
+        }
+        const QString payload = SecretStoreFormat::stripProtectedPrefix(stored);
+        if (!payload.startsWith(QStringLiteral("count:"))) {
+            return {};
+        }
+        const int separator = payload.indexOf(QLatin1Char(':'), 6);
+        if (separator < 0) {
+            return {};
+        }
+        return QString::fromUtf8(QByteArray::fromBase64(payload.mid(separator + 1).toLatin1()));
+    }
+
+private:
+    std::shared_ptr<StoreCalls> calls_;
+};
+
+QByteArray readBytes(const QString& path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
 QString makeConfigPath(QTemporaryDir& tempDir)
 {
     return tempDir.filePath(QStringLiteral("songbird.json"));
@@ -129,6 +182,9 @@ private slots:
     void repositoryWarnsAndKeepsPlaintextWhenProtectFails();
     void repositoryIgnoresUndecryptableValuesAndWarns();
     void repositoryDoesNotDoubleEncryptProtectedValues();
+    void anUnchangedSaveDoesNotReachTheStoreOrTheFile();
+    void aChangedSaveProtectsOnlyTheChangedCredential();
+    void anExternalEditIsNotMistakenForAnUnchangedFile();
 };
 
 void SecretStoreTests::codecRoundTripsServerSecretsAndInboundPassword()
@@ -309,6 +365,106 @@ void SecretStoreTests::repositoryDoesNotDoubleEncryptProtectedValues()
     QCOMPARE(secondLoad.collection().servers.at(0).id, QStringLiteral("secret-uuid"));
     QVERIFY(repository.save(secondLoad));
     QCOMPARE(serverField(readJsonFile(configPath), QStringLiteral("id")), storedAfterFirstSave);
+}
+
+// Activating a node saved the whole config twice, and each save protected every credential and
+// decrypted every stored one again to decide whether anything had changed. With nothing changed
+// a save must now be decided in memory: no store call, no file write.
+void SecretStoreTests::anUnchangedSaveDoesNotReachTheStoreOrTheFile()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    QTemporaryDir stateDir;
+    QVERIFY(stateDir.isValid());
+    const QString configPath = makeConfigPath(tempDir);
+    QVERIFY(writeJsonFile(configPath, makeLegacyRoot()));
+
+    auto calls = std::make_shared<StoreCalls>();
+    JsonConfigRepository repository(configPath, std::make_unique<CountingSecretStore>(calls), stateDir.path());
+    const Config config = repository.load();
+    QVERIFY(repository.lastLoadError().isEmpty());
+    // The migration protected the four legacy credentials.
+    QCOMPARE(calls->protect, 4);
+    const QByteArray migrated = readBytes(configPath);
+
+    const StoreCalls before = *calls;
+    QVERIFY(repository.save(config));
+    QVERIFY(repository.save(config));
+    QCOMPARE(calls->protect, before.protect);
+    QCOMPARE(calls->unprotect, before.unprotect);
+    QCOMPARE(readBytes(configPath), migrated);
+
+    // A fresh repository over the same file starts from a clean load: one decrypt per credential,
+    // and then the same in-memory skip.
+    auto freshCalls = std::make_shared<StoreCalls>();
+    JsonConfigRepository fresh(configPath, std::make_unique<CountingSecretStore>(freshCalls), stateDir.path());
+    const Config reloaded = fresh.load();
+    QCOMPARE(reloaded.collection().servers.at(0).id, QStringLiteral("secret-uuid"));
+    QCOMPARE(freshCalls->unprotect, 4);
+    QCOMPARE(freshCalls->protect, 0);
+    QVERIFY(fresh.save(reloaded));
+    QCOMPARE(freshCalls->unprotect, 4);
+    QCOMPARE(freshCalls->protect, 0);
+    QCOMPARE(readBytes(configPath), migrated);
+}
+
+void SecretStoreTests::aChangedSaveProtectsOnlyTheChangedCredential()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    QTemporaryDir stateDir;
+    QVERIFY(stateDir.isValid());
+    const QString configPath = makeConfigPath(tempDir);
+    QVERIFY(writeJsonFile(configPath, makeLegacyRoot()));
+
+    auto calls = std::make_shared<StoreCalls>();
+    JsonConfigRepository repository(configPath, std::make_unique<CountingSecretStore>(calls), stateDir.path());
+    Config config = repository.load();
+    const QString storedPrivateKey = serverField(readJsonFile(configPath), QStringLiteral("privateKey"));
+
+    const StoreCalls before = *calls;
+    config.collection().servers[0].id = QStringLiteral("rotated-uuid");
+    QVERIFY(repository.save(config));
+    QCOMPARE(calls->protect, before.protect + 1);
+    QCOMPARE(calls->unprotect, before.unprotect);
+
+    const QJsonObject stored = readJsonFile(configPath);
+    // The unchanged credential keeps the stored form it already had.
+    QCOMPARE(serverField(stored, QStringLiteral("privateKey")), storedPrivateKey);
+    QVERIFY(SecretStoreFormat::isProtectedValue(serverField(stored, QStringLiteral("id"))));
+
+    auto readerCalls = std::make_shared<StoreCalls>();
+    JsonConfigRepository verifier(configPath, std::make_unique<CountingSecretStore>(readerCalls), stateDir.path());
+    QCOMPARE(verifier.load().collection().servers.at(0).id, QStringLiteral("rotated-uuid"));
+}
+
+// The in-memory skip is only as good as the claim that nobody else wrote the file. A file that
+// changed under the repository (a sync client, a hand edit) must be written again.
+void SecretStoreTests::anExternalEditIsNotMistakenForAnUnchangedFile()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    QTemporaryDir stateDir;
+    QVERIFY(stateDir.isValid());
+    const QString configPath = makeConfigPath(tempDir);
+    QVERIFY(writeJsonFile(configPath, makeLegacyRoot()));
+
+    auto calls = std::make_shared<StoreCalls>();
+    JsonConfigRepository repository(configPath, std::make_unique<CountingSecretStore>(calls), stateDir.path());
+    const Config config = repository.load();
+    QVERIFY(repository.save(config));
+
+    QJsonObject edited = readJsonFile(configPath);
+    QJsonArray servers = edited.value(QStringLiteral("servers")).toArray();
+    QJsonObject server = servers.at(0).toObject();
+    server.insert(QStringLiteral("address"), QStringLiteral("edited-elsewhere.example"));
+    servers[0] = server;
+    edited.insert(QStringLiteral("servers"), servers);
+    QVERIFY(writeJsonFile(configPath, edited));
+    QCOMPARE(serverField(readJsonFile(configPath), QStringLiteral("address")), QStringLiteral("edited-elsewhere.example"));
+
+    QVERIFY(repository.save(config));
+    QCOMPARE(serverField(readJsonFile(configPath), QStringLiteral("address")), QStringLiteral("example.com"));
 }
 
 QTEST_MAIN(SecretStoreTests)

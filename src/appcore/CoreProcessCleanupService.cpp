@@ -187,3 +187,15 @@ QStringList CoreProcessCleanupService::cleanupCoreProcessesUsingConfiguredPorts(
     return {};
 #endif
 }
+
+std::optional<bool> CoreProcessCleanupService::isLoopbackTcpPortListening(quint16 port)
+{
+#if defined(Q_OS_WIN)
+    // An empty answer is also what a failed table read returns; the readiness wait keeps a
+    // periodic connect probe for exactly that case, so "not listed" never decides on its own.
+    return !tcpListeningPidsForPorts(QSet<quint16>{port}).isEmpty();
+#else
+    Q_UNUSED(port);
+    return std::nullopt;
+#endif
+}

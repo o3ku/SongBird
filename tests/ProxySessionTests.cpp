@@ -92,6 +92,12 @@ private slots:
     void healthWatchClearsTheWarningWhenTheNodeAnswersAgain();
     void healthWatchDoesNotRunWithoutAnInjectedCheck();
     void healthWatchStopsWhenTheSessionStops();
+
+    void aNormalStartDoesNotRunTheCoreConfigCheck();
+    void aCoreThatExitsBeforeReadyWithARejectedConfigFailsTheStartup();
+    void aCoreThatExitsBeforeReadyWithAValidConfigIsRestartedAsBefore();
+    void anExitAfterTheSessionIsUpDoesNotRunTheConfigCheck();
+    void theActivationTimingLineReachesTheLog();
 };
 
 namespace {
@@ -473,7 +479,7 @@ struct ProxySessionHarness final
 
     bool skipCoreChecks() const override
     {
-        return true;
+        return skipCoreChecksValue;
     }
 
     bool isWindowsPlatform() const override
@@ -591,6 +597,9 @@ struct ProxySessionHarness final
     CoreInfo coreInfo;
     QString currentServerIndexId;
     bool systemProxyEnabled = false;
+    // True for every test written before the config check moved off the start path; the
+    // early-exit diagnostic tests turn it off to run the (scripted) check.
+    bool skipCoreChecksValue = true;
     bool proxyUpdateSucceeds = true;
     int proxyUpdateCount = 0;
     int cancelBackgroundTaskCount = 0;
@@ -2388,6 +2397,188 @@ void ProxySessionTests::healthWatchStopsWhenTheSessionStops()
     // Stopping clears the warning along with the rest of the server state, so a stopped session
     // never shows a stale "node unavailable".
     QVERIFY(harness.session->serverWarning().isEmpty());
+}
+
+// The core config check left the start path: the core validates its own config, and the check was
+// a second synchronous core run on the GUI thread per start. With checks enabled a start that
+// goes all the way to Proxying must not have run it once.
+void ProxySessionTests::aNormalStartDoesNotRunTheCoreConfigCheck()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+    QVERIFY(harness.proxyServer.listen());
+    harness.skipCoreChecksValue = false;
+    int checkCount = 0;
+    harness.session->setCoreConfigCheck([&checkCount](const CoreInfo&, const QString&) {
+        ++checkCount;
+        return OperationResult::ok(QStringLiteral("config ok"));
+    });
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+    harness.activeServer = harness.launchableServer();
+    harness.currentServerIndexId = harness.activeServer->indexId;
+
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    harness.session->start(harness.launchableRequest());
+    QCOMPARE(harness.mainCore.startCount, 1);
+    harness.mainCore.triggerStarted(QStringLiteral("core is up"));
+
+    QTRY_COMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+    QCOMPARE(failedSpy.count(), 0);
+    QCOMPARE(checkCount, 0);
+
+    harness.session->stop(true);
+}
+
+// The check is still the diagnostic for a core that dies before it is ready: a rejected config
+// fails the startup with the check's own message, and is not fed to the crash-restart loop (the
+// same config would be rejected on every restart).
+void ProxySessionTests::aCoreThatExitsBeforeReadyWithARejectedConfigFailsTheStartup()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+    QVERIFY(harness.proxyServer.listen());
+    harness.skipCoreChecksValue = false;
+    int checkCount = 0;
+    QString checkedConfigPath;
+    harness.session->setCoreConfigCheck(
+        [&checkCount, &checkedConfigPath](const CoreInfo&, const QString& configPath) {
+            ++checkCount;
+            checkedConfigPath = configPath;
+            return OperationResult::fail(QStringLiteral("decode config: unknown field \"bogus\""));
+        });
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+    harness.activeServer = harness.launchableServer();
+    harness.currentServerIndexId = harness.activeServer->indexId;
+
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+    harness.session->start(harness.launchableRequest());
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::StartCoreProcess));
+    QCOMPARE(checkCount, 0);
+
+    // The core rejects its config and exits on its own, before it ever reported started.
+    harness.mainCore.running = false;
+    harness.mainCore.triggerExited(false);
+
+    QCOMPARE(checkCount, 1);
+    QCOMPARE(checkedConfigPath, harness.tempDir.filePath(QStringLiteral("runtime.json")));
+    QCOMPARE(failedSpy.count(), 1);
+    QVERIFY(failedSpy.at(0).at(0).toString().contains(QStringLiteral("bogus")));
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
+    // No crash restart was scheduled for it.
+    QVERIFY2(findLogLine(logLines(logSpy), QStringLiteral("Restarting")).isEmpty(),
+        qPrintable(logLines(logSpy).join(QStringLiteral("\n"))));
+    QCOMPARE(harness.mainCore.startCount, 1);
+}
+
+// A config the check accepts says the exit was something else, so it is handled exactly as before
+// the diagnostic existed: the crash-restart policy takes it.
+void ProxySessionTests::aCoreThatExitsBeforeReadyWithAValidConfigIsRestartedAsBefore()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+    QVERIFY(harness.proxyServer.listen());
+    harness.skipCoreChecksValue = false;
+    int checkCount = 0;
+    harness.session->setCoreConfigCheck([&checkCount](const CoreInfo&, const QString&) {
+        ++checkCount;
+        return OperationResult::ok(QStringLiteral("config ok"));
+    });
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+    harness.activeServer = harness.launchableServer();
+    harness.currentServerIndexId = harness.activeServer->indexId;
+
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+    harness.session->start(harness.launchableRequest());
+
+    harness.mainCore.running = false;
+    harness.mainCore.triggerExited(false);
+
+    QCOMPARE(checkCount, 1);
+    QCOMPARE(failedSpy.count(), 0);
+    QVERIFY2(!findLogLine(logLines(logSpy), QStringLiteral("Restarting")).isEmpty(),
+        qPrintable(logLines(logSpy).join(QStringLiteral("\n"))));
+
+    harness.session->stop(true);
+}
+
+// Once the session is up the core has carried traffic on that config; a later exit is a crash,
+// not a config problem, and must not pay for a check run.
+void ProxySessionTests::anExitAfterTheSessionIsUpDoesNotRunTheConfigCheck()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+    QVERIFY(harness.proxyServer.listen());
+    harness.skipCoreChecksValue = false;
+    int checkCount = 0;
+    harness.session->setCoreConfigCheck([&checkCount](const CoreInfo&, const QString&) {
+        ++checkCount;
+        return OperationResult::fail(QStringLiteral("must not be consulted"));
+    });
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+    harness.activeServer = harness.launchableServer();
+    harness.currentServerIndexId = harness.activeServer->indexId;
+
+    harness.session->start(harness.launchableRequest());
+    harness.mainCore.triggerStarted(QStringLiteral("core is up"));
+    QTRY_COMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+
+    harness.mainCore.running = false;
+    harness.mainCore.triggerExited(false, QProcess::CrashExit);
+    QCOMPARE(checkCount, 0);
+
+    harness.session->stop(true);
+}
+
+// One `activation-timing` line per activation, carrying the activation id and the cumulative time
+// each stage was reached, ending at proxying.
+void ProxySessionTests::theActivationTimingLineReachesTheLog()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+    QVERIFY(harness.proxyServer.listen());
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+    harness.activeServer = harness.launchableServer();
+    harness.currentServerIndexId = harness.activeServer->indexId;
+
+    QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+    harness.session->start(harness.launchableRequest());
+    harness.mainCore.triggerStarted(QStringLiteral("core is up"));
+    QTRY_COMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+
+    const QStringList lines = logLines(logSpy);
+    QStringList timingLines;
+    for (const QString& line : lines) {
+        if (line.startsWith(QStringLiteral("activation-timing"))) {
+            timingLines << line;
+        }
+    }
+    QCOMPARE(timingLines.size(), 1);
+    const QString timing = timingLines.constFirst();
+    QVERIFY2(timing.contains(QStringLiteral("id=") + harness.session->activationId()), qPrintable(timing));
+    for (const char* stage : {"environment-cleanup=+", "write-core-config=+", "start-core-process=+",
+             "core-process-started=+", "core-listening=+", "apply-system-proxy=+", "proxying=+", "total="}) {
+        QVERIFY2(timing.contains(QLatin1String(stage)), qPrintable(timing));
+    }
+
+    // A stop after Proxying is not part of the activation and writes no second line.
+    harness.session->stop(true);
+    int after = 0;
+    for (const QString& line : logLines(logSpy)) {
+        after += line.startsWith(QStringLiteral("activation-timing")) ? 1 : 0;
+    }
+    QCOMPARE(after, 1);
 }
 
 QTEST_MAIN(ProxySessionTests)
