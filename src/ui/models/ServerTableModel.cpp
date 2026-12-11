@@ -30,11 +30,10 @@ ServerTableModel::ServerTableModel(QObject* parent)
 
 void ServerTableModel::setItems(const QList<VmessItem>& items, QString currentIndexId)
 {
-    beginResetModel();
-    items_.clear();
-    items_.reserve(items.size());
+    QList<ServerTableRow> rows;
+    rows.reserve(items.size());
     for (const VmessItem& item : items) {
-        items_.append(ServerTableRow{
+        rows.append(ServerTableRow{
             item.indexId,
             item.configType,
             serverDisplayName(item),
@@ -45,6 +44,17 @@ void ServerTableModel::setItems(const QList<VmessItem>& items, QString currentIn
             item.locationOverride,
             item.favorite});
     }
+
+    // Activating another node re-syncs the whole window with an unchanged server list. A model
+    // reset there rebuilds every view and proxy row (and drops the selection) just to move the
+    // "current" mark, so when only the current id changed the mark is moved in place instead.
+    if (rows == items_) {
+        setActiveIndexId(currentIndexId);
+        return;
+    }
+
+    beginResetModel();
+    items_ = std::move(rows);
     rowByIndexId_.clear();
     rowByIndexId_.reserve(items_.size());
     for (int row = 0; row < items_.size(); ++row) {

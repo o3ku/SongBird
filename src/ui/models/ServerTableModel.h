@@ -21,6 +21,15 @@ struct ServerTableRow {
     // of the item, and favorite drives both the filter and the star decoration.
     QString locationOverride;
     bool favorite = false;
+
+    bool operator==(const ServerTableRow& other) const
+    {
+        return indexId == other.indexId && configType == other.configType
+            && displayName == other.displayName && address == other.address && port == other.port
+            && testResult == other.testResult && subId == other.subId
+            && locationOverride == other.locationOverride && favorite == other.favorite;
+    }
+    bool operator!=(const ServerTableRow& other) const { return !(*this == other); }
 };
 
 class ServerTableModel final : public QAbstractTableModel {
