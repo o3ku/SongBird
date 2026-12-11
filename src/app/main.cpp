@@ -11,6 +11,7 @@
 #include <QLibraryInfo>
 #include <QLocale>
 #include <QMessageBox>
+#include <QPixmapCache>
 #include <QThread>
 #include <QTimer>
 #include <QTranslator>
@@ -217,6 +218,10 @@ int main(int argc, char* argv[])
 #endif
 
     QApplication app(argc, argv);
+    // Qt's default pixmap cache is 10 MB, and with AA_UseHighDpiPixmaps every themed icon and
+    // style element is cached at device pixels. The window's icon set fits comfortably in
+    // 2 MB; past that the cache only holds pixmaps for widgets that are no longer on screen.
+    QPixmapCache::setCacheLimit(2048);
     app.setApplicationName(QStringLiteral("SongBird"));
     app.setOrganizationName(QStringLiteral("SongBird"));
     app.setApplicationVersion(QStringLiteral(SONGBIRD_APP_VERSION));

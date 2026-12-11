@@ -5,6 +5,7 @@
 
 #include <QCoreApplication>
 #include <QMessageBox>
+#include <QPixmapCache>
 #include <QStringList>
 
 #include "app/AutoSwitchCoordinator.h"
@@ -14,6 +15,7 @@
 #include "app/DefaultServerSwitchCoordinator.h"
 #include "app/SessionFailureFallbackCoordinator.h"
 #include "app/NetworkCheckCoordinator.h"
+#include "app/ProcessMemoryTrimCoordinator.h"
 #include "app/GeoResourceUpdateCoordinator.h"
 #include "appcore/ProxySession.h"
 #include "app/ServerCollectionCoordinator.h"
@@ -30,6 +32,7 @@
 #include "domain/models/CoreTypeItem.h"
 #include "domain/models/RuntimeState.h"
 #include "platform/ISystemProxyService.h"
+#include "platform/ProcessMemory.h"
 #include "runtime/CoreLaunchCompatDecision.h"
 #include "ui/dialogs/NetworkCheckDialog.h"
 #include "services/ProxyGroupStatusPoller.h"
@@ -448,6 +451,20 @@ void AppBootstrap::wireBackgroundTaskSignals()
                      objects_->trayController.get(), &TrayController::setBackgroundTaskRunning);
     QObject::connect(objects_->backgroundTasks.get(), &BackgroundTaskCoordinator::descriptionChanged,
                      objects_->trayController.get(), &TrayController::setBackgroundTaskDescription);
+
+    // Memory hand-back. Every subscription update and import, speed test (including the
+    // auto-switch warm rounds) and core/geo/app download holds the single background task
+    // slot, so its running -> idle edge is the "a big job just finished" moment; the window's
+    // own hide is the "gone to the tray" moment. The coordinator debounces both.
+    objects_->processMemoryTrimCoordinator = std::make_unique<ProcessMemoryTrimCoordinator>(
+        ProcessMemoryTrimCoordinator::Operations{
+            []() { ProcessMemory::releaseFreeHeapMemory(); },
+            []() { ProcessMemory::trimWorkingSet(); },
+            []() { QPixmapCache::clear(); }});
+    objects_->processMemoryTrimCoordinator->watchWindow(objects_->mainWindow.get());
+    QObject::connect(objects_->backgroundTasks.get(), &BackgroundTaskCoordinator::runningChanged,
+                     objects_->processMemoryTrimCoordinator.get(),
+                     &ProcessMemoryTrimCoordinator::noteBackgroundTaskRunning);
 }
 
 void AppBootstrap::wireMainWindowCommands()

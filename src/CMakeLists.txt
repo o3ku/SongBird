@@ -437,6 +437,9 @@ set(SONGBIRD_SOURCES
     app/UdpRelayDiagnosisCoordinator.cpp
     app/NetworkCheckCoordinator.h
     app/NetworkCheckCoordinator.cpp
+    app/ProcessMemoryTrimCoordinator.h
+    app/ProcessMemoryTrimCoordinator.cpp
+    platform/ProcessMemory.h
     app/AutoSwitchCoordinator.h
     app/AutoSwitchCoordinator.cpp
     app/SpeedTestCoordinator.h
@@ -592,6 +595,7 @@ set(SONGBIRD_SOURCES
 # implementation existing here.
 if(WIN32)
     list(APPEND SONGBIRD_SOURCES
+        platform/windows/ProcessMemory.cpp
         platform/windows/WindowsAutoRunService.h
         platform/windows/WindowsAutoRunService.cpp
         platform/windows/WindowsUwpLoopbackService.h
@@ -603,6 +607,12 @@ elseif(APPLE)
     list(APPEND SONGBIRD_SOURCES
         platform/macos/MacAutoRunService.h
         platform/macos/MacAutoRunService.cpp
+        # macOS has no heap or working-set hand-back worth making; it shares the no-op.
+        platform/null/ProcessMemory.cpp
+    )
+else()
+    list(APPEND SONGBIRD_SOURCES
+        platform/null/ProcessMemory.cpp
     )
 endif()
 
@@ -789,6 +799,28 @@ target_include_directories(songbird
         ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
+# Keep QtNetwork's bearer plugins out of a static Qt5 link. A static Qt 5.14+ imports every
+# plugin type a linked module declares, and for QtNetwork that is "bearer" (generic +
+# nativewifi on Windows): each QNetworkAccessManager then brings up a
+# QNetworkConfigurationManager whose engines poll the interfaces from their own thread every
+# ten seconds, and nativewifi loads wlanapi. Nothing here uses the bearer API (it is
+# deprecated in 5.15 and gone in Qt 6), and without it QNAM stops second-guessing
+# reachability when the TUN adapter comes and goes. A shared Qt (the Linux and macOS builds)
+# loads plugins at run time and has nothing to exclude, so the call is limited to a static
+# Qt5 Core. A function, not inline code, so tests/ applies the same rule to its executables.
+function(songbird_exclude_qt_bearer_plugins target_name)
+    if(NOT QT_VERSION_MAJOR EQUAL 5 OR NOT COMMAND qt5_import_plugins OR NOT TARGET Qt5::Core)
+        return()
+    endif()
+    get_target_property(_songbird_qt_core_type Qt5::Core TYPE)
+    if(_songbird_qt_core_type STREQUAL "STATIC_LIBRARY")
+        qt5_import_plugins(${target_name} EXCLUDE_BY_TYPE bearer)
+    endif()
+endfunction()
+
+songbird_exclude_qt_bearer_plugins(songbird)
+songbird_exclude_qt_bearer_plugins(songbird_shared_objs)
+
 target_compile_definitions(songbird
     PRIVATE
         SONGBIRD_APP_VERSION="${SONGBIRD_DISPLAY_VERSION}"
@@ -827,7 +859,12 @@ if(APPLE)
     )
 endif()
 
-option(SONGBIRD_ENABLE_UPX "Compress release SongBird executable with UPX when upx is available" ON)
+# Off by default. A UPX-packed executable is unpacked into freshly allocated, writable memory
+# at start-up, so the whole image (code, read-only data, Qt's resources) becomes private,
+# committed memory of every SongBird process instead of file-backed pages that Windows can
+# share, page in on demand and discard under pressure. A smaller download is not worth a
+# Private Bytes figure that grows by roughly the size of the executable.
+option(SONGBIRD_ENABLE_UPX "Compress release SongBird executable with UPX when upx is available" OFF)
 set(SONGBIRD_UPX_BUILD_TYPES "Release;MinSizeRel" CACHE STRING "Build types that run UPX on SongBird executable")
 # Never on macOS. UPX rewrites the Mach-O header of the bundle's main executable, and macOS
 # refuses to run an arm64 binary whose signature no longer covers its contents -- so a UPX

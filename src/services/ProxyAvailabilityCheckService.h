@@ -2,6 +2,8 @@
 
 #include <QString>
 
+class QNetworkAccessManager;
+
 #include "common/OperationResult.h"
 #include "common/PortValidator.h"
 
@@ -28,4 +30,10 @@ struct ProxyAvailabilityCheckConfig {
 class ProxyAvailabilityCheckService {
 public:
     OperationResult check(const ProxyAvailabilityCheckConfig& config) const;
+
+    // The manager https checks on this thread reuse, or null when there is none yet or this is
+    // the GUI thread (which gets a per-call manager). Off the GUI thread one manager is kept per
+    // worker thread, so the health watch's pooled thread does not start and join Qt's internal
+    // network thread on every probe. Exposed for tests, which pin that reuse.
+    static const QNetworkAccessManager* sharedManagerForCurrentThread();
 };

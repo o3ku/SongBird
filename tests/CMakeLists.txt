@@ -299,6 +299,9 @@ function(songbird_add_qt_test target_name test_name)
             songbird_shared_objs
             ${SONGBIRD_TEST_LIBRARIES}
     )
+    # Same plugin set as the app (see src/CMakeLists.txt), so a test exercises the
+    # QNetworkAccessManager the release build ships.
+    songbird_exclude_qt_bearer_plugins(${target_name})
 
     add_test(NAME ${test_name} COMMAND ${target_name})
     set_tests_properties(${test_name} PROPERTIES
@@ -861,6 +864,29 @@ songbird_add_qt_test(songbird_udp_relay_diagnosis_tests udp-relay-diagnosis
     LIBRARIES
         Qt${QT_VERSION_MAJOR}::Test
         Qt${QT_VERSION_MAJOR}::Network
+)
+
+# When the process hands memory back: the debounce on finished background jobs and the single
+# working-set trim after the window went to the tray. The platform calls are injected, so the
+# timing is tested here and the real Win32 calls only run in the app; the platform source the
+# test does link is the no-op stand-in on Linux/macOS and the real one on Windows.
+set(SONGBIRD_PROCESS_MEMORY_TRIM_TEST_SOURCES
+    ProcessMemoryTrimCoordinatorTests.cpp
+    ../src/app/ProcessMemoryTrimCoordinator.h
+    ../src/app/ProcessMemoryTrimCoordinator.cpp
+    ../src/platform/ProcessMemory.h
+)
+if(WIN32)
+    list(APPEND SONGBIRD_PROCESS_MEMORY_TRIM_TEST_SOURCES ../src/platform/windows/ProcessMemory.cpp)
+else()
+    list(APPEND SONGBIRD_PROCESS_MEMORY_TRIM_TEST_SOURCES ../src/platform/null/ProcessMemory.cpp)
+endif()
+
+songbird_add_qt_test(songbird_process_memory_trim_tests process-memory-trim
+    SOURCES
+        ${SONGBIRD_PROCESS_MEMORY_TRIM_TEST_SOURCES}
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
 )
 
 # The network check's brain: the two wire parsers and the verdict table. Pure headers, so this

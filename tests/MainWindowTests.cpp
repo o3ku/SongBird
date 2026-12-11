@@ -1,6 +1,7 @@
 #include <QtTest>
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QBoxLayout>
 #include <QClipboard>
@@ -107,6 +108,7 @@ private slots:
     void trayMenuSupportBuildsServerAndRoutingEntries();
     void trayMenuSupportFiltersServersToCurrentSubscriptionGroup();
     void trayMenuSupportReservesIconColumnForPlainItems();
+    void trayMenuRebuildDoesNotAccumulateActionGroups();
     void logDelegateUsesViewportWidthForSingleLineHeight();
     void logDelegateKeepsReportedSingleLineAtWideWidth();
     void logViewRelayoutsItemHeightAfterResize();
@@ -121,6 +123,7 @@ private slots:
     void serverContextMenuSelectsClickedUnselectedRow();
     void serverContextMenuCopyUrlActionSupportsSingleAndMultiSelection();
     void serverContextMenuOnUngroupedBlankAreaShowsAddServerOnly();
+    void serverContextMenuFavoriteActionDoesNotOutliveTheMenu();
     void setConfigReappliesFallbackSubscriptionFilterWhenSelectedTabDisappears();
     void subscriptionTabsFollowTheSubscriptionListOrderAndPinUngroupedLast();
     void subscriptionTabToolTipReportsTheLastRefresh();
@@ -1793,6 +1796,56 @@ void MainWindowTests::trayMenuSupportFiltersServersToCurrentSubscriptionGroup()
     QCOMPARE(filtered.size(), servers.size());
 }
 
+// Every window sync and every speed-test batch rebuilds the tray's server and routing menus.
+// QMenu::clear() only deletes actions, so a group parented to the menu used to survive each
+// rebuild; the child count has to settle instead of growing by one per rebuild.
+void MainWindowTests::trayMenuRebuildDoesNotAccumulateActionGroups()
+{
+    QList<TrayServerEntry> servers;
+    servers.append(TrayServerEntry{QStringLiteral("server-1"), QStringLiteral("First"), QStringLiteral("42 ms")});
+    servers.append(TrayServerEntry{QStringLiteral("server-2"), QStringLiteral("Second"), QString()});
+    QList<TrayRoutingEntry> routings;
+    routings.append(TrayRoutingEntry{QStringLiteral("routing-1"), QStringLiteral("Global"), QString()});
+    routings.append(TrayRoutingEntry{QStringLiteral("routing-2"), QStringLiteral("Direct"), QString()});
+
+    QObject receiver;
+    QMenu serverMenu;
+    QMenu routingMenu;
+    const auto ignore = [](const QString&) {};
+    const auto directGroups = [](const QMenu& menu) {
+        return menu.findChildren<QActionGroup*>(QString(), Qt::FindDirectChildrenOnly).size();
+    };
+
+    TrayMenuSupport::rebuildServerMenu(&serverMenu, servers, QStringLiteral("server-1"), &receiver, ignore);
+    TrayMenuSupport::rebuildRoutingMenu(&routingMenu, routings, QStringLiteral("routing-1"), &receiver, ignore);
+    const int serverChildrenAfterFirstBuild = serverMenu.children().size();
+    const int routingChildrenAfterFirstBuild = routingMenu.children().size();
+
+    for (int rebuild = 0; rebuild < 20; ++rebuild) {
+        TrayMenuSupport::rebuildServerMenu(&serverMenu, servers, QStringLiteral("server-2"), &receiver, ignore);
+        TrayMenuSupport::rebuildRoutingMenu(&routingMenu, routings, QStringLiteral("routing-2"), &receiver, ignore);
+    }
+
+    QCOMPARE(directGroups(serverMenu), 1);
+    QCOMPARE(directGroups(routingMenu), 1);
+    QCOMPARE(serverMenu.children().size(), serverChildrenAfterFirstBuild);
+    QCOMPARE(routingMenu.children().size(), routingChildrenAfterFirstBuild);
+
+    // The rebuilt group still makes the entries exclusive.
+    auto* second = serverMenu.findChild<QAction*>(QStringLiteral("trayServerAction_1"));
+    QVERIFY(second != nullptr);
+    QVERIFY(second->actionGroup() != nullptr);
+    QVERIFY(second->actionGroup()->isExclusive());
+
+    // An empty list leaves only the placeholder, and no group.
+    TrayMenuSupport::rebuildServerMenu(&serverMenu, {}, QString(), &receiver, ignore);
+    TrayMenuSupport::rebuildRoutingMenu(&routingMenu, {}, QString(), &receiver, ignore);
+    QCOMPARE(directGroups(serverMenu), 0);
+    QCOMPARE(directGroups(routingMenu), 0);
+    QCOMPARE(serverMenu.actions().size(), 1);
+    QCOMPARE(routingMenu.actions().size(), 1);
+}
+
 void MainWindowTests::trayMenuSupportReservesIconColumnForPlainItems()
 {
     QMenu menu;
@@ -2316,6 +2369,57 @@ void MainWindowTests::serverContextMenuCopyUrlActionSupportsSingleAndMultiSelect
     QVERIFY(!secondShareUrl.isEmpty());
     QVERIFY(waitForClipboardText(firstShareUrl + QChar('\n') + secondShareUrl));
     QVERIFY(multiSelectionActions.contains(QStringLiteral("Copy Url")));
+}
+
+// The favorite toggle is built per right-click. It used to be parented to the table view, so it
+// (and the id list its slot captures) outlived the menu that deletes itself on hide.
+void MainWindowTests::serverContextMenuFavoriteActionDoesNotOutliveTheMenu()
+{
+    MainWindow window;
+    Config config = createServerSelectionConfig();
+    window.setConfig(config);
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* serverView = window.findChild<QTableView*>(QStringLiteral("serverTableView"));
+    QVERIFY(serverView != nullptr);
+    const QModelIndex firstIndex = serverView->model()->index(0, 0);
+    QVERIFY(firstIndex.isValid());
+    selectServerRow(serverView, firstIndex.row());
+    QCoreApplication::processEvents();
+    const QPoint menuPoint = serverView->visualRect(firstIndex).center();
+
+    const auto favoriteActionsUnderView = [serverView]() {
+        return serverView->findChildren<QAction*>(QStringLiteral("toggleServerFavoriteAction")).size();
+    };
+
+    for (int pass = 0; pass < 5; ++pass) {
+        QTimer::singleShot(0, []() {
+            for (QWidget* widget : QApplication::topLevelWidgets()) {
+                if (auto* menu = qobject_cast<QMenu*>(widget)) {
+                    menu->close();
+                }
+            }
+        });
+        QMetaObject::invokeMethod(
+            &window,
+            "showServerContextMenu",
+            Qt::DirectConnection,
+            Q_ARG(QPoint, menuPoint));
+        QCoreApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+
+    QCOMPARE(favoriteActionsUnderView(), 0);
+
+    // Owning the action through the menu must not break the toggle itself.
+    QSignalSpy toggleSpy(&window, SIGNAL(toggleServerFavoriteRequested(QStringList,bool)));
+    QVERIFY(toggleSpy.isValid());
+    QVERIFY(triggerServerContextMenuAction(window, menuPoint, QStringLiteral("toggleServerFavoriteAction")));
+    QTRY_COMPARE(toggleSpy.count(), 1);
+    QCOMPARE(toggleSpy.at(0).at(0).toStringList().size(), 1);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QCOMPARE(favoriteActionsUnderView(), 0);
 }
 
 void MainWindowTests::serverContextMenuOnUngroupedBlankAreaShowsAddServerOnly()
