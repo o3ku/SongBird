@@ -208,10 +208,13 @@ signals:
     void failed(const QString& reason);
     // A group activation failed because its target cannot run at all: no embeddable member, or
     // the launch core cannot build an auto-select group for these members (a mixed-core group
-    // anchored on a core without a group). Distinct from failed() (which still fires first, with
-    // the same reason): it says the *target* is spent, so a host may offer leaving group mode
-    // instead of leaving the user to fail again on START. Disk and port failures of a group
-    // start do NOT fire this -- switching nodes would not help there.
+    // anchored on a core without a group). Distinct from failed() (which follows right after,
+    // with the same reason): it says the *target* is spent, so a host may offer leaving group
+    // mode instead of leaving the user to fail again on START -- and, because it arrives first,
+    // can keep its failed() handler from starting a second fallback for the same failure. A host
+    // that opens a dialog for it should do so queued, outside the failing start's call stack.
+    // Disk and port failures of a group start do NOT fire this -- switching nodes would not help
+    // there.
     void groupTargetUnavailable(const QString& locationId, const QString& reason);
     void stopped();
     void coreOutput(const QString& line);

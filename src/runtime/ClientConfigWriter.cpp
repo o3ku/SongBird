@@ -77,6 +77,11 @@ QList<CoreType> ClientConfigWriter::effectiveExistingCoreTypes() const
     return existingCoreTypes_.isEmpty() ? availableCoreTypes() : existingCoreTypes_;
 }
 
+QList<CoreType> ClientConfigWriter::groupExistingCoreTypes() const
+{
+    return existingCoreTypes_.isEmpty() ? availableCoreTypes() : existingCoreTypes_;
+}
+
 OperationResult ClientConfigWriter::writeClientConfig(
     const Config& config,
     const VmessItem& server,
@@ -240,7 +245,16 @@ ClientConfigWriter::GeneratedConfigSet ClientConfigWriter::generateClientConfigs
 
 OperationResult ClientConfigWriter::validateServer(const Config& config, const VmessItem& server) const
 {
-    const CoreType runtimeCore = resolveSelectedCoreType(config, server, effectiveExistingCoreTypes());
+    return validateServerOnCore(
+        config, server, resolveSelectedCoreType(config, server, effectiveExistingCoreTypes()));
+}
+
+OperationResult ClientConfigWriter::validateServerOnCore(
+    const Config& config,
+    const VmessItem& server,
+    CoreType runtimeCore)
+{
+    Q_UNUSED(config)
     const QString transportSecurity = server.streamSecurity.trimmed();
     const bool realityTransport = ProtocolConfigMapper::isRealityTransport(transportSecurity);
 
@@ -330,6 +344,87 @@ QString ClientConfigWriter::resolveCustomConfigPath(const QString& address) cons
 }
 
 
+ClientConfigWriter::GroupLaunchPlan ClientConfigWriter::planGroupLaunch(
+    const Config& config,
+    const QList<VmessItem>& members,
+    const QList<CoreType>& existingCoreTypes,
+    int maxMembers)
+{
+    GroupLaunchPlan plan;
+    const QList<CoreType> coreTypes = existingCoreTypes.isEmpty() ? availableCoreTypes() : existingCoreTypes;
+    const auto memberName = [](const VmessItem& member) {
+        return member.remarks.trimmed().isEmpty() ? member.address : member.remarks;
+    };
+
+    // The launch core: the anchor (first member) when it can run on a core with a native
+    // auto-select group, otherwise the first member that can. A mixed-core group anchored on a
+    // core without one (Xray) keeps running on its other members instead of failing outright.
+    const ICoreBackend* backend = nullptr;
+    QStringList grouplessCores;
+    for (const VmessItem& member : members) {
+        if (member.configType == ConfigType::Custom || member.address.trimmed().isEmpty()) {
+            continue;
+        }
+        const CoreType memberCore = resolveSelectedCoreType(config, member, coreTypes);
+        const ICoreBackend* memberBackend = coreBackend(memberCore);
+        if (memberBackend == nullptr) {
+            continue;
+        }
+        if (!memberBackend->hasNativeAutoSelectGroup()) {
+            if (!grouplessCores.contains(coreTypeDisplayName(memberCore))) {
+                grouplessCores.append(coreTypeDisplayName(memberCore));
+            }
+            continue;
+        }
+        if (!validateServerOnCore(config, member, memberCore).success) {
+            continue;
+        }
+        plan.launchCore = memberCore;
+        backend = memberBackend;
+        break;
+    }
+    if (backend == nullptr) {
+        plan.failureMessage = grouplessCores.isEmpty()
+            ? QCoreApplication::translate(
+                "ClientConfigWriter", "No member of the group can run on a core with a native auto-select group.")
+            : QCoreApplication::translate(
+                "ClientConfigWriter", "No member of the group can run on a core with a native auto-select group (%1).")
+                .arg(grouplessCores.join(QStringLiteral(", ")));
+        for (const VmessItem& member : members) {
+            plan.droppedMemberNames.append(memberName(member));
+        }
+        return plan;
+    }
+
+    // Filter first, cap second: the cap counts members that can run, so foreign members at the
+    // front of the list never crowd out compatible ones further down.
+    QList<VmessItem> compatible;
+    for (const VmessItem& member : members) {
+        const bool embeddable = member.configType != ConfigType::Custom
+            && !member.address.trimmed().isEmpty()
+            && resolveSelectedCoreType(config, member, coreTypes) == plan.launchCore
+            && validateServerOnCore(config, member, plan.launchCore).success;
+        if (embeddable) {
+            compatible.append(member);
+            continue;
+        }
+        plan.droppedMemberNames.append(memberName(member));
+    }
+    plan.compatibleMemberCount = compatible.size();
+    if (maxMembers > 0 && compatible.size() > maxMembers) {
+        compatible.erase(compatible.begin() + maxMembers, compatible.end());
+    }
+    plan.members = compatible;
+    return plan;
+}
+
+QString ClientConfigWriter::droppedMembersMessage(const QStringList& droppedMemberNames)
+{
+    return QCoreApplication::translate("ClientConfigWriter", "Skipped %1 member(s) not supported by the core: %2.")
+        .arg(QString::number(droppedMemberNames.size()),
+             droppedMemberNames.join(QStringLiteral(", ")));
+}
+
 ClientConfigWriter::GroupGeneration ClientConfigWriter::generateClientGroupConfigs(
     const Config& config,
     const QList<VmessItem>& members) const
@@ -343,67 +438,19 @@ ClientConfigWriter::GroupGeneration ClientConfigWriter::generateClientGroupConfi
         return generation;
     }
 
-    // The launch core: the anchor (first member) when it can run on a core with a native
-    // auto-select group, otherwise the first member that can. A mixed-core group anchored on a
-    // core without one (Xray) used to fail outright even though its other members were perfectly
-    // embeddable; re-anchoring keeps the group alive and drops only the foreign members.
-    CoreType launchCore = CoreType::Unknown;
-    const ICoreBackend* backend = nullptr;
-    QStringList grouplessCores;
-    for (const VmessItem& member : members) {
-        if (member.configType == ConfigType::Custom || member.address.trimmed().isEmpty()) {
-            continue;
-        }
-        const CoreType memberCore = resolveSelectedCoreType(config, member, effectiveExistingCoreTypes());
-        const ICoreBackend* memberBackend = coreBackend(memberCore);
-        if (memberBackend == nullptr) {
-            continue;
-        }
-        if (!memberBackend->hasNativeAutoSelectGroup()) {
-            if (!grouplessCores.contains(coreTypeDisplayName(memberCore))) {
-                grouplessCores.append(coreTypeDisplayName(memberCore));
-            }
-            continue;
-        }
-        if (!validateServer(config, member).success) {
-            continue;
-        }
-        launchCore = memberCore;
-        backend = memberBackend;
-        break;
-    }
-    if (backend == nullptr) {
-        generation.generated.result = OperationResult::fail(
-            grouplessCores.isEmpty()
-                ? QCoreApplication::translate(
-                    "ClientConfigWriter", "No member of the group can run on a core with a native auto-select group.")
-                : QCoreApplication::translate(
-                    "ClientConfigWriter", "No member of the group can run on a core with a native auto-select group (%1).")
-                    .arg(grouplessCores.join(QStringLiteral(", "))));
+    // Uncapped: the cap is the session's policy and has already been applied to members.
+    const GroupLaunchPlan plan = planGroupLaunch(config, members, groupExistingCoreTypes());
+    const ICoreBackend* backend = coreBackend(plan.launchCore);
+    if (plan.members.isEmpty() || backend == nullptr) {
+        generation.generated.result = OperationResult::fail(plan.failureMessage.isEmpty()
+            ? QCoreApplication::translate(
+                "ClientConfigWriter", "No member of the group can run on a core with a native auto-select group.")
+            : plan.failureMessage);
         return generation;
     }
-
-    for (const VmessItem& member : members) {
-        const bool embeddable = member.configType != ConfigType::Custom
-            && !member.address.trimmed().isEmpty()
-            && resolveSelectedCoreType(config, member, effectiveExistingCoreTypes()) == launchCore
-            && validateServer(config, member).success;
-        if (embeddable) {
-            generation.embeddedMembers.append(member);
-            continue;
-        }
-        generation.droppedMemberNames.append(member.remarks.trimmed().isEmpty()
-            ? member.address : member.remarks);
-    }
-
-    if (generation.embeddedMembers.isEmpty()) {
-        // Unreachable in practice (the launch-core search above validated the anchor it found),
-        // kept as a guard so the invariant "a generated group embeds at least one member" holds.
-        generation.generated.result = OperationResult::fail(
-            QCoreApplication::translate(
-                "ClientConfigWriter", "No member of the group can run on a core with a native auto-select group."));
-        return generation;
-    }
+    const CoreType launchCore = plan.launchCore;
+    generation.embeddedMembers = plan.members;
+    generation.droppedMemberNames = plan.droppedMemberNames;
 
     generation.generated.primary.root = backend->buildClientGroupRoot(config, generation.embeddedMembers);
     if (generation.generated.primary.root.isEmpty()) {
@@ -416,7 +463,7 @@ ClientConfigWriter::GroupGeneration ClientConfigWriter::generateClientGroupConfi
     // Group roots never run on Xray (Xray has no native auto-select group), so the
     // XrayTlsCompatibility adaptation of the single-node path does not apply here.
     const QList<CoreType> auxiliaryCoreTypes =
-        resolveAuxiliaryTunCompatCoreTypes(config, generation.embeddedMembers.first(), effectiveExistingCoreTypes());
+        resolveAuxiliaryTunCompatCoreTypes(config, generation.embeddedMembers.first(), groupExistingCoreTypes());
     for (const CoreType auxiliaryCoreType : auxiliaryCoreTypes) {
         // The local rewrite has not split upstream's non-legacy Xray TUN relay path yet.
         // Keep emitting the sing-box sidecar whenever Xray runs with TUN so the TUN adapter
@@ -493,7 +540,5 @@ OperationResult ClientConfigWriter::writeClientGroupConfigs(
     }
     return OperationResult::ok(QStringLiteral("%1 %2").arg(
         primaryWriteResult.message,
-        QCoreApplication::translate("ClientConfigWriter", "Skipped %1 member(s) not supported by the core: %2.")
-            .arg(QString::number(generation.droppedMemberNames.size()),
-                 generation.droppedMemberNames.join(QStringLiteral(", ")))));
+        droppedMembersMessage(generation.droppedMemberNames)));
 }

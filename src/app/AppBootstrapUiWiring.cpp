@@ -12,6 +12,8 @@
 #include "appcore/ProxySession.h"
 #include "app/DefaultServerSwitchCoordinator.h"
 #include "appcore/IUserFeedback.h"
+#include "appcore/AppRuntimeResolver.h"
+#include "appcore/LocationGroupLaunch.h"
 #include "appcore/LocationGroupScan.h"
 #include "app/AutoSwitchCoordinator.h"
 #include "app/SpeedTestCoordinator.h"
@@ -66,23 +68,19 @@ void AppBootstrap::wireUiObjects()
         }
         return exportService_.exportClashYaml(servers);
     });
-    // Group activation from a location tab: the menu asks "would this group actually
-    // activate" and gets the generator's own answer -- the same pure generation the
-    // activation will run, so an all-Xray group (or any other unrunnable member set) is
-    // refused before the click instead of failing the startup afterwards.
+    // Group activation from a location tab: the menu asks "would this group actually activate"
+    // and gets the activation's own plan -- the same member resolution, anchor choice, member
+    // filter and cap the session runs, against the installed-core snapshot a start would use.
+    // It never asks the shared writer, whose runtime core is whatever the last session ran.
     objects_->mainWindow->setLocationGroupActivatableProvider(
         [this](const QString& locationId) -> bool {
-            if (objects_->clientConfigWriter == nullptr) {
+            if (objects_->appRuntimeResolver == nullptr
+                || !LocationGroupLaunch::canActivateAsGroup(locationId)) {
                 return false;
             }
-            const QList<VmessItem> members = LocationGroupScan::embeddableMembers(
-                config_.collection().servers, locationId);
-            if (members.isEmpty()) {
-                return false;
-            }
-            return objects_->clientConfigWriter
-                ->generateClientGroupConfigs(config_, members)
-                .generated.result.success;
+            return !LocationGroupLaunch::plan(
+                *objects_->appRuntimeResolver, config_, locationId, existingCoreTypes_)
+                .members.isEmpty();
         });
     objects_->trayController = std::make_unique<TrayController>(objects_->mainWindow.get());
     objects_->speedTestCoordinator = std::make_unique<SpeedTestCoordinator>(

@@ -115,7 +115,7 @@ void AppBootstrap::wireProxyStack()
 // clicking a node of the same group is a no-op and a node of another group switches the
 // auto-select to that group (ServerActivationGestureLogic); every other case keeps the
 // single-node behavior the app always had.
-void AppBootstrap::routeServerActivationGesture(const QString& indexId)
+void AppBootstrap::routeServerActivationGesture(const QString& indexId, const QString& viewedLocationId)
 {
     if (objects_->defaultServerSwitchCoordinator == nullptr) {
         return;
@@ -125,7 +125,8 @@ void AppBootstrap::routeServerActivationGesture(const QString& indexId)
         isCoreRunning(),
         config_.ui().activeLocationGroupId,
         config_.collection().servers,
-        indexId);
+        indexId,
+        viewedLocationId);
     switch (gesture.kind) {
     case ServerActivationGestureLogic::ActivationGesture::Kind::ActivateNode:
         objects_->defaultServerSwitchCoordinator->setDefaultServer(gesture.indexId);

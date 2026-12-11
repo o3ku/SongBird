@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QList>
+#include <QMap>
 #include <QPointer>
 #include <QSet>
 #include <QSignalSpy>
@@ -45,6 +46,9 @@ private slots:
     void groupStartEmitsTargetUnavailableWhenTheCoreCannotBuildTheGroup();
     void groupStartCapsTheAutoSelectGroupAndLogsTheTruncation();
     void groupStartReachesProxyingWhenTheCurrentNodeIsOutsideTheGroup();
+    void groupStartLaunchesTheCoreOfTheReAnchoredMember();
+    void groupStartFiltersForeignMembersBeforeTheCap();
+    void groupTargetUnavailableIsAnnouncedBeforeFailed();
     void startReachesProxyingWhenCoreListensAndLocationResolves();
     void startFailsWhenTheOutboundNeverAnswers();
     void skipOutboundCheckAppliesTheProxyWithoutProbing();
@@ -110,8 +114,8 @@ public:
         StartFailedCallback startFailed,
         ExitedCallback exited) override
     {
-        Q_UNUSED(coreInfo)
         Q_UNUSED(configFilePath)
+        lastCoreInfo = coreInfo;
         outputReceived_ = std::move(outputReceived);
         startedCallback_ = std::move(started);
         startFailedCallback_ = std::move(startFailed);
@@ -144,6 +148,7 @@ public:
     }
 
     bool running = false;
+    CoreInfo lastCoreInfo;
     int startCount = 0;
     int stopCount = 0;
     int reloadCount = 0;
@@ -423,9 +428,11 @@ struct ProxySessionHarness final
         return ::resolveRuntimeCoreType(server.coreType);
     }
 
-    CoreInfo resolveCoreInfo(const VmessItem&) const override
+    CoreInfo resolveCoreInfo(const VmessItem& server) const override
     {
-        return coreInfo;
+        return coreInfoByType.isEmpty()
+            ? coreInfo
+            : coreInfoByType.value(resolveLaunchCoreType(server));
     }
 
     QString resolveRuntimeConfigPath(const VmessItem&) const override
@@ -589,6 +596,9 @@ struct ProxySessionHarness final
     std::unique_ptr<ProxySession> session;
     std::optional<VmessItem> activeServer;
     CoreInfo coreInfo;
+    // When set, resolveCoreInfo answers per launch core (the server's coreType) instead of the
+    // single coreInfo above -- what a test needs to see which core a start actually launches.
+    QMap<CoreType, CoreInfo> coreInfoByType;
     QString currentServerIndexId;
     bool systemProxyEnabled = false;
     bool proxyUpdateSucceeds = true;
@@ -897,6 +907,162 @@ void ProxySessionTests::groupStartReachesProxyingWhenTheCurrentNodeIsOutsideTheG
 
     harness.session->stop(true);
 }
+// The anchor is the current node, a VMess pinned to Xray (no auto-select group); the group's
+// other members are Trojan on sing-box. The group re-anchors on the first Trojan member, and the
+// core that starts has to be sing-box -- the core the urltest config is written for -- not the
+// Xray the original anchor would have resolved to.
+void ProxySessionTests::groupStartLaunchesTheCoreOfTheReAnchoredMember()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+    QVERIFY(harness.proxyServer.listen());
+
+    CoreInfo xrayInfo;
+    xrayInfo.type = CoreType::Xray;
+    xrayInfo.program = harness.tempDir.filePath(QStringLiteral("xray.exe"));
+    CoreInfo singBoxInfo;
+    singBoxInfo.type = CoreType::SingBox;
+    singBoxInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+    harness.coreInfoByType.insert(CoreType::Xray, xrayInfo);
+    harness.coreInfoByType.insert(CoreType::SingBox, singBoxInfo);
+
+    VmessItem xrayAnchor = harness.launchableServer();
+    xrayAnchor.indexId = QStringLiteral("xray-anchor");
+    xrayAnchor.coreType = CoreType::Xray;
+    VmessItem trojan = harness.launchableServer();
+    trojan.indexId = QStringLiteral("trojan-1");
+    trojan.configType = ConfigType::Trojan;
+    trojan.address = QStringLiteral("trojan.example.com");
+    trojan.streamSecurity = QStringLiteral("tls");
+    trojan.sni = trojan.address;
+    harness.groupServers = {xrayAnchor, trojan};
+    harness.currentServerIndexId = xrayAnchor.indexId;
+
+    ProxySession::StartRequest request = harness.launchableRequest();
+    request.config.ui().activeLocationGroupId = QStringLiteral("US");
+    request.config.policy().coreTypeItems.append(CoreTypeItem{
+        static_cast<int>(ConfigType::VMess), static_cast<int>(CoreType::Xray)});
+    request.config.policy().coreTypeItems.append(CoreTypeItem{
+        static_cast<int>(ConfigType::Trojan), static_cast<int>(CoreType::SingBox)});
+
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    harness.session->start(request);
+    QCOMPARE(failedSpy.count(), 0);
+
+    QCOMPARE(harness.mainCore.startCount, 1);
+    QCOMPARE(static_cast<int>(harness.mainCore.lastCoreInfo.type), static_cast<int>(CoreType::SingBox));
+    QCOMPARE(harness.mainCore.lastCoreInfo.program, singBoxInfo.program);
+
+    QFile runtimeConfig(harness.tempDir.filePath(QStringLiteral("runtime.json")));
+    QVERIFY(runtimeConfig.open(QIODevice::ReadOnly));
+    const QJsonObject root = QJsonDocument::fromJson(runtimeConfig.readAll()).object();
+    runtimeConfig.close();
+    bool sawGroup = false;
+    for (const QJsonValue& value : root.value(QStringLiteral("outbounds")).toArray()) {
+        const QJsonObject outbound = value.toObject();
+        if (outbound.value(QStringLiteral("tag")).toString() == QStringLiteral("proxy")) {
+            sawGroup = true;
+            QCOMPARE(outbound.value(QStringLiteral("type")).toString(), QStringLiteral("urltest"));
+            QCOMPARE(outbound.value(QStringLiteral("outbounds")).toArray().size(), 1);
+        }
+    }
+    QVERIFY(sawGroup);
+
+    harness.mainCore.triggerStarted(QStringLiteral("core is up"));
+    QTRY_COMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+    harness.session->stop(true);
+}
+
+// The cap counts members that can run: five Xray-only members at the head of the group must not
+// take five of the twenty places, leaving the core with fifteen.
+void ProxySessionTests::groupStartFiltersForeignMembersBeforeTheCap()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+
+    QList<VmessItem> members;
+    for (int index = 0; index < 5; ++index) {
+        VmessItem member = harness.launchableServer();
+        member.indexId = QStringLiteral("xray-%1").arg(index);
+        member.address = QStringLiteral("xray-%1.example.com").arg(index);
+        member.coreType = CoreType::Xray;
+        members.append(member);
+    }
+    for (int index = 0; index < 22; ++index) {
+        VmessItem member = harness.launchableServer();
+        member.indexId = QStringLiteral("trojan-%1").arg(index);
+        member.configType = ConfigType::Trojan;
+        member.address = QStringLiteral("trojan-%1.example.com").arg(index);
+        member.streamSecurity = QStringLiteral("tls");
+        member.sni = member.address;
+        members.append(member);
+    }
+    harness.groupServers = members;
+    harness.currentServerIndexId = members.constFirst().indexId;
+
+    ProxySession::StartRequest request = harness.launchableRequest();
+    request.config.ui().activeLocationGroupId = QStringLiteral("US");
+    request.config.policy().coreTypeItems.append(CoreTypeItem{
+        static_cast<int>(ConfigType::VMess), static_cast<int>(CoreType::Xray)});
+    request.config.policy().coreTypeItems.append(CoreTypeItem{
+        static_cast<int>(ConfigType::Trojan), static_cast<int>(CoreType::SingBox)});
+
+    QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    harness.session->start(request);
+    QCOMPARE(failedSpy.count(), 0);
+
+    bool sawCapLine = false;
+    for (const QList<QVariant>& arguments : logSpy) {
+        if (arguments.at(0).toString().contains(QStringLiteral("has 22 server(s); the auto-select group is capped at 20"))) {
+            sawCapLine = true;
+        }
+    }
+    QVERIFY(sawCapLine);
+
+    QFile runtimeConfig(harness.tempDir.filePath(QStringLiteral("runtime.json")));
+    QVERIFY(runtimeConfig.open(QIODevice::ReadOnly));
+    const QJsonObject root = QJsonDocument::fromJson(runtimeConfig.readAll()).object();
+    runtimeConfig.close();
+    int memberOutbounds = 0;
+    for (const QJsonValue& value : root.value(QStringLiteral("outbounds")).toArray()) {
+        const QJsonObject outbound = value.toObject();
+        if (outbound.value(QStringLiteral("tag")).toString().startsWith(QStringLiteral("member-"))) {
+            ++memberOutbounds;
+            QCOMPARE(outbound.value(QStringLiteral("type")).toString(), QStringLiteral("trojan"));
+        }
+    }
+    QCOMPARE(memberOutbounds, 20);
+
+    harness.session->stop(true);
+}
+
+// One failure, one fallback: the host learns the target is spent before failed() runs its
+// ordinary failure path, so that path can leave the leave-group offer as the only answer.
+void ProxySessionTests::groupTargetUnavailableIsAnnouncedBeforeFailed()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+
+    ProxySession::StartRequest request = harness.launchableRequest();
+    request.config.ui().activeLocationGroupId = QStringLiteral("US");
+
+    QStringList order;
+    QObject::connect(harness.session.get(), &ProxySession::groupTargetUnavailable,
+                     [&order](const QString&, const QString&) { order.append(QStringLiteral("unavailable")); });
+    QObject::connect(harness.session.get(), &ProxySession::failed,
+                     [&order](const QString&) { order.append(QStringLiteral("failed")); });
+    harness.session->start(request);
+
+    QCOMPARE(order, QStringList({QStringLiteral("unavailable"), QStringLiteral("failed")}));
+}
+
 void ProxySessionTests::groupStartFailsWhenTheGroupHasNoEmbeddableMember()
 {
     ProxySessionHarness harness;

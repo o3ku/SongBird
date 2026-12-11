@@ -36,6 +36,7 @@ set(SONGBIRD_SHARED_SOURCES
     appcore/CountryNameInference.cpp
     appcore/LocationCatalog.h
     appcore/LocationCatalog.cpp
+    appcore/LocationGroupLaunch.h
     domain/models/RuntimeState.h
     domain/models/RuntimeState.cpp
     appcore/AppRuntimeResolver.h

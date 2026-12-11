@@ -784,10 +784,6 @@ Open the package now? It will mount in Finder — drag SongBird to Applications 
         <translation>%1 分组，%2 个节点</translation>
     </message>
     <message>
-        <source>Favorite</source>
-        <translation>收藏</translation>
-    </message>
-    <message>
         <source>Reloading core after removing the active server.</source>
         <translation>移除当前服务器后正在重启核心。</translation>
     </message>
@@ -2178,6 +2174,17 @@ The running core will be stopped before installation if needed.</source>
     </message>
 </context>
 <context>
+    <name>LocationGroupLaunch</name>
+    <message>
+        <source>Favorite</source>
+        <translation>收藏</translation>
+    </message>
+    <message>
+        <source>Other</source>
+        <translation>其它</translation>
+    </message>
+</context>
+<context>
     <name>LogListModel</name>
     <message>
         <source> ... [truncated]</source>
@@ -2503,10 +2510,6 @@ The running core will be stopped before installation if needed.</source>
     <message>
         <source>%1 group (%2 nodes, auto-select)</source>
         <translation>%1 分组（%2 个节点，自动选择）</translation>
-    </message>
-    <message>
-        <source>Favorite</source>
-        <translation>收藏</translation>
     </message>
     <message>
         <source>Outbound check passed</source>
