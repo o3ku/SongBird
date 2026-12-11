@@ -810,6 +810,7 @@ function(songbird_exclude_qt_bearer_plugins target_name)
 endfunction()
 
 songbird_exclude_qt_bearer_plugins(songbird)
+songbird_exclude_qt_bearer_plugins(songbird_shared_objs)
 
 
 target_compile_definitions(songbird
