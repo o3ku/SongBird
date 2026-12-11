@@ -18,6 +18,7 @@ class CoreProcessCleanupService;
 class CoreUpdateCoordinator;
 class ProxyGroupStatusPoller;
 class DefaultServerSwitchCoordinator;
+class SessionFailureFallbackCoordinator;
 class GeoResourceUpdateCoordinator;
 class GeoResourceUpdateService;
 class IProxyActivationCoordinator;
@@ -142,4 +143,8 @@ struct AppBootstrapObjects {
     // Parented to mainWindow (so it dies with the window) and appended last for the same reason
     // as the two above it: it borrows the config through AppBootstrap lambdas.
     std::unique_ptr<NetworkCheckCoordinator> networkCheckCoordinator;
+    // Appended last: it borrows defaultServerSwitchCoordinator, autoSwitchCoordinator, the
+    // session and the config through AppBootstrap lambdas, so it is destroyed before all of them.
+    // Constructed in wireProxySessionSignals, beside the failed() connection it answers.
+    std::unique_ptr<SessionFailureFallbackCoordinator> sessionFailureFallbackCoordinator;
 };

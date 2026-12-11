@@ -14,6 +14,7 @@
 #include "appcore/IUserFeedback.h"
 #include "appcore/AppRuntimeResolver.h"
 #include "appcore/LocationGroupLaunch.h"
+#include "appcore/LocationCatalog.h"
 #include "appcore/LocationGroupScan.h"
 #include "app/AutoSwitchCoordinator.h"
 #include "app/SpeedTestCoordinator.h"
@@ -186,7 +187,7 @@ void AppBootstrap::wireUiObjects()
             // navigated to another tab silently disabled the feature -- the failed node is not a
             // member of the group being looked at, and the scan returned failedIndex -1.
             [this]() -> QString {
-                const QString groupTarget = config_.ui().activeLocationGroupId.trimmed();
+                const QString groupTarget = LocationCatalog::groupTargetId(config_.ui().activeLocationGroupId);
                 if (!groupTarget.isEmpty()) {
                     return groupTarget;
                 }

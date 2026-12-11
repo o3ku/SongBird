@@ -896,8 +896,13 @@ std::optional<ProxySession::StartupProfile> ProxySession::resolveStartupProfile(
     // from the resolver every (re)start, so a subscription update between restarts can change
     // the member set without any extra bookkeeping. The anchor (first member) drives core
     // resolution, probes and display exactly like a single-node start's active server.
+    //
+    // The target goes through the same gate as every other activation path: OTHER (any case,
+    // e.g. a target persisted by an older version) is never a group, so it starts the current
+    // node alone; a known id in another case is canonicalised before membership compares it.
     unavailableGroupTargetId_.clear();
-    currentGroupLocationId_ = currentRequest_.config.ui().activeLocationGroupId.trimmed();
+    currentGroupLocationId_ = LocationCatalog::groupTargetId(currentRequest_.config.ui().activeLocationGroupId);
+    currentRequest_.config.ui().activeLocationGroupId = currentGroupLocationId_;
     currentGroupMembers_.clear();
     // The endpoint is per-activation: a fresh port and secret each group start, so a stale
     // poller can never read a new core's answers, and a restarted core cannot be mistaken for
@@ -1082,13 +1087,9 @@ void ProxySession::failStartup(const OperationResult& result)
     if (currentRequest_.warnOnFailure) {
         setServerWarning(tr("Please verify manually"));
     }
-    // The target-spent cue goes first so a host's failed() handler already knows which kind of
-    // failure it is handling: a spent target has one fallback (leave group mode), and the
-    // ordinary failure path must not start a second one (an in-group auto-switch) beside it.
-    if (!unavailableGroupTarget.isEmpty()) {
-        emit groupTargetUnavailable(unavailableGroupTarget, result.message);
-    }
-    emit failed(result.message);
+    // The failure carries its kind: a spent target has one fallback (leave group mode), any
+    // other failure the ordinary one, and the host picks between them from this event alone.
+    emit failed(result.message, unavailableGroupTarget);
 }
 
 void ProxySession::cleanupAfterFailedStartup()
@@ -1738,7 +1739,7 @@ void ProxySession::handleCoreExited(int exitCode, int status, bool stopRequested
         managedSystemProxyActive_ = false;
         clearProxyStateAfterStopped();
         emit statusSyncRequested();
-        emit failed(restartDecision.message);
+        emit failed(restartDecision.message, QString());
         return;
     }
 

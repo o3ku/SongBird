@@ -5,6 +5,7 @@
 #include <QTemporaryDir>
 
 #include "domain/models/Config.h"
+#include "appcore/LocationCatalog.h"
 #include "appcore/LocationGroupLaunch.h"
 #include "appcore/ProxyRuntimeInterfaces.h"
 #include "domain/models/VmessItem.h"
@@ -454,6 +455,23 @@ void ProxyGroupConfigWriterTests::locationGroupLaunchRefusesOtherAndNamesGroupsF
     QVERIFY(LocationGroupLaunch::canActivateAsGroup(QStringLiteral("FAVORITE")));
     QVERIFY(!LocationGroupLaunch::canActivateAsGroup(QStringLiteral("OTHER")));
     QVERIFY(!LocationGroupLaunch::canActivateAsGroup(QString()));
+    // Older versions persisted OTHER; the gate compares case-insensitively.
+    QVERIFY(!LocationGroupLaunch::canActivateAsGroup(QStringLiteral("other")));
+    QVERIFY(!LocationGroupLaunch::canActivateAsGroup(QStringLiteral(" Other ")));
+    QVERIFY(LocationGroupLaunch::canActivateAsGroup(QStringLiteral("us")));
+    QCOMPARE(LocationCatalog::groupTargetId(QStringLiteral(" jp ")), QStringLiteral("JP"));
+    QCOMPARE(LocationCatalog::groupTargetId(QStringLiteral("favorite")), QStringLiteral("FAVORITE"));
+    QVERIFY(LocationCatalog::groupTargetId(QStringLiteral("oThEr")).isEmpty());
+    QCOMPARE(LocationCatalog::groupTargetId(QStringLiteral("XX")), QStringLiteral("XX"));
+
+    // The plan is the same gate: OTHER plans nothing, never asking the resolver for members.
+    FakeGroupResolver resolver;
+    resolver.members.append(indexedMember(ConfigType::Trojan, QStringLiteral("fr-1")));
+    resolver.members.append(indexedMember(ConfigType::Trojan, QStringLiteral("ca-1")));
+    const ClientConfigWriter::GroupLaunchPlan otherPlan = LocationGroupLaunch::plan(
+        resolver, groupBaseConfig(), QStringLiteral("other"), {CoreType::SingBox});
+    QVERIFY(otherPlan.members.isEmpty());
+    QVERIFY(resolver.lastLocationId.isEmpty());
 
     QCOMPARE(LocationGroupLaunch::displayName(QStringLiteral("TW")), QStringLiteral("HK/TW"));
     QCOMPARE(LocationGroupLaunch::displayName(QStringLiteral("GB")), QStringLiteral("UK"));

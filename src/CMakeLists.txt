@@ -398,6 +398,8 @@ set(SONGBIRD_SOURCES
     app/ConfigBackupCoordinator.cpp
     app/DefaultServerSwitchCoordinator.h
     app/DefaultServerSwitchCoordinator.cpp
+    app/SessionFailureFallbackCoordinator.h
+    app/SessionFailureFallbackCoordinator.cpp
     app/CoreUpdateCoordinator.h
     app/CoreUpdateCoordinator.cpp
     app/CoreUpdatePendingState.h

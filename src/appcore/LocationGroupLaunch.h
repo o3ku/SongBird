@@ -24,22 +24,27 @@ constexpr int kMaxGroupMembers = 20;
 // re-anchors on the first member a group-capable core can run, filters out members on any other
 // core, then caps. existingCoreTypes is the installed-core snapshot of the start request -- never
 // a writer's runtime core, which is whatever the previous session ran.
+// An id that is no group target (empty, or OTHER in any case -- LocationCatalog::groupTargetId)
+// plans nothing, so no caller can turn OTHER into a group by reaching the plan directly.
 inline ClientConfigWriter::GroupLaunchPlan plan(
     const IRuntimeProfileResolver& resolver,
     const Config& config,
     const QString& locationId,
     const QList<CoreType>& existingCoreTypes)
 {
+    const QString target = LocationCatalog::groupTargetId(locationId);
+    if (target.isEmpty()) {
+        return {};
+    }
     return ClientConfigWriter::planGroupLaunch(
-        config, resolver.resolveGroupServers(locationId.trimmed()), existingCoreTypes, kMaxGroupMembers);
+        config, resolver.resolveGroupServers(target), existingCoreTypes, kMaxGroupMembers);
 }
 
 // OTHER collects every country the catalog has no item for (and UNKNOWN), so an auto-select
 // group over it would pick an exit country nobody chose. It stays a browsing tab only.
 inline bool canActivateAsGroup(const QString& locationId)
 {
-    const QString trimmed = locationId.trimmed();
-    return !trimmed.isEmpty() && trimmed != QLatin1String(LocationCatalog::kOtherId);
+    return !LocationCatalog::groupTargetId(locationId).isEmpty();
 }
 
 // The node id the config should record for a group session: the plan's anchor. Empty when the

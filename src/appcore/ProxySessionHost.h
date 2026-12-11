@@ -64,8 +64,10 @@
 //      ProxyGroupStatusPoller can follow which member the core is on. Both live in the
 //      request's config copy and are never serialized from here. A start that fails because
 //      the target itself cannot run (empty after resolution, or rejected by the writer's
-//      generation) fires groupTargetUnavailable(locationId, reason) just before failed() -- the
-//      host's cue to offer leaving group mode rather than letting START fail identically.
+//      generation) reports it in failed(reason, spentGroupTargetId) -- the host's cue to offer
+//      leaving group mode rather than letting START fail identically; every other failure carries
+//      an empty id. OTHER (any case) is never a group target (LocationCatalog::groupTargetId):
+//      such a request starts the current node alone.
 //      Boundary:      request-carried config fields.
 //
 //  IRuntimeProfileResolver::resolveGroupServers(locationId)

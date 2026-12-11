@@ -3,6 +3,7 @@
 #include <QJsonArray>
 
 #include "appcore/HealthStripPolicy.h"
+#include "appcore/LocationCatalog.h"
 #include "persistence/JsonConfigUtils.h"
 
 namespace {
@@ -157,7 +158,11 @@ void read(const QJsonObject& root, Config& config)
         config.ui().autoSwitchInGroup =
             readBool(ui, QStringLiteral("autoSwitchInGroup"), config.ui().autoSwitchInGroup);
         if (ui.contains(QStringLiteral("activeLocationGroupId"))) {
-            config.ui().activeLocationGroupId = readString(ui, QStringLiteral("activeLocationGroupId"));
+            // Migrated on load: a legacy OTHER target (any case) is dropped -- OTHER is never a
+            // group -- and a known id is canonicalised, so every restore path starts from a
+            // target the session would actually run as a group.
+            config.ui().activeLocationGroupId =
+                LocationCatalog::groupTargetId(readString(ui, QStringLiteral("activeLocationGroupId")));
         }
         if (ui.contains(QStringLiteral("settingsRoutingRuleTabKey"))) {
             config.ui().settingsRoutingRuleTabKey = readString(ui, QStringLiteral("settingsRoutingRuleTabKey"));

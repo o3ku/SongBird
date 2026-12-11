@@ -23,6 +23,8 @@
 #include <optional>
 #include <utility>
 
+#include "app/DefaultServerSwitchCoordinator.h"
+#include "app/SessionFailureFallbackCoordinator.h"
 #include "appcore/BackgroundTaskCoordinator.h"
 #include "appcore/OutboundLivenessProbeService.h"
 #include "appcore/OutboundLocationProbeService.h"
@@ -48,7 +50,13 @@ private slots:
     void groupStartReachesProxyingWhenTheCurrentNodeIsOutsideTheGroup();
     void groupStartLaunchesTheCoreOfTheReAnchoredMember();
     void groupStartFiltersForeignMembersBeforeTheCap();
-    void groupTargetUnavailableIsAnnouncedBeforeFailed();
+    void aSpentGroupTargetTravelsInItsOneFailedEvent();
+    void groupStartOnALegacyOtherTargetActivatesTheCurrentNode();
+    void hostSpentTargetOnADirectStartOffersOnlyLeavingGroupMode();
+    void hostQueuedGroupSwitchFailingSynchronouslyHasOneFallback();
+    void hostQueuedNodeSwitchFailingSynchronouslyHasOneFallback();
+    void hostAsyncGroupFailureAutoSwitchesOnly();
+    void hostRestartIntoASpentTargetOffersOnlyLeavingGroupMode();
     void startReachesProxyingWhenCoreListensAndLocationResolves();
     void startFailsWhenTheOutboundNeverAnswers();
     void skipOutboundCheckAppliesTheProxyWithoutProbing();
@@ -174,6 +182,16 @@ public:
     void setExitedCallback(ExitedCallback exited)
     {
         exitedCallback_ = std::move(exited);
+    }
+
+    // A launched process that reports it never came up (the real host's errorOccurred before
+    // started): the asynchronous failure of an activation that was already in flight.
+    void triggerStartFailed(const QString& message = QStringLiteral("core failed to start"))
+    {
+        running = false;
+        if (startFailedCallback_) {
+            startFailedCallback_(message);
+        }
     }
 
 private:
@@ -704,7 +722,7 @@ void ProxySessionTests::startFailsWhenNoActiveServer()
     ProxySessionHarness harness;
     QVERIFY(harness.tempDir.isValid());
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
 
     ProxySession::StartRequest request;
     request.config = Config{};
@@ -742,7 +760,7 @@ void ProxySessionTests::startFailsWhenLocalPortIsOccupied()
 
     harness.session->setLocalPortAvailabilityCheck(&LocalPortConflictCheck::isLocalTcpPortFree);
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
     harness.session->start(request);
 
     QCOMPARE(failedSpy.count(), 1);
@@ -779,7 +797,7 @@ void ProxySessionTests::startFailsWhenHttpInboundPortIsOccupied()
 
     harness.session->setLocalPortAvailabilityCheck(&LocalPortConflictCheck::isLocalTcpPortFree);
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
     harness.session->start(request);
 
     QCOMPARE(failedSpy.count(), 1);
@@ -815,7 +833,7 @@ void ProxySessionTests::startFailsWhenLocationProbePortIsOccupied()
 
     harness.session->setLocalPortAvailabilityCheck(&LocalPortConflictCheck::isLocalTcpPortFree);
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
     harness.session->start(request);
 
     QCOMPARE(failedSpy.count(), 1);
@@ -847,7 +865,7 @@ void ProxySessionTests::groupStartWritesAutoSelectConfigAndReachesProxying()
     ProxySession::StartRequest request = harness.launchableRequest();
     request.config.ui().activeLocationGroupId = QStringLiteral("US");
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
     harness.session->start(request);
     QCOMPARE(failedSpy.count(), 0);
 
@@ -898,7 +916,7 @@ void ProxySessionTests::groupStartReachesProxyingWhenTheCurrentNodeIsOutsideTheG
     ProxySession::StartRequest request = harness.launchableRequest();
     request.config.ui().activeLocationGroupId = QStringLiteral("US");
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
     harness.session->start(request);
     QCOMPARE(failedSpy.count(), 0);
 
@@ -945,7 +963,7 @@ void ProxySessionTests::groupStartLaunchesTheCoreOfTheReAnchoredMember()
     request.config.policy().coreTypeItems.append(CoreTypeItem{
         static_cast<int>(ConfigType::Trojan), static_cast<int>(CoreType::SingBox)});
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
     harness.session->start(request);
     QCOMPARE(failedSpy.count(), 0);
 
@@ -1011,7 +1029,7 @@ void ProxySessionTests::groupStartFiltersForeignMembersBeforeTheCap()
         static_cast<int>(ConfigType::Trojan), static_cast<int>(CoreType::SingBox)});
 
     QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
     harness.session->start(request);
     QCOMPARE(failedSpy.count(), 0);
 
@@ -1040,9 +1058,10 @@ void ProxySessionTests::groupStartFiltersForeignMembersBeforeTheCap()
     harness.session->stop(true);
 }
 
-// One failure, one fallback: the host learns the target is spent before failed() runs its
-// ordinary failure path, so that path can leave the leave-group offer as the only answer.
-void ProxySessionTests::groupTargetUnavailableIsAnnouncedBeforeFailed()
+// One failure, one event: a spent group target is not a second signal the host has to pair with
+// failed() through state of its own, it is failed()'s own second argument -- and an ordinary
+// failure carries an empty one.
+void ProxySessionTests::aSpentGroupTargetTravelsInItsOneFailedEvent()
 {
     ProxySessionHarness harness;
     QVERIFY(harness.tempDir.isValid());
@@ -1053,14 +1072,17 @@ void ProxySessionTests::groupTargetUnavailableIsAnnouncedBeforeFailed()
     ProxySession::StartRequest request = harness.launchableRequest();
     request.config.ui().activeLocationGroupId = QStringLiteral("US");
 
-    QStringList order;
-    QObject::connect(harness.session.get(), &ProxySession::groupTargetUnavailable,
-                     [&order](const QString&, const QString&) { order.append(QStringLiteral("unavailable")); });
-    QObject::connect(harness.session.get(), &ProxySession::failed,
-                     [&order](const QString&) { order.append(QStringLiteral("failed")); });
+    QSignalSpy failedSpy(harness.session.get(), &ProxySession::failed);
     harness.session->start(request);
+    QCOMPARE(failedSpy.count(), 1);
+    QCOMPARE(failedSpy.at(0).at(1).toString(), QStringLiteral("US"));
 
-    QCOMPARE(order, QStringList({QStringLiteral("unavailable"), QStringLiteral("failed")}));
+    // An ordinary failure (no active server for a single-node start): no spent target.
+    ProxySession::StartRequest singleNode = harness.launchableRequest();
+    harness.session->start(singleNode);
+    QCOMPARE(failedSpy.count(), 2);
+    QVERIFY(failedSpy.at(1).at(0).toString().contains(QStringLiteral("No active server")));
+    QVERIFY(failedSpy.at(1).at(1).toString().isEmpty());
 }
 
 void ProxySessionTests::groupStartFailsWhenTheGroupHasNoEmbeddableMember()
@@ -1074,17 +1096,15 @@ void ProxySessionTests::groupStartFailsWhenTheGroupHasNoEmbeddableMember()
     ProxySession::StartRequest request = harness.launchableRequest();
     request.config.ui().activeLocationGroupId = QStringLiteral("US");
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
-    QSignalSpy unavailableSpy(harness.session.get(), SIGNAL(groupTargetUnavailable(QString,QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
     harness.session->start(request);
 
     QCOMPARE(failedSpy.count(), 1);
-    // The target itself is spent, so the host gets the leave-group-mode cue alongside the
-    // ordinary failure: same reason text, the location id it should spend.
-    QCOMPARE(unavailableSpy.count(), 1);
-    QCOMPARE(unavailableSpy.at(0).at(0).toString(), QStringLiteral("US"));
-    QVERIFY2(unavailableSpy.at(0).at(1).toString().contains(QStringLiteral("no server this core can embed")),
-        qPrintable(unavailableSpy.at(0).at(1).toString()));
+    // The target itself is spent, so the failure carries the leave-group-mode cue: the reason
+    // text, and the location id it should spend.
+    QCOMPARE(failedSpy.at(0).at(1).toString(), QStringLiteral("US"));
+    QVERIFY2(failedSpy.at(0).at(0).toString().contains(QStringLiteral("no server this core can embed")),
+        qPrintable(failedSpy.at(0).at(0).toString()));
     QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
     QCOMPARE(harness.mainCore.startCount, 0);
 }
@@ -1114,15 +1134,13 @@ void ProxySessionTests::groupStartEmitsTargetUnavailableWhenTheCoreCannotBuildTh
         static_cast<int>(ConfigType::VMess),
         static_cast<int>(CoreType::Xray)});
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
-    QSignalSpy unavailableSpy(harness.session.get(), SIGNAL(groupTargetUnavailable(QString,QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
     harness.session->start(request);
 
     QCOMPARE(failedSpy.count(), 1);
-    QCOMPARE(unavailableSpy.count(), 1);
-    QCOMPARE(unavailableSpy.at(0).at(0).toString(), QStringLiteral("US"));
-    QVERIFY2(unavailableSpy.at(0).at(1).toString().contains(QStringLiteral("Xray")),
-        qPrintable(unavailableSpy.at(0).at(1).toString()));
+    QCOMPARE(failedSpy.at(0).at(1).toString(), QStringLiteral("US"));
+    QVERIFY2(failedSpy.at(0).at(0).toString().contains(QStringLiteral("Xray")),
+        qPrintable(failedSpy.at(0).at(0).toString()));
     QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
     QCOMPARE(harness.mainCore.startCount, 0);
 }
@@ -1197,7 +1215,7 @@ void ProxySessionTests::startReachesProxyingWhenCoreListensAndLocationResolves()
     harness.currentServerIndexId = harness.activeServer->indexId;
 
     QSignalSpy activatedSpy(harness.session.get(), SIGNAL(activated(QString)));
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
 
     harness.session->start(harness.launchableRequest());
 
@@ -1246,7 +1264,7 @@ void ProxySessionTests::startFailsWhenTheOutboundNeverAnswers()
     // back to Stopped after the rollback; without this the fake leaves it parked in Stopping.
     harness.mainCore.emitExitOnStop = true;
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
     QSignalSpy activatedSpy(harness.session.get(), SIGNAL(activated(QString)));
 
     harness.session->start(harness.launchableRequest());
@@ -1292,7 +1310,7 @@ void ProxySessionTests::gateFailureWithNoLocalConnectivityAppliesTheProxyAnyway(
     // one. Scripted rather than real: the real check walks the public internet.
     harness.directConnectivityAvailable = false;
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
     QSignalSpy activatedSpy(harness.session.get(), SIGNAL(activated(QString)));
     QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
 
@@ -1404,7 +1422,7 @@ void ProxySessionTests::skipOutboundCheckAppliesTheProxyWithoutProbing()
     harness.activeServer = harness.launchableServer();
     harness.currentServerIndexId = harness.activeServer->indexId;
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
     QSignalSpy activatedSpy(harness.session.get(), SIGNAL(activated(QString)));
 
     ProxySession::StartRequest request = harness.launchableRequest();
@@ -1440,7 +1458,7 @@ void ProxySessionTests::anUnresolvableLocationDoesNotFailTheStartup()
     harness.activeServer = harness.launchableServer();
     harness.currentServerIndexId = harness.activeServer->indexId;
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
     QSignalSpy activatedSpy(harness.session.get(), SIGNAL(activated(QString)));
 
     harness.session->start(harness.launchableRequest());
@@ -1611,7 +1629,7 @@ void ProxySessionTests::tunCleanupResumeDoesNotCancelBackgroundTasksAgain()
 
     harness.tunCleanupResult = OperationResult::ok(QStringLiteral("tun cleanup completed"));
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
 
     ProxySession::StartRequest request;
     request.config = Config{};
@@ -1632,7 +1650,7 @@ void ProxySessionTests::checklistOverlayCanBeRequestedDuringActivation()
     harness.tunCleanupResult = OperationResult::ok(QStringLiteral("tun cleanup completed"));
 
     QSignalSpy checklistSpy(harness.session.get(), SIGNAL(checklistUpdated(QStringList)));
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
 
     ProxySession::StartRequest request;
     request.config = Config{};
@@ -1674,7 +1692,7 @@ void ProxySessionTests::startFailureCanRequestManualVerificationWarning()
     ProxySessionHarness harness;
     QVERIFY(harness.tempDir.isValid());
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
 
     ProxySession::StartRequest request;
     request.config = Config{};
@@ -1880,7 +1898,7 @@ void ProxySessionTests::stopDuringTunCleanupCancelsStartupResume()
     harness.tunCleanupDelayMs = 100;
     harness.tunCleanupResult = OperationResult::ok(QStringLiteral("tun cleanup completed"));
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
 
     ProxySession::StartRequest request;
     request.config = Config{};
@@ -2179,7 +2197,7 @@ void ProxySessionTests::aDeadCoreForgetsOwnershipWithoutClearingTheSnapshot()
     // The spent budget announces itself through `failed` rather than `stopped`: the UI only acts on
     // `stopped` while it is stopping, so the old emit reached nobody. The counter below is the
     // proof the plain-stop branch did not run -- a `stopped` here would be that branch.
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
 
     for (int round = 1; round <= 5; ++round) {
         harness.mainCore.running = false;
@@ -2554,6 +2572,263 @@ void ProxySessionTests::healthWatchStopsWhenTheSessionStops()
     // Stopping clears the warning along with the rest of the server state, so a stopped session
     // never shows a stale "node unavailable".
     QVERIFY(harness.session->serverWarning().isEmpty());
+}
+
+// --- Host ordering: one failure, one fallback ---------------------------------------------------
+//
+// The session plus the two host pieces that answer its failures: the real
+// DefaultServerSwitchCoordinator (where a switch asked for during an activation is queued and
+// replayed) and the host's failure wiring. The fallbacks themselves are counters: the in-group
+// auto-switch counts only when it would act (the real AutoSwitchCoordinator bails out while the
+// proxy is occupied), the leave-group offer counts when its dialog would open.
+namespace {
+
+struct HostHarness final
+{
+    explicit HostHarness()
+    {
+        session.coreInfo.type = CoreType::SingBox;
+        session.coreInfo.program = session.tempDir.filePath(QStringLiteral("sing-box.exe"));
+        session.activeServer = session.launchableServer();
+        session.currentServerIndexId = session.activeServer->indexId;
+        hostConfig = session.launchableRequest().config;
+
+        DefaultServerSwitchCoordinator::Callbacks callbacks;
+        callbacks.currentIndexId = [this]() { return session.currentServerIndexId; };
+        callbacks.isCoreRunning = [this]() { return session.session->isCoreRunning(); };
+        callbacks.isTunEnabled = []() { return false; };
+        callbacks.isActivationInProgress = [this]() { return session.session->isActivationInProgress(); };
+        callbacks.isShuttingDown = []() { return false; };
+        callbacks.setDefaultServer = [this](const QString& indexId) {
+            hostConfig.ui().activeLocationGroupId.clear();
+            session.currentServerIndexId = indexId;
+            if (indexId == QLatin1String("missing")) {
+                // A node that no longer resolves: the replayed start fails synchronously with an
+                // ordinary (not target-spent) failure.
+                session.activeServer.reset();
+            } else {
+                VmessItem server = session.launchableServer();
+                server.indexId = indexId;
+                session.activeServer = server;
+            }
+            return OperationResult::ok(QStringLiteral("default server set"));
+        };
+        callbacks.activeLocationGroupId = [this]() { return hostConfig.ui().activeLocationGroupId; };
+        callbacks.setActiveLocationGroup = [this](const QString& locationId) {
+            hostConfig.ui().activeLocationGroupId = locationId.trimmed();
+            return OperationResult::ok(QStringLiteral("group target set"));
+        };
+        callbacks.restartCoreIfRunning = [this](const QString&, bool) {
+            session.session->restartIfRunning(request());
+        };
+        callbacks.enableSystemProxy = [this](bool) { session.session->start(request()); };
+        callbacks.switchRunningCoreToServer = [this](const QString& indexId, bool enableTun) {
+            session.session->switchServer(indexId, enableTun, false);
+        };
+        switcher = std::make_unique<DefaultServerSwitchCoordinator>(std::move(callbacks));
+        wireHostFailureHandling();
+        QObject::connect(session.session.get(), &ProxySession::activated, session.session.get(), [this]() {
+            switcher->resumePendingActivationSwitch();
+        });
+    }
+
+    ProxySession::StartRequest request() const
+    {
+        ProxySession::StartRequest startRequest = session.launchableRequest();
+        startRequest.config.ui().activeLocationGroupId = hostConfig.ui().activeLocationGroupId;
+        return startRequest;
+    }
+
+    bool proxyOccupied() const
+    {
+        return session.session->isActive() || session.session->isActivationInProgress();
+    }
+
+    void autoSwitchWithinGroup()
+    {
+        if (!proxyOccupied()) {
+            ++autoSwitchCount;
+        }
+    }
+
+    void wireHostFailureHandling();
+
+    int fallbackCount() const
+    {
+        return autoSwitchCount + offerCount;
+    }
+
+    ProxySessionHarness session;
+    Config hostConfig;
+    std::unique_ptr<DefaultServerSwitchCoordinator> switcher;
+    std::unique_ptr<SessionFailureFallbackCoordinator> fallback;
+    int autoSwitchCount = 0;
+    int offerCount = 0;
+    QStringList offeredTargets;
+    QStringList clearedTargets;
+};
+
+} // namespace
+
+// The host's failure wiring, as AppBootstrapMainWindowWiring has it: failed() goes to the one
+// fallback decision, whose callbacks are the switch coordinator's replay, the target spend, the
+// (queued) offer and the auto-switch.
+void HostHarness::wireHostFailureHandling()
+{
+    SessionFailureFallbackCoordinator::Callbacks callbacks;
+    callbacks.replayQueuedSwitch = [this]() { return switcher->resumePendingActivationSwitch(); };
+    callbacks.spendGroupTarget = [this](const QString& locationId) {
+        if (hostConfig.ui().activeLocationGroupId.trimmed().compare(locationId, Qt::CaseInsensitive) == 0) {
+            hostConfig.ui().activeLocationGroupId.clear();
+            clearedTargets.append(locationId);
+        }
+    };
+    callbacks.offerLeaveGroupMode = [this](const QString& locationId, const QString&) {
+        ++offerCount;
+        offeredTargets.append(locationId);
+    };
+    callbacks.proxyOccupied = [this]() { return proxyOccupied(); };
+    callbacks.isShuttingDown = []() { return false; };
+    callbacks.autoSwitchWithinGroup = [this]() { autoSwitchWithinGroup(); };
+    fallback = std::make_unique<SessionFailureFallbackCoordinator>(std::move(callbacks));
+    QObject::connect(session.session.get(), &ProxySession::failed, session.session.get(),
+        [this](const QString& reason, const QString& spentGroupTargetId) {
+            fallback->handleSessionFailure(reason, spentGroupTargetId);
+        });
+}
+
+// A state file written before OTHER stopped being a group still names it as the activation
+// target. OTHER is never a group: whatever the case of the persisted id, the session activates
+// the current node on its own, never an auto-select group over every unlisted country.
+void ProxySessionTests::groupStartOnALegacyOtherTargetActivatesTheCurrentNode()
+{
+    for (const QString& legacyTarget : {QStringLiteral("OTHER"), QStringLiteral("other"), QStringLiteral(" Other ")}) {
+        ProxySessionHarness harness;
+        QVERIFY(harness.tempDir.isValid());
+        harness.coreInfo.type = CoreType::SingBox;
+        harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+        harness.activeServer = harness.launchableServer();
+        harness.currentServerIndexId = harness.activeServer->indexId;
+        VmessItem unlisted = harness.launchableServer();
+        unlisted.indexId = QStringLiteral("fr-1");
+        unlisted.address = QStringLiteral("fr.example.com");
+        harness.groupServers = {*harness.activeServer, unlisted};
+
+        ProxySession::StartRequest request = harness.launchableRequest();
+        request.config.ui().activeLocationGroupId = legacyTarget;
+
+        QSignalSpy failedSpy(harness.session.get(), &ProxySession::failed);
+        harness.session->start(request);
+
+        QVERIFY2(failedSpy.isEmpty(), qPrintable(legacyTarget));
+        QCOMPARE(harness.mainCore.startCount, 1);
+        QVERIFY2(harness.session->currentGroupLocationId().isEmpty(), qPrintable(legacyTarget));
+
+        QFile runtimeConfig(harness.tempDir.filePath(QStringLiteral("runtime.json")));
+        QVERIFY(runtimeConfig.open(QIODevice::ReadOnly));
+        const QJsonObject root = QJsonDocument::fromJson(runtimeConfig.readAll()).object();
+        runtimeConfig.close();
+        for (const QJsonValue& value : root.value(QStringLiteral("outbounds")).toArray()) {
+            QVERIFY2(value.toObject().value(QStringLiteral("type")).toString() != QStringLiteral("urltest"),
+                qPrintable(legacyTarget));
+        }
+        harness.session->stop(true);
+    }
+}
+
+// Direct start of a spent target: the leave-group offer is the one answer.
+void ProxySessionTests::hostSpentTargetOnADirectStartOffersOnlyLeavingGroupMode()
+{
+    HostHarness host;
+    QVERIFY(host.session.tempDir.isValid());
+
+    host.switcher->activateLocationGroup(QStringLiteral("US"));
+    QTest::qWait(100);
+
+    QCOMPARE(host.autoSwitchCount, 0);
+    QCOMPARE(host.offerCount, 1);
+    QCOMPARE(host.offeredTargets, QStringList({QStringLiteral("US")}));
+    QVERIFY(host.hostConfig.ui().activeLocationGroupId.isEmpty());
+}
+
+// The reported ordering: a group switch asked for while another activation runs is queued; the
+// running activation then fails, the host replays the queued switch, and that start fails
+// synchronously because its target is spent. The user's queued choice superseded the first
+// failure, so only the replay's own failure may be answered -- by the leave-group offer, never
+// also by an in-group auto-switch for the failure the replay replaced.
+void ProxySessionTests::hostQueuedGroupSwitchFailingSynchronouslyHasOneFallback()
+{
+    HostHarness host;
+    QVERIFY(host.session.tempDir.isValid());
+
+    host.session.session->start(host.request());
+    QVERIFY(host.session.session->isActivationInProgress());
+    host.switcher->activateLocationGroup(QStringLiteral("US"));
+    QVERIFY2(host.hostConfig.ui().activeLocationGroupId.isEmpty(), "the switch must be queued, not applied");
+
+    host.session.mainCore.triggerStartFailed();
+    QTest::qWait(100);
+
+    QCOMPARE(host.autoSwitchCount, 0);
+    QCOMPARE(host.offerCount, 1);
+    QCOMPARE(host.offeredTargets, QStringList({QStringLiteral("US")}));
+    QVERIFY(host.hostConfig.ui().activeLocationGroupId.isEmpty());
+}
+
+// Same ordering with an ordinary failure: the queued node switch replays and fails synchronously
+// (the node no longer resolves). Its failure gets the in-group auto-switch; the failure it
+// replaced gets nothing.
+void ProxySessionTests::hostQueuedNodeSwitchFailingSynchronouslyHasOneFallback()
+{
+    HostHarness host;
+    QVERIFY(host.session.tempDir.isValid());
+
+    host.session.session->start(host.request());
+    QVERIFY(host.session.session->isActivationInProgress());
+    host.switcher->setDefaultServer(QStringLiteral("missing"));
+    QCOMPARE(host.session.currentServerIndexId, QStringLiteral("server-1"));
+
+    host.session.mainCore.triggerStartFailed();
+    QTest::qWait(100);
+
+    QCOMPARE(host.offerCount, 0);
+    QCOMPARE(host.autoSwitchCount, 1);
+}
+
+// An asynchronous failure of a group session whose target is fine (the core died on the way
+// up): the whole-group fallback is the app-level auto-switch, and no leave-group offer is made.
+void ProxySessionTests::hostAsyncGroupFailureAutoSwitchesOnly()
+{
+    HostHarness host;
+    QVERIFY(host.session.tempDir.isValid());
+    host.session.groupServers = {*host.session.activeServer};
+    host.hostConfig.ui().activeLocationGroupId = QStringLiteral("US");
+
+    host.session.session->start(host.request());
+    QVERIFY(host.session.session->isActivationInProgress());
+    host.session.mainCore.triggerStartFailed();
+    QTest::qWait(100);
+
+    QCOMPARE(host.offerCount, 0);
+    QCOMPARE(host.autoSwitchCount, 1);
+    QCOMPARE(host.hostConfig.ui().activeLocationGroupId, QStringLiteral("US"));
+}
+
+// A running single-node session switched to a spent group restarts the core; the restarted start
+// fails synchronously on the target. One answer: the offer.
+void ProxySessionTests::hostRestartIntoASpentTargetOffersOnlyLeavingGroupMode()
+{
+    HostHarness host;
+    QVERIFY(driveToProxying(host.session));
+    host.session.mainCore.emitExitOnStop = true;
+
+    host.switcher->activateLocationGroup(QStringLiteral("US"));
+    QTRY_COMPARE_WITH_TIMEOUT(host.fallbackCount(), 1, 3000);
+    QTest::qWait(150);
+
+    QCOMPARE(host.autoSwitchCount, 0);
+    QCOMPARE(host.offerCount, 1);
+    QVERIFY(host.hostConfig.ui().activeLocationGroupId.isEmpty());
 }
 
 QTEST_MAIN(ProxySessionTests)

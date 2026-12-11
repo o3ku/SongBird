@@ -21,6 +21,7 @@
 #include "appcore/CoreDiscoveryService.h"
 #include "app/CoreUpdateCoordinator.h"
 #include "app/DefaultServerSwitchCoordinator.h"
+#include "app/SessionFailureFallbackCoordinator.h"
 #include "app/GeoResourceUpdateCoordinator.h"
 #include "appcore/IUserFeedback.h"
 #include "appcore/OutboundLivenessProbeService.h"

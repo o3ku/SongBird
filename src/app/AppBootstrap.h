@@ -101,9 +101,11 @@ private:
     // step. Deliberately NOT inside DefaultServerSwitchCoordinator: the auto-switch failure
     // fallback switches to a specific node on purpose, even inside the group it came from.
     void routeServerActivationGesture(const QString& indexId, const QString& viewedLocationId = {});
-    // The leave-group-mode offer after a group activation failed because its target cannot
-    // run (ProxySession::groupTargetUnavailable): spend the target, then ask whether to fall
-    // back to subscription grouping with the current single node.
+    // A group activation failed because its target cannot run (ProxySession::failed with a
+    // spentGroupTargetId): spendFailedGroupTarget clears the target at once; the offer, queued
+    // and only when no queued switch replayed, asks whether to fall back to subscription
+    // grouping with the current single node (SessionFailureFallbackCoordinator decides).
+    void spendFailedGroupTarget(const QString& locationId);
     void offerSubscriptionModeAfterGroupTargetFailure(const QString& locationId, const QString& reason);
     // Group activation display state, owned by the poller connection: the member the core's
     // auto-select group is currently on ("" while the core has not answered or a single-node
@@ -249,10 +251,6 @@ private:
     bool shutdownUiStatePersisted_ = false;
     bool windowsShutdownRequested_ = false;
     bool setCurrentActivationPending_ = false;
-    // Set by the direct half of ProxySession::groupTargetUnavailable, consumed by the failed()
-    // handler that follows it: a spent group target has exactly one fallback (the leave-group
-    // offer), so the in-group auto-switch must not also run for that failure.
-    bool groupTargetFailureInFlight_ = false;
     QPointer<UwpLoopbackDialog> uwpLoopbackDialog_;
     std::shared_ptr<char> lifetimeGuard_ = std::make_shared<char>();
     std::atomic_bool shuttingDown_{false};

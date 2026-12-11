@@ -11,6 +11,7 @@
 #include <QWidget>
 
 #include "appcore/AppRuntimeResolver.h"
+#include "appcore/LocationCatalog.h"
 #include "appcore/BackgroundTaskCoordinator.h"
 #include "appcore/OutboundLivenessProbeService.h"
 #include "appcore/OutboundLocationProbeService.h"
@@ -123,7 +124,7 @@ void AppBootstrap::routeServerActivationGesture(const QString& indexId, const QS
 
     const auto gesture = ServerActivationGestureLogic::resolveServerActivationGesture(
         isCoreRunning(),
-        config_.ui().activeLocationGroupId,
+        LocationCatalog::groupTargetId(config_.ui().activeLocationGroupId),
         config_.collection().servers,
         indexId,
         viewedLocationId);
