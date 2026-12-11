@@ -1138,8 +1138,10 @@ void ProxySessionTests::gateFailureWithNoLocalConnectivityAppliesTheProxyAnyway(
     QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
     QSignalSpy activatedSpy(harness.session.get(), SIGNAL(activated(QString)));
     QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+    QSignalSpy checklistSpy(harness.session.get(), SIGNAL(checklistUpdated(QStringList)));
 
     ProxySession::StartRequest request = harness.launchableRequest();
+    request.showOverlay = true;
     // A distinctive value, so the assertion below proves the *effective* resolver is logged rather
     // than whatever the defaults happen to be.
     request.config.dns().proxyServerDns = QStringLiteral("9.9.9.9");
@@ -1170,6 +1172,21 @@ void ProxySessionTests::gateFailureWithNoLocalConnectivityAppliesTheProxyAnyway(
         qPrintable(lines.join(QStringLiteral("\n"))));
     QVERIFY2(!findLogLine(lines, QStringLiteral("waived")).isEmpty(),
         qPrintable(lines.join(QStringLiteral("\n"))));
+
+    // The checklist must not claim the check passed either: the waived step carries the
+    // Warning mark, so the overlay cannot be read as "the exit was verified" while
+    // nothing was verified at all.
+    QString connectionItem;
+    for (const QList<QVariant>& emission : checklistSpy) {
+        for (const QString& item : emission.at(0).toStringList()) {
+            if (item.contains(QStringLiteral("Check outbound connection"))) {
+                connectionItem = item;
+            }
+        }
+    }
+    QVERIFY2(connectionItem.startsWith(
+                 coreStartupChecklistMark(CoreStartupCheckpointStatus::Warning)),
+        qPrintable(connectionItem));
 
     // The one piece of evidence a "it must be DNS" explanation cannot be argued without. Asserted
     // on content rather than on the keys alone: a line that prints the keys with the wrong resolver

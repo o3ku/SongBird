@@ -1419,14 +1419,16 @@ void ProxySession::queryOutboundConnection(const QString& serverIndexId)
                     // the probe hosts even with the core out of the picture. Failing closed here
                     // would take away a proxy the user may need precisely *because* the local
                     // network is in trouble, so the check is waived and the session comes up --
-                    // with a warning that outlives the checklist in the status bar.
+                    // with a warning that outlives the checklist in the status bar. The step is
+                    // marked Warning, not Passed: a green check here reads as "the exit was
+                    // verified" when nothing was verified at all.
                     emit logMessage(tr("Outbound check waived: direct connectivity failed as well")
                         + QStringLiteral(" | ")
                         + outboundGateFacts(activationId_, httpPort, attemptedHosts, elapsedMs));
                     const QString warning = tr(
                         "The outbound check could not be completed: this machine cannot reach the probe hosts directly either.");
                     outboundReachable_ = true;
-                    setCheckpointStatus(CoreStartupCheckpointStatus::Passed, connectionStep, warning);
+                    setCheckpointStatus(CoreStartupCheckpointStatus::Warning, connectionStep, warning);
                     if (applySystemProxyAfterOutboundCheck()) {
                         // Set after the phase change, never before: setPhase(Proxying) clears the
                         // warning, because one left over from a previous core must not describe the
