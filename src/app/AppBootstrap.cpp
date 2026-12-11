@@ -74,6 +74,7 @@
 #include "app/SystemProxyCoordinator.h"
 #include "app/TunModeCoordinator.h"
 #include "app/NetworkCheckCoordinator.h"
+#include "app/ProcessMemoryTrimCoordinator.h"
 #include "app/UdpRelayDiagnosisCoordinator.h"
 #include "appcore/TunRuntimeState.h"
 #include "appcore/TunRuntimeService.h"

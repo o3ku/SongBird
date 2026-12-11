@@ -364,16 +364,17 @@ void ServerActionsController::showContextMenu(const QPoint& position)
     // Favorite state drives the toggle's label: any selected row not yet favorited reads "add",
     // otherwise "remove". The flag comes from the window because the rows live in its model.
     const bool anyUnfavorited = anySelectedServerUnfavorited_ ? anySelectedServerUnfavorited_() : true;
+    const bool singleSelection = selectedIds.size() == 1;
+    auto* menu = new QMenu(context_.serverView);
+    // Parented to the menu, not the view: the menu deletes itself when it hides, and an action
+    // owned by the view (with its captured id list) would outlive it on every right-click.
     auto* favoriteToggleAction = new QAction(
         anyUnfavorited ? QObject::tr("Add to Favorite") : QObject::tr("Remove from Favorite"),
-        context_.serverView);
+        menu);
     favoriteToggleAction->setObjectName(QStringLiteral("toggleServerFavoriteAction"));
     QObject::connect(favoriteToggleAction, &QAction::triggered, context_.window, [this, selectedIds, anyUnfavorited]() {
         emit context_.window->toggleServerFavoriteRequested(selectedIds, anyUnfavorited);
     });
-
-    const bool singleSelection = selectedIds.size() == 1;
-    auto* menu = new QMenu(context_.serverView);
     menu->addAction(favoriteToggleAction);
     addLocationMenu(menu, context_.window, selectedIds);
 

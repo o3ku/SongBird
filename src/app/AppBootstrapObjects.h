@@ -28,6 +28,7 @@ class LogFileWriter;
 class MainWindow;
 class OutboundLivenessProbeService;
 class OutboundLocationProbeService;
+class ProcessMemoryTrimCoordinator;
 class ProxySession;
 class QtCoreProcessHost;
 class RoutingService;
@@ -142,4 +143,8 @@ struct AppBootstrapObjects {
     // Parented to mainWindow (so it dies with the window) and appended last for the same reason
     // as the two above it: it borrows the config through AppBootstrap lambdas.
     std::unique_ptr<NetworkCheckCoordinator> networkCheckCoordinator;
+    // Appended last: it filters the main window's show/hide events and listens to
+    // backgroundTasks, so it has to be destroyed before both (destroying it also removes its
+    // event filter). Constructed in wireBackgroundTaskSignals.
+    std::unique_ptr<ProcessMemoryTrimCoordinator> processMemoryTrimCoordinator;
 };
