@@ -1,0 +1,411 @@
+name: Verify memory trim (PR #13)
+
+# Throwaway verification workflow for draft PR #13 (fix/memory-trim-2026-12-11 @ c3c6d54).
+# It lives only on ci/verify-memory-trim-2026-12-11 and is meant to be deleted with that
+# branch. It builds main's base (e6496fb) and the PR head side by side on windows-2022 with
+# the same pinned static Qt as release.yml, adds /MAP to the link (via LDFLAGS, no CMake
+# change), checks the embedded manifest with mt.exe, greps the maps for Qt bearer plugins,
+# runs the PR's ctest suite, and then measures both executables on one runner.
+
+on:
+  push:
+    branches:
+      - ci/verify-memory-trim-2026-12-11
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VCPKG_TRIPLET: x64-windows-static-md
+
+jobs:
+  build:
+    name: build ${{ matrix.variant }}
+    runs-on: windows-2022
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: main
+            sha: e6496fb7515b74ebe59d6dc38fcd6b16612b699d
+            tests: 'OFF'
+          - variant: pr
+            sha: c3c6d544700a5a8c4267f644fecfae62e82a3670
+            tests: 'ON'
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.sha }}
+
+      - name: Install Qt5 (static)
+        uses: o3ku/qt-static@f39a48465c5c788ed5e035f3a4a4e46552a6b423
+        with:
+          tag: qt5-win2022-20261024-0121
+          dest: ${{ github.workspace }}/vcpkg_installed
+
+      - name: Set up MSVC
+        uses: TheMrMilchmann/setup-msvc-dev@v4
+        with:
+          arch: x64
+
+      - name: Configure (with /MAP)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path evidence -Force | Out-Null
+          git log -1 --format='%H %s' | Tee-Object evidence/commit.txt
+          # LDFLAGS initialises CMAKE_EXE_LINKER_FLAGS on the first configure, so the map is
+          # produced without touching the repository's CMake. The linker writes <exe>.map.
+          $env:LDFLAGS = '/MAP'
+          cmake -S . -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DBUILD_TEST=${{ matrix.tests }} `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET="$env:VCPKG_TRIPLET" `
+            -DVCPKG_INSTALLED_DIR="${{ github.workspace }}/vcpkg_installed" 2>&1 | Tee-Object evidence/configure.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Select-String -Path build/CMakeCache.txt -Pattern '^CMAKE_EXE_LINKER_FLAGS|^SONGBIRD_ENABLE_UPX|^Qt5_DIR|^CMAKE_CXX_COMPILER:' | ForEach-Object Line | Tee-Object evidence/cache-excerpt.txt
+
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake --build build --parallel 2>&1 | Tee-Object evidence/build.log
+          $code = $LASTEXITCODE
+          Select-String -Path evidence/build.log -Pattern 'error|warning LNK|LNK\d{4}|fatal' | Select-Object -First 200 | ForEach-Object Line | Set-Content evidence/build-errors.txt
+          if ($code -ne 0) { exit $code }
+
+      - name: Manifest, map and binary evidence
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $o = 'evidence'
+          $exe = 'build/src/SongBird.exe'
+          Copy-Item $exe "$o/SongBird.exe" -Force
+          Copy-Item src/resources/SongBird.exe.manifest "$o/source.manifest" -Force
+          $mtLog = "$o/mt.log"
+          "mt.exe = $((Get-Command mt.exe -ErrorAction SilentlyContinue).Source)" | Set-Content $mtLog
+          "--- extract embedded manifest (resource #1)" | Add-Content $mtLog
+          & mt.exe -nologo "-inputresource:$exe;#1" "-out:$o/embedded.manifest" 2>&1 | Add-Content $mtLog
+          "extract exit=$LASTEXITCODE" | Add-Content $mtLog
+          "--- validate source manifest" | Add-Content $mtLog
+          & mt.exe -nologo -manifest src/resources/SongBird.exe.manifest -validate_manifest 2>&1 | Add-Content $mtLog
+          "validate_manifest exit=$LASTEXITCODE" | Add-Content $mtLog
+          "--- parse/merge source manifest" | Add-Content $mtLog
+          & mt.exe -nologo -manifest src/resources/SongBird.exe.manifest "-out:$o/mt-merged.manifest" 2>&1 | Add-Content $mtLog
+          "merge exit=$LASTEXITCODE" | Add-Content $mtLog
+          "--- validate extracted embedded manifest" | Add-Content $mtLog
+          & mt.exe -nologo -manifest "$o/embedded.manifest" -validate_manifest 2>&1 | Add-Content $mtLog
+          "validate_embedded exit=$LASTEXITCODE" | Add-Content $mtLog
+          "--- heapType in embedded manifest" | Add-Content $mtLog
+          (Select-String -Path "$o/embedded.manifest" -Pattern 'heapType' | ForEach-Object Line) | Add-Content $mtLog
+          Get-Content $mtLog
+
+          $map = 'build/src/SongBird.map'
+          if (Test-Path $map) {
+            Copy-Item $map "$o/SongBird.map" -Force
+            $pat = 'bearer|EnginePlugin|nativewifi|genericbearer|wlanapi|QBearerEngine'
+            Select-String -Path $map -Pattern $pat | ForEach-Object Line | Set-Content "$o/map-bearer-grep.txt"
+            Select-String -Path $map -Pattern 'qt_static_plugin_' | ForEach-Object Line | Set-Content "$o/map-static-plugins.txt"
+            Select-String -Path $map -Pattern 'QNetworkConfigurationManager' | Select-Object -First 20 | ForEach-Object Line | Set-Content "$o/map-qncm-grep.txt"
+            "map bytes: $((Get-Item $map).Length)"
+            "bearer grep lines: $((Get-Content "$o/map-bearer-grep.txt" | Measure-Object).Count)"
+          } else {
+            "NO MAP at $map" | Tee-Object "$o/map-bearer-grep.txt"
+            Get-ChildItem build -Recurse -Filter *.map | Select-Object -First 20 FullName
+          }
+          Get-ChildItem build -Recurse -Filter '*plugin_import*.cpp' | ForEach-Object {
+            "=== $($_.FullName)"; Get-Content $_.FullName
+          } | Set-Content "$o/plugin-import.txt"
+          Get-Content "$o/plugin-import.txt"
+          & dumpbin.exe /nologo /dependents $exe 2>&1 | Set-Content "$o/dumpbin-dependents.txt"
+          & dumpbin.exe /nologo /headers $exe 2>&1 | Select-String -Pattern 'name|UPX|size of image|DLL characteristics' | ForEach-Object Line | Set-Content "$o/dumpbin-headers-excerpt.txt"
+          "exe bytes: $((Get-Item $exe).Length)" | Tee-Object "$o/exe-size.txt"
+
+      - name: Test (ctest -LE smoke)
+        id: ctest
+        if: matrix.tests == 'ON'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          ctest --test-dir build -LE smoke --output-on-failure 2>&1 | Tee-Object evidence/ctest.log
+          exit $LASTEXITCODE
+
+      - name: Summary
+        if: always()
+        shell: pwsh
+        run: |
+          $o = 'evidence'
+          $s = @("## build ${{ matrix.variant }} (${{ matrix.sha }})", '')
+          $s += "- exe: $(Get-Content $o/exe-size.txt -ErrorAction SilentlyContinue)"
+          $s += "- ctest outcome: ${{ steps.ctest.outcome }}"
+          $s += "- bearer grep lines in map: $((Get-Content $o/map-bearer-grep.txt -ErrorAction SilentlyContinue | Measure-Object).Count)"
+          $s += '', '```', (Get-Content $o/mt.log -ErrorAction SilentlyContinue), '```'
+          $s += '', 'bearer grep (first 40):', '```', (Get-Content $o/map-bearer-grep.txt -ErrorAction SilentlyContinue | Select-Object -First 40), '```'
+          $s += '', 'static plugins in map:', '```', (Get-Content $o/map-static-plugins.txt -ErrorAction SilentlyContinue | Select-Object -First 60), '```'
+          if (Test-Path $o/ctest.log) { $s += '', 'ctest tail:', '```', (Get-Content $o/ctest.log | Select-Object -Last 25), '```' }
+          $s | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: evidence-${{ matrix.variant }}
+          path: evidence/
+          if-no-files-found: warn
+
+  measure:
+    name: memory (main vs pr)
+    needs: build
+    if: always()
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Fetch both executables
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          foreach ($v in 'main', 'pr') {
+            gh run download "${{ github.run_id }}" --repo "${{ github.repository }}" -n "evidence-$v" -D "art/$v"
+            Get-ChildItem "art/$v" | Select-Object Name, Length
+          }
+
+      - name: Measure (start, hidden trim, 12 min soak)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $out = Join-Path $PWD 'mem'
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          $cs = @'
+          using System;
+          using System.Collections.Generic;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public static class SbMem {
+            [StructLayout(LayoutKind.Sequential)] public struct PMC { public uint cb; public uint PageFaultCount; public UIntPtr PeakWorkingSetSize; public UIntPtr WorkingSetSize; public UIntPtr QuotaPeakPagedPoolUsage; public UIntPtr QuotaPagedPoolUsage; public UIntPtr QuotaPeakNonPagedPoolUsage; public UIntPtr QuotaNonPagedPoolUsage; public UIntPtr PagefileUsage; public UIntPtr PeakPagefileUsage; public UIntPtr PrivateUsage; }
+            [StructLayout(LayoutKind.Sequential)] public struct PBI { public IntPtr ExitStatus; public IntPtr PebBaseAddress; public IntPtr AffinityMask; public IntPtr BasePriority; public IntPtr UniqueProcessId; public IntPtr InheritedFrom; }
+            [StructLayout(LayoutKind.Sequential)] public struct MBI { public IntPtr BaseAddress; public IntPtr AllocationBase; public uint AllocationProtect; public ushort PartitionId; public IntPtr RegionSize; public uint State; public uint Protect; public uint Type; }
+            [DllImport("psapi.dll", SetLastError=true)] static extern bool GetProcessMemoryInfo(IntPtr h, ref PMC c, uint cb);
+            [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint a, bool i, int pid);
+            [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+            [DllImport("kernel32.dll", SetLastError=true)] static extern bool ReadProcessMemory(IntPtr h, IntPtr a, byte[] b, IntPtr n, out IntPtr r);
+            [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr VirtualQueryEx(IntPtr h, IntPtr a, out MBI m, IntPtr n);
+            [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr h, int c, ref PBI p, int l, out int r);
+            public delegate bool EnumProc(IntPtr hwnd, IntPtr l);
+            [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
+            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out int pid);
+            [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+            const uint QI = 0x0400, VMR = 0x0010;
+            public static ulong[] Counters(int pid) {
+              IntPtr h = OpenProcess(QI | VMR, false, pid);
+              if (h == IntPtr.Zero) return null;
+              try {
+                PMC c = new PMC(); c.cb = (uint)Marshal.SizeOf(typeof(PMC));
+                if (!GetProcessMemoryInfo(h, ref c, c.cb)) return null;
+                return new ulong[] { (ulong)c.PrivateUsage, (ulong)c.PagefileUsage, (ulong)c.WorkingSetSize, (ulong)c.PeakWorkingSetSize, (ulong)c.PeakPagefileUsage, c.PageFaultCount };
+              } finally { CloseHandle(h); }
+            }
+            static byte[] Read(IntPtr h, long a, int n) { var b = new byte[n]; IntPtr r; if (!ReadProcessMemory(h, new IntPtr(a), b, new IntPtr(n), out r)) throw new Exception("ReadProcessMemory 0x" + a.ToString("x") + " err " + Marshal.GetLastWin32Error()); return b; }
+            public static string Heaps(int pid) {
+              IntPtr h = OpenProcess(QI | VMR, false, pid);
+              if (h == IntPtr.Zero) return "OpenProcess failed " + Marshal.GetLastWin32Error();
+              var sb = new StringBuilder();
+              try {
+                PBI p = new PBI(); int ret;
+                int st = NtQueryInformationProcess(h, 0, ref p, Marshal.SizeOf(typeof(PBI)), out ret);
+                long peb = p.PebBaseAddress.ToInt64();
+                ulong ph = BitConverter.ToUInt64(Read(h, peb + 0x30, 8), 0);
+                uint n = BitConverter.ToUInt32(Read(h, peb + 0xE8, 4), 0);
+                ulong arr = BitConverter.ToUInt64(Read(h, peb + 0xF0, 8), 0);
+                sb.AppendLine("NtQueryInformationProcess=" + st + " PEB=0x" + peb.ToString("x") + " ProcessHeap=0x" + ph.ToString("x") + " NumberOfHeaps=" + n);
+                for (int i = 0; i < n && i < 256; i++) {
+                  ulong hp = BitConverter.ToUInt64(Read(h, (long)arr + 8L * i, 8), 0);
+                  uint sig = BitConverter.ToUInt32(Read(h, (long)hp + 0x10, 4), 0);
+                  string kind = sig == 0xDDEEDDEE ? "SegmentHeap" : (sig == 0xFFEEFFEE ? "NtHeap(LFH/backend)" : "unknown");
+                  sb.AppendLine("heap[" + i + "] 0x" + hp.ToString("x") + " sig=0x" + sig.ToString("x8") + " " + kind + (hp == ph ? "  <- process default heap" : ""));
+                }
+              } catch (Exception e) { sb.AppendLine("error: " + e.Message); }
+              finally { CloseHandle(h); }
+              return sb.ToString();
+            }
+            public static string Regions(int pid) {
+              IntPtr h = OpenProcess(QI | VMR, false, pid);
+              if (h == IntPtr.Zero) return "OpenProcess failed";
+              var commit = new Dictionary<string, ulong>(); var reserve = new Dictionary<string, ulong>(); var count = new Dictionary<string, int>();
+              foreach (var k in new[] { "Image", "Mapped", "Private", "PrivateRW", "PrivateExec" }) { commit[k] = 0; reserve[k] = 0; count[k] = 0; }
+              try {
+                long addr = 0; int sz = Marshal.SizeOf(typeof(MBI));
+                while (addr < 0x7FFFFFFF0000L) {
+                  MBI m;
+                  if (VirtualQueryEx(h, new IntPtr(addr), out m, new IntPtr(sz)) == IntPtr.Zero) break;
+                  long size = m.RegionSize.ToInt64();
+                  string t = m.Type == 0x1000000 ? "Image" : m.Type == 0x40000 ? "Mapped" : m.Type == 0x20000 ? "Private" : null;
+                  if (t != null) {
+                    count[t]++;
+                    if (m.State == 0x1000) {
+                      commit[t] += (ulong)size;
+                      if (t == "Private") { if ((m.Protect & 0xF0) != 0) commit["PrivateExec"] += (ulong)size; else commit["PrivateRW"] += (ulong)size; }
+                    } else if (m.State == 0x2000) reserve[t] += (ulong)size;
+                  }
+                  long next = m.BaseAddress.ToInt64() + size;
+                  if (next <= addr) break; addr = next;
+                }
+              } finally { CloseHandle(h); }
+              var sb = new StringBuilder("type,committed_MB,reserved_MB,regions\n");
+              foreach (var k in commit.Keys) sb.AppendLine(k + "," + (commit[k] / 1048576.0).ToString("F2") + "," + (reserve[k] / 1048576.0).ToString("F2") + "," + count[k]);
+              return sb.ToString();
+            }
+            public static string Windows(int pid) {
+              int tot = 0, vis = 0, icon = 0;
+              EnumWindows((hw, l) => { int p; GetWindowThreadProcessId(hw, out p); if (p == pid) { tot++; if (IsWindowVisible(hw)) { vis++; if (IsIconic(hw)) icon++; } } return true; }, IntPtr.Zero);
+              return "toplevel=" + tot + " visible=" + vis + " minimized=" + icon;
+            }
+          }
+          '@
+          Add-Type -TypeDefinition $cs -Language CSharp
+
+          "explorer running: $([bool](Get-Process explorer -ErrorAction SilentlyContinue))" | Tee-Object "$out/env.txt"
+          "session: $((Get-Process -Id $PID).SessionId)  os: $([Environment]::OSVersion.VersionString)" | Tee-Object -Append "$out/env.txt"
+          Get-CimInstance Win32_ComputerSystem | Select-Object TotalPhysicalMemory, NumberOfLogicalProcessors | Format-List | Out-String | Tee-Object -Append "$out/env.txt"
+
+          $procs = @{}
+          $root = Join-Path $env:RUNNER_TEMP 'sbrun'
+          foreach ($v in 'main', 'pr') {
+            $dir = Join-Path $root $v
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $exe = Join-Path $dir "SongBird-$v.exe"
+            Copy-Item "art/$v/SongBird.exe" $exe -Force
+          }
+          $t0 = Get-Date
+          foreach ($v in 'main', 'pr') {
+            $dir = Join-Path $root $v
+            $exe = Join-Path $dir "SongBird-$v.exe"
+            $p = Start-Process -FilePath $exe -WorkingDirectory $dir -PassThru `
+              -ArgumentList @('--skip-core', '--start-hidden', '--non-interactive', '--disable-single-instance', '--config', "`"$dir\songbird.json`"")
+            $procs[$v] = $p
+            "started $v pid=$($p.Id)" | Tee-Object -Append "$out/env.txt"
+          }
+
+          $schedule = @(1,2,3,4,5,6,8,10,12,14,15,16,17,18,19,20,22,25,30,35,40,50,60) + (90..720 | Where-Object { $_ % 30 -eq 0 })
+          $csv = "$out/samples.csv"
+          'variant,t_s,pid,alive,private_MB,pagefile_MB,workingset_MB,peak_ws_MB,peak_pagefile_MB,pagefaults,handles,threads,windows' | Set-Content $csv
+          function Sample($label, $t) {
+            foreach ($v in 'main', 'pr') {
+              $p = $procs[$v]
+              $alive = -not $p.HasExited
+              $c = if ($alive) { [SbMem]::Counters($p.Id) } else { $null }
+              if ($c) {
+                $gp = Get-Process -Id $p.Id -ErrorAction SilentlyContinue
+                $w = [SbMem]::Windows($p.Id)
+                $row = @($v, $t, $p.Id, $alive, ('{0:F2}' -f ($c[0]/1MB)), ('{0:F2}' -f ($c[1]/1MB)), ('{0:F2}' -f ($c[2]/1MB)), ('{0:F2}' -f ($c[3]/1MB)), ('{0:F2}' -f ($c[4]/1MB)), $c[5], $gp.HandleCount, $gp.Threads.Count, $w) -join ','
+              } else {
+                $ec = if ($p.HasExited) { $p.ExitCode } else { '' }
+                $row = "$v,$t,$($p.Id),$alive,,,,,,,,,exit=$ec"
+              }
+              Add-Content $csv $row
+            }
+          }
+          function Milestone($tag) {
+            foreach ($v in 'main', 'pr') {
+              $p = $procs[$v]
+              if ($p.HasExited) { "exited (code $($p.ExitCode))" | Set-Content "$out/regions-$v-$tag.csv"; continue }
+              [SbMem]::Regions($p.Id) | Set-Content "$out/regions-$v-$tag.csv"
+              [SbMem]::Heaps($p.Id) | Set-Content "$out/heaps-$v-$tag.txt"
+            }
+            try {
+              $ctr = Get-Counter -Counter @('\Process(SongBird-main)\Working Set - Private', '\Process(SongBird-pr)\Working Set - Private', '\Process(SongBird-main)\Private Bytes', '\Process(SongBird-pr)\Private Bytes') -ErrorAction Stop
+              $ctr.CounterSamples | ForEach-Object { '{0},{1:F2}' -f $_.Path, ($_.CookedValue / 1MB) } | Set-Content "$out/perfcounters-$tag.csv"
+            } catch { "Get-Counter failed: $_" | Set-Content "$out/perfcounters-$tag.csv" }
+          }
+
+          foreach ($t in $schedule) {
+            $wait = ($t0.AddSeconds($t) - (Get-Date)).TotalMilliseconds
+            if ($wait -gt 0) { Start-Sleep -Milliseconds ([int]$wait) }
+            Sample 'tick' $t
+            if ($t -eq 6) { Milestone 'start' }
+            if ($t -eq 35) { Milestone 'after-trim' }
+          }
+          Milestone 'end'
+          Get-Content $csv
+
+          # Crash check before any tool attaches.
+          foreach ($v in 'main', 'pr') { "$v alive at end: $(-not $procs[$v].HasExited)" | Tee-Object -Append "$out/env.txt" }
+
+          # VMMap CLI (Sysinternals).
+          try {
+            Invoke-WebRequest -Uri 'https://download.sysinternals.com/files/VMMap.zip' -OutFile "$env:RUNNER_TEMP\VMMap.zip"
+            Expand-Archive "$env:RUNNER_TEMP\VMMap.zip" -DestinationPath "$env:RUNNER_TEMP\vmmap" -Force
+            New-Item -Path 'HKCU:\Software\Sysinternals\VMMap' -Force | Out-Null
+            Set-ItemProperty -Path 'HKCU:\Software\Sysinternals\VMMap' -Name EulaAccepted -Value 1 -Type DWord
+            $vm = Get-ChildItem "$env:RUNNER_TEMP\vmmap" -Filter 'vmmap64.exe' -Recurse | Select-Object -First 1
+            if (-not $vm) { $vm = Get-ChildItem "$env:RUNNER_TEMP\vmmap" -Filter 'vmmap.exe' -Recurse | Select-Object -First 1 }
+            foreach ($v in 'main', 'pr') {
+              if ($procs[$v].HasExited) { continue }
+              $target = "$out\vmmap-$v.csv"
+              $vp = Start-Process -FilePath $vm.FullName -ArgumentList @('-accepteula', '-p', $procs[$v].Id, "`"$target`"") -PassThru
+              if (-not $vp.WaitForExit(180000)) { $vp.Kill(); "vmmap $v timed out" | Add-Content "$out/tools.log" }
+              else { "vmmap $v exit=$($vp.ExitCode) csv_exists=$(Test-Path $target)" | Add-Content "$out/tools.log" }
+            }
+          } catch { "vmmap failed: $_" | Add-Content "$out/tools.log" }
+
+          # Heap summary via cdb (non-invasive attach), if the SDK debuggers are installed.
+          $cdb = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          "cdb: $($cdb.FullName)" | Add-Content "$out/tools.log"
+          if ($cdb) {
+            foreach ($v in 'main', 'pr') {
+              if ($procs[$v].HasExited) { continue }
+              $log = "$out\heap-s-$v.txt"
+              $cdbArgs = "-pv -p $($procs[$v].Id) -y srv*$env:RUNNER_TEMP\sym*https://msdl.microsoft.com/download/symbols -logo `"$log`" -c `".reload /f ntdll.dll;!heap -s;q`""
+              $cp = Start-Process -FilePath $cdb.FullName -ArgumentList $cdbArgs -PassThru -WindowStyle Hidden
+              if (-not $cp.WaitForExit(300000)) { $cp.Kill(); "cdb $v timed out" | Add-Content "$out/tools.log" }
+              else { "cdb $v exit=$($cp.ExitCode)" | Add-Content "$out/tools.log" }
+            }
+          }
+          foreach ($v in 'main', 'pr') { "$v alive after tools: $(-not $procs[$v].HasExited)" | Tee-Object -Append "$out/env.txt" }
+
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $t0 } -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'SongBird' } |
+            Select-Object TimeCreated, Id, ProviderName, Message | Format-List | Out-String -Width 300 | Set-Content "$out/eventlog-songbird.txt"
+
+          foreach ($v in 'main', 'pr') { if (-not $procs[$v].HasExited) { Stop-Process -Id $procs[$v].Id -Force } }
+          Start-Sleep -Seconds 2
+          foreach ($v in 'main', 'pr') {
+            Get-ChildItem (Join-Path $root $v) -Recurse -File | Where-Object { $_.Extension -ne '.exe' } | ForEach-Object {
+              $rel = $_.FullName.Substring((Join-Path $root $v).Length + 1) -replace '[\\/]', '_'
+              Copy-Item $_.FullName "$out/appdir-$v-$rel" -Force
+            }
+          }
+          Get-Content "$out/tools.log" -ErrorAction SilentlyContinue
+          Get-Content "$out/env.txt"
+
+          # Step summary.
+          $rows = Import-Csv $csv
+          $s = @('## Memory: main (e6496fb) vs PR (c3c6d54), --skip-core --start-hidden, MB', '', '| variant | t (s) | Private/Pagefile | WorkingSet | windows |', '|---|---|---|---|---|')
+          foreach ($r in $rows | Where-Object { @('2','6','12','16','18','20','30','60','300','600','720') -contains $_.t_s }) {
+            $s += "| $($r.variant) | $($r.t_s) | $($r.private_MB) | $($r.workingset_MB) | $($r.windows) |"
+          }
+          foreach ($v in 'main', 'pr') {
+            $soak = $rows | Where-Object { $_.variant -eq $v -and [int]$_.t_s -ge 60 -and $_.private_MB }
+            if ($soak) {
+              $m = $soak | ForEach-Object { [double]$_.private_MB } | Measure-Object -Minimum -Maximum
+              $s += '', "- $v soak 60..720 s private: min $($m.Minimum) MB, max $($m.Maximum) MB, first $($soak[0].private_MB), last $($soak[-1].private_MB)"
+            }
+            $s += "- $v heaps at end:", '```', (Get-Content "$out/heaps-$v-end.txt" -ErrorAction SilentlyContinue), '```'
+          }
+          $s | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload measurements
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: memory-measurements
+          path: mem/
+          if-no-files-found: warn
