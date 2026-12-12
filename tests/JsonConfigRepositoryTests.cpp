@@ -1,4 +1,4 @@
-#include <QtTest>
+﻿#include <QtTest>
 
 #include <QDateTime>
 #include <QDir>
@@ -351,6 +351,7 @@ private slots:
     void locationStateRoundTripsThroughTheStateFile();
     void groupActivationTargetRoundTripsThroughTheStateFile();
     void loadMigratesLegacyGroupActivationTargets();
+    void udpRelayNoticeRoundTripsThroughTheStateFile();
     void subscriptionLastUpdatedRoundTripsAndDefaultsToNever();
     void loadDropsAHealthStripThePolicyCannotRead();
     void saveReportsPrimaryConfigWriteFailure();
@@ -1132,6 +1133,47 @@ void JsonConfigRepositoryTests::loadMigratesLegacyGroupActivationTargets()
                            .arg(testCase.persisted, reloaded.ui().activeLocationGroupId)));
         QVERIFY(reloaded.ui().mainProxyEnabled);
     }
+}
+
+void JsonConfigRepositoryTests::udpRelayNoticeRoundTripsThroughTheStateFile()
+{
+    // "The UDP notice has been shown" is history about this machine, not about a node: it belongs
+    // in the .state.json beside the other UI state, so a config file copied to another machine
+    // starts with the notice unspent.
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    QTemporaryDir stateDir;
+    QVERIFY(stateDir.isValid());
+
+    Config config;
+    config.collection().servers = {makeServer()};
+    config.ui().udpRelayNoticeShown = true;
+
+    JsonConfigRepository repository(makeConfigPath(tempDir), stateDir.path());
+    QVERIFY(repository.save(config));
+
+    QVERIFY(readJsonFile(makeStatePath(stateDir))
+                .value(QStringLiteral("ui"))
+                .toObject()
+                .value(QStringLiteral("udpRelayNoticeShown"))
+                .toBool());
+    QVERIFY(!QJsonDocument(readJsonFile(makeConfigPath(tempDir)))
+                 .toJson()
+                 .contains("udpRelayNoticeShown"));
+
+    const Config reloaded = repository.load();
+    QVERIFY(reloaded.ui().udpRelayNoticeShown);
+
+    // Unspent writes no key at all, so a profile that never saw the failure keeps a state file
+    // without this field and reads back false.
+    Config cleared = reloaded;
+    cleared.ui().udpRelayNoticeShown = false;
+    QVERIFY(repository.save(cleared));
+    QVERIFY(!readJsonFile(makeStatePath(stateDir))
+                 .value(QStringLiteral("ui"))
+                 .toObject()
+                 .contains(QStringLiteral("udpRelayNoticeShown")));
+    QVERIFY(!repository.load().ui().udpRelayNoticeShown);
 }
 
 void JsonConfigRepositoryTests::locationStateRoundTripsThroughTheStateFile()

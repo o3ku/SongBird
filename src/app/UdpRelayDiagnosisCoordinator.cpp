@@ -77,6 +77,9 @@ void UdpRelayDiagnosisCoordinator::reportResult(const UdpRelayProbe::Result& res
         deps_.udpRouting != nullptr ? deps_.udpRouting() : QString(),
         result.answered};
     const UdpRelayDiagnosisLogic::Status status = UdpRelayDiagnosisLogic::evaluate(inputs);
+    // Read at check time like the policy: a notice the user has already seen must stay spent even
+    // if the node was renamed, switched, or the profile restarted while the probe was in flight.
+    const bool noticeAlreadyGiven = deps_.noticeAlreadyGiven != nullptr && deps_.noticeAlreadyGiven();
 
     if (status == UdpRelayDiagnosisLogic::Status::Relayed) {
         // A success still belongs in the log: "UDP works" is the fact that makes a later failure
@@ -111,7 +114,18 @@ void UdpRelayDiagnosisCoordinator::reportResult(const UdpRelayProbe::Result& res
     if (deps_.notify == nullptr || notifiedThisSession_) {
         return;
     }
+    // The log line above records this session either way; the notice is the one-shot the user
+    // asked not to see again. A host that cannot persist the flag still gets the in-session guard
+    // below, which is why notifiedThisSession_ is kept.
+    if (noticeAlreadyGiven) {
+        return;
+    }
     notifiedThisSession_ = true;
+    if (deps_.markNoticeGiven) {
+        // Recorded before the notice is raised, so a host that loses the process right after
+        // showing it does not owe the user the same message again next launch.
+        deps_.markNoticeGiven();
+    }
     deps_.notify(
         QCoreApplication::translate("UdpRelayDiagnosisCoordinator", "UDP relay check"),
         QCoreApplication::translate(
