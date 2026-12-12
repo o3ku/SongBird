@@ -72,4 +72,14 @@ public:
     // An override is only meaningful if it names a real item; a stale value (catalog changed,
     // hand-edited state file) falls back to inference rather than hiding the node from every item.
     static QString normalizedOverride(const QString& locationOverride);
+
+    // The group-activation target an id stands for -- the one gate every path that activates or
+    // restores a location group goes through (state-file load, the session's start, the switch
+    // coordinator, the menu's availability). OTHER is never a group: it collects every country
+    // without an item, so an auto-select group over it would pick an exit country nobody chose;
+    // it maps to "" (no group target: activate the current node alone), compared
+    // case-insensitively because older versions persisted it. A known id (FAVORITE included) is
+    // returned in its canonical upper-case form, since group membership compares ids exactly. An
+    // unknown id is returned trimmed: it resolves to no member and fails as a spent target.
+    static QString groupTargetId(const QString& locationId);
 };

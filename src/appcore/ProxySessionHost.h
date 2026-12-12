@@ -8,7 +8,8 @@
 //
 // The declared boundary structures for this class are: `ProxySession::Dependencies`
 // (injected services), `ProxySession::StartRequest` (per-start state), the injected
-// callbacks (setCoreSwitchConfirmation / setAvailabilityCheck / setDirectConnectivityCheck),
+// callbacks (setCoreSwitchConfirmation / setAvailabilityCheck / setDirectConnectivityCheck /
+// setLocalPortAvailabilityCheck / setCoreConfigCheck),
 // and `ProxyHealthWatchdog::SessionStrings` (the satellite's own boundary). A variation a
 // host needs goes on one of those structures -- as an injected implementation, a request
 // field or a callback -- and carries a comment saying what the default is. A bare method or
@@ -43,6 +44,13 @@
 //      Default:       the real loopback bind probe (LocalPortConflictCheck::isLocalTcpPortFree).
 //      Boundary:      injected callback.
 //
+//  setCoreConfigCheck(CoreConfigCheck)
+//      Serves:        headless tests (a scripted config-check verdict for the early-exit
+//                     diagnostic; the start tests have no core binary to run the check with).
+//      Default:       the real check (validateCoreConfigBeforeStart), run only when a core
+//                     exits on its own before the activation reached Proxying.
+//      Boundary:      injected callback.
+//
 //  ProxyHealthWatchdog::SessionStrings::isShuttingDown()
 //      Serves:        the satellite's "arm no new probe or timer during teardown" guards.
 //                     It reads the session's own shuttingDown_ flag through this injected
@@ -58,13 +66,16 @@
 //
 //  StartRequest::config.ui().activeLocationGroupId + config.clashApiPort/clashApiSecret
 //      Group activation: a non-empty group id makes the primary outbound the core's native
-//      auto-select group over resolveGroupServers()'s members (anchor first, tag "member-N"
-//      by order); the transient Clash API endpoint is picked per group start so the app's
+//      auto-select group over the LocationGroupLaunch plan of resolveGroupServers()'s members
+//      (re-anchored on the first group-capable member, filtered, capped; anchor first, tag
+//      "member-N" by order), and the launch core is the plan's anchor's; the transient Clash API endpoint is picked per group start so the app's
 //      ProxyGroupStatusPoller can follow which member the core is on. Both live in the
 //      request's config copy and are never serialized from here. A start that fails because
 //      the target itself cannot run (empty after resolution, or rejected by the writer's
-//      generation) fires groupTargetUnavailable(locationId, reason) after failed() -- the
-//      host's cue to offer leaving group mode rather than letting START fail identically.
+//      generation) reports it in failed(reason, spentGroupTargetId) -- the host's cue to offer
+//      leaving group mode rather than letting START fail identically; every other failure carries
+//      an empty id. OTHER (any case) is never a group target (LocationCatalog::groupTargetId):
+//      such a request starts the current node alone.
 //      Boundary:      request-carried config fields.
 //
 //  IRuntimeProfileResolver::resolveGroupServers(locationId)

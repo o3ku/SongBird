@@ -28,6 +28,9 @@ public:
     bool isAvailable() const;
     void setCurrentServerName(const QString& name);
     void setProxyUiState(ProxyUiState state);
+    // Qualifies the tooltip's "Running" while the session is up on a waived outbound
+    // check, so the tray never claims a verified exit that was never verified.
+    void setExitUnverified(bool exitUnverified);
     void setSystemProxyState(int mode, bool enabled);
     void setAutoRunEnabled(bool enabled);
     void setTunEnabled(bool enabled);
@@ -72,6 +75,7 @@ private:
     QString currentServerId_;
     QString currentRoutingId_;
     ProxyUiState proxyUiState_ = ProxyUiState::Idle;
+    bool exitUnverified_ = false;
     bool backgroundTaskRunning_ = false;
     QString backgroundTaskDescription_;
     bool systemProxyApplied_ = false;

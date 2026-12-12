@@ -11,6 +11,7 @@
 #include <QString>
 #include <QStringList>
 
+#include "appcore/ActivationTiming.h"
 #include "appcore/BackgroundTaskCoordinator.h"
 #include "appcore/BackgroundThreadTracker.h"
 #include "appcore/CoreStartupCheckpoint.h"
@@ -136,6 +137,16 @@ public:
     using LocalPortFreeCheck = std::function<bool(int port)>;
     void setLocalPortAvailabilityCheck(LocalPortFreeCheck check);
 
+    // The core config check (`sing-box check` / `xray run -test` / `mihomo -t`). It no longer
+    // runs before every start -- the core validates its config as it starts, and the check cost
+    // a synchronous process run on the GUI thread each time -- but it still runs as a diagnostic
+    // when a core exits before it became ready, so a rejected config is reported as the config
+    // error the check prints rather than as a crash to be restarted. Injected for the same
+    // reason LocalPortFreeCheck is: the start tests have no core binary to run. Unset means the
+    // real check (validateCoreConfigBeforeStart).
+    using CoreConfigCheck = std::function<OperationResult(const CoreInfo& coreInfo, const QString& configPath)>;
+    void setCoreConfigCheck(CoreConfigCheck check);
+
     void start(const StartRequest& request);
     void stop(bool immediate = false);
     void restartIfRunning(const StartRequest& request);
@@ -170,6 +181,12 @@ public:
     // really up, so a node that answers nothing can never be reported as active just because its geo
     // lookup happened to succeed.
     bool outboundReachable() const;
+    // True while the session is up on a waived outbound check: the gate failed, direct
+    // connectivity failed too, and the warning sentence is still up. The tray and the window
+    // title qualify their "running" text with it, because plain "Running" / "Proxy ON" read
+    // as "the exit was verified" when nothing was verified at all. The flag itself is the
+    // health watchdog's (it owns the retraction); this is only the read the UI sync needs.
+    bool exitUnverified() const;
     void setServerWarning(QString warning);
     bool isManagedProxyActive() const;
     void adoptManagedSystemProxy(bool active);
@@ -205,14 +222,16 @@ signals:
     // the log; this signal exists because a user offline behind a dead proxy cannot see the log.
     // Display only -- receivers must not write the registry from it (issue #14, item A).
     void systemProxyUndoFailed(const QString& warning);
-    void failed(const QString& reason);
-    // A group activation failed because its target cannot run at all: no embeddable member, or
-    // the launch core cannot build an auto-select group for these members (a mixed-core group
-    // anchored on a core without a group). Distinct from failed() (which still fires first, with
-    // the same reason): it says the *target* is spent, so a host may offer leaving group mode
-    // instead of leaving the user to fail again on START. Disk and port failures of a group
-    // start do NOT fire this -- switching nodes would not help there.
-    void groupTargetUnavailable(const QString& locationId, const QString& reason);
+    // The session is over and will not come back by itself. One event per failure, and the
+    // failure carries its own kind so a host decides its fallback in one place, from the event
+    // itself rather than from state another failure may have rewritten in between:
+    // spentGroupTargetId is the location group whose target cannot run at all (no embeddable
+    // member, or the launch core cannot build an auto-select group for these members), the
+    // host's cue to offer leaving group mode instead of retrying; it is empty for every other
+    // failure, including disk and port failures of a group start -- switching nodes would not
+    // help there, the ordinary fallback (in-group auto-switch) does. A host that opens a dialog
+    // for a spent target should do so queued, outside the failing start's call stack.
+    void failed(const QString& reason, const QString& spentGroupTargetId);
     void stopped();
     void coreOutput(const QString& line);
     void auxiliaryCoreOutput(const QString& line);
@@ -331,6 +350,11 @@ private:
     bool applySystemProxyAfterOutboundCheck();
     void stopInternal(bool immediate, bool clearPostStopAction);
     void handleCoreExited(int exitCode, int status, bool stopRequested, bool auxiliary);
+    // The early-exit diagnostic: when a core exits on its own before the activation reached
+    // Proxying, run the config check on what it was started with. A rejected config fails the
+    // startup with the check's message (no crash restart -- the same config would be rejected
+    // again); a passing check returns false and the exit is handled as before.
+    bool failStartupIfCoreConfigRejected(Phase phaseAtExit, bool auxiliary);
     void scheduleCoreStartAfterStop(bool showStartupOverlay);
     void clearAppliedProxyAfterStopped();
     void clearProxyStateAfterStopped();
@@ -359,6 +383,19 @@ private:
     // The injected loopback bind probe for the startup port check (see
     // setLocalPortAvailabilityCheck). Null means the real probe.
     LocalPortFreeCheck localPortFreeCheck_;
+    // The injected config check (see setCoreConfigCheck). Null means the real check.
+    CoreConfigCheck coreConfigCheck_;
+    // What the early-exit diagnostic checks: the main core's and the TUN relay's config as this
+    // start wrote them. Reset at the top of every startInternal(); empty while startup checks are
+    // disabled, which turns the diagnostic off with them.
+    struct StartupConfigCheckTarget {
+        CoreInfo coreInfo;
+        QString configPath;
+    };
+    std::optional<StartupConfigCheckTarget> mainConfigCheckTarget_;
+    std::optional<StartupConfigCheckTarget> auxiliaryConfigCheckTarget_;
+    // Per-stage timing of the current activation (one log line when it ends).
+    ActivationTiming activationTiming_;
 
     StartRequest currentRequest_;
     VmessItem currentServer_;
@@ -368,7 +405,7 @@ private:
     QString currentGroupLocationId_;
     QList<VmessItem> currentGroupMembers_;
     // The group target of the start now failing, when the failure is the target itself (see
-    // groupTargetUnavailable). Set at the two failure sites, spent by failStartup().
+    // failed()'s spentGroupTargetId). Set at the two failure sites, spent by failStartup().
     QString unavailableGroupTargetId_;
     QString currentServerLocation_;
     // ISO country code of the last location probe (empty when unknown). Kept beside the display

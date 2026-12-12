@@ -288,6 +288,14 @@ void MainWindow::setLocationGroupActivatableProvider(std::function<bool(const QS
     locationGroupActivatableProvider_ = std::move(provider);
 }
 
+QString MainWindow::viewedLocationId() const
+{
+    if (subscriptionViewController_ == nullptr || !subscriptionViewController_->groupByLocation()) {
+        return {};
+    }
+    return SubscriptionViewSupport::locationIdFromTabKey(subscriptionViewController_->currentTabKey());
+}
+
 void MainWindow::exportServersToFile(
     const QStringList& indexIds,
     const std::function<QString(const QStringList&)>& provider,
@@ -513,6 +521,7 @@ void MainWindow::applyRuntimeState(const RuntimeStateSnapshot& snapshot)
     routingSummary_ = snapshot.routingSummary.trimmed();
     listenSummary_ = snapshot.listenSummary.trimmed();
     proxyUiState_ = snapshot.proxyUiState;
+    exitUnverified_ = snapshot.exitUnverified;
 
     updateActionState();
     updateStatusPresentation(true);
@@ -1680,6 +1689,7 @@ void MainWindow::updateWindowTitle()
         currentCoreName_,
         currentServerName_,
         proxyUiState_,
+        exitUnverified_,
         tunEnabled_,
         fontMetrics(),
         WindowTitleServerNameMaximumWidth));

@@ -100,10 +100,12 @@ private:
     // shared by the main window's and the tray's server-selection entries so the two stay in
     // step. Deliberately NOT inside DefaultServerSwitchCoordinator: the auto-switch failure
     // fallback switches to a specific node on purpose, even inside the group it came from.
-    void routeServerActivationGesture(const QString& indexId);
-    // The leave-group-mode offer after a group activation failed because its target cannot
-    // run (ProxySession::groupTargetUnavailable): spend the target, then ask whether to fall
-    // back to subscription grouping with the current single node.
+    void routeServerActivationGesture(const QString& indexId, const QString& viewedLocationId = {});
+    // A group activation failed because its target cannot run (ProxySession::failed with a
+    // spentGroupTargetId): spendFailedGroupTarget clears the target at once; the offer, queued
+    // and only when no queued switch replayed, asks whether to fall back to subscription
+    // grouping with the current single node (SessionFailureFallbackCoordinator decides).
+    void spendFailedGroupTarget(const QString& locationId);
     void offerSubscriptionModeAfterGroupTargetFailure(const QString& locationId, const QString& reason);
     // Group activation display state, owned by the poller connection: the member the core's
     // auto-select group is currently on ("" while the core has not answered or a single-node
@@ -153,6 +155,9 @@ private:
         bool showStartupOverlay = false);
     void stopCore(bool immediate = false);
     void restartCoreIfRunning(const QString& reason, bool showStartupOverlay = false);
+    // Group mode: records the anchor the group start is going to use as config.currentIndexId,
+    // so the node the app-level auto-switch treats as "the failed one" is a member of the group.
+    void recordLocationGroupAnchorAsCurrentNode();
     bool saveSystemProxyMode(SystemProxyMode mode);
     void setSystemProxyMode(
         SystemProxyMode mode,
@@ -240,6 +245,10 @@ private:
     ExportService exportService_;
     std::unique_ptr<AppBootstrapObjects> objects_;
     QList<CoreType> existingCoreTypes_;
+    // The theme applyConfiguredTheme() last put on the application. syncWindow() runs on every
+    // node switch, and re-applying an unchanged theme re-polishes every widget
+    // (QApplication::setStyleSheet does not compare), so an unchanged name is skipped.
+    QString appliedThemeName_;
     SystemProxyMode systemProxyMode_ = SystemProxyMode::ForcedClear;
     bool uiReady_ = false;
     bool uiStateRestored_ = false;

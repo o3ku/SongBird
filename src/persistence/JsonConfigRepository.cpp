@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -17,6 +18,7 @@
 #include "persistence/JsonConfigRootSerialization.h"
 #include "persistence/JsonConfigSerialization.h"
 #include "persistence/JsonConfigStateSerialization.h"
+#include "persistence/CachingSecretStore.h"
 #include "persistence/SecretFieldCodec.h"
 #include "platform/SecretStoreFactory.h"
 // The backup fallback uses ConfigBackupService, included here in the .cpp only: the
@@ -103,7 +105,9 @@ JsonConfigRepository::JsonConfigRepository(QString configPath, QString stateDire
 JsonConfigRepository::JsonConfigRepository(QString configPath, std::unique_ptr<const ISecretStore> secretStore,
                                            QString stateDirectory)
     : configPath_(std::move(configPath))
-    , secretStore_(std::move(secretStore))
+    // Wrapped so a credential is protected/decrypted by the platform store once per process
+    // rather than on every save (see CachingSecretStore).
+    , secretStore_(std::make_unique<CachingSecretStore>(std::move(secretStore)))
     , stateDirectory_(stateDirectory.isEmpty() ? AppPaths::localDataDirectory()
                                                : std::move(stateDirectory))
 {
@@ -296,6 +300,7 @@ Config JsonConfigRepository::loadPrimaryConfig()
             : lastLoadWarning_ + QLatin1Char(' ') + schemaWarning;
     }
 
+    forgetPrimary();
     const SecretFieldCodec::LoadReport secretReport =
         SecretFieldCodec::decodeSecrets(root, secretStore_.get());
     if (secretReport.secretDecryptFailed) {
@@ -310,6 +315,15 @@ Config JsonConfigRepository::loadPrimaryConfig()
     // A decrypt failure forbids the migration: re-saving would write the
     // undecryptable value away as an empty field.
     secretMigrationPending_ = secretReport.legacyPlaintextSecretsFound && !secretReport.secretDecryptFailed;
+
+    // A cleanly decoded, fully protected file is a known baseline for the save skip. Legacy
+    // plaintext (it must be migrated) and decrypt failures (the in-memory form is not what the
+    // file holds) are not.
+    if (!secretReport.legacyPlaintextSecretsFound && !secretReport.secretDecryptFailed) {
+        rememberPrimary(root);
+    } else {
+        forgetPrimary();
+    }
 
     return JsonConfigSerialization::parseConfig(root);
 }
@@ -382,6 +396,14 @@ JsonFile::WriteResult JsonConfigRepository::savePrimaryConfig(const Config& conf
     // so only the plaintext form is a stable comparison for the skip below.
     const QJsonObject plaintextRoot = root;
 
+    // Nothing changed since this repository last loaded or wrote the file, and nobody else has
+    // written it since: done, before a single credential is protected or a byte is read. The
+    // secret-store warning from that load/save still describes the file, so it is kept.
+    if (!lastPrimaryPlaintext_.isEmpty() && plaintextRoot == lastPrimaryPlaintext_
+        && stampOf(configPath_) == lastPrimaryStamp_) {
+        return {true, JsonFile::WriteFailureStage::None};
+    }
+
     // Credentials are protected on the way out. A value that cannot be
     // protected stays plaintext and is reported -- dropping it would lose the
     // credential, and failing the save would lose the whole config.
@@ -410,14 +432,49 @@ JsonFile::WriteResult JsonConfigRepository::savePrimaryConfig(const Config& conf
     // byte-compare stays as a second line of defense for the case where the
     // logical content matches but the stored bytes somehow do not.
     if (primaryConfigLogicallyUnchanged(configPath_, plaintextRoot, secretStore_.get())) {
+        if (!secretReport.secretProtectFailed && !secretReport.storeUnavailable) {
+            rememberPrimary(plaintextRoot);
+        }
         return {true, JsonFile::WriteFailureStage::None};
     }
 
     const QJsonDocument document(root);
-    return JsonFile::writeFileAtomically(
+    const JsonFile::WriteResult result = JsonFile::writeFileAtomically(
         configPath_,
         document.toJson(QJsonDocument::Compact),
         QIODevice::Text);
+    // A value that stayed plaintext (no store, or protect failed) is retried by the next save,
+    // which the skip above would otherwise prevent.
+    if (result.ok && !secretReport.secretProtectFailed && !secretReport.storeUnavailable) {
+        rememberPrimary(plaintextRoot);
+    } else {
+        forgetPrimary();
+    }
+    return result;
+}
+
+JsonConfigRepository::FileStamp JsonConfigRepository::stampOf(const QString& path)
+{
+    const QFileInfo info(path);
+    if (!info.exists()) {
+        return {};
+    }
+    return FileStamp{true, info.size(), info.lastModified().toMSecsSinceEpoch()};
+}
+
+void JsonConfigRepository::rememberPrimary(const QJsonObject& plaintextRoot)
+{
+    lastPrimaryPlaintext_ = plaintextRoot;
+    lastPrimaryStamp_ = stampOf(configPath_);
+    if (!lastPrimaryStamp_.valid) {
+        forgetPrimary();
+    }
+}
+
+void JsonConfigRepository::forgetPrimary()
+{
+    lastPrimaryPlaintext_ = QJsonObject();
+    lastPrimaryStamp_ = FileStamp{};
 }
 
 JsonFile::WriteResult JsonConfigRepository::saveStateConfig(const Config& config)
@@ -426,6 +483,14 @@ JsonFile::WriteResult JsonConfigRepository::saveStateConfig(const Config& config
     JsonConfigStateSerialization::write(root, config);
 
     const QString path = stateConfigPath();
+    // Same skip as the primary: the bytes this repository last wrote, still on disk untouched.
+    const QByteArray bytes = root.isEmpty() ? QByteArray() : QJsonDocument(root).toJson(QJsonDocument::Compact);
+    if (!bytes.isEmpty() && bytes == lastStateBytes_ && stampOf(path) == lastStateStamp_) {
+        return {true, JsonFile::WriteFailureStage::None};
+    }
+    lastStateBytes_.clear();
+    lastStateStamp_ = FileStamp{};
+
     const QFileInfo fileInfo(path);
     if (!fileInfo.dir().exists() && !QDir().mkpath(fileInfo.dir().absolutePath())) {
         return {false, JsonFile::WriteFailureStage::Open};
@@ -462,9 +527,10 @@ JsonFile::WriteResult JsonConfigRepository::saveStateConfig(const Config& config
         return {true, JsonFile::WriteFailureStage::None};
     }
 
-    const QJsonDocument document(root);
-    return JsonFile::writeFileAtomically(
-        path,
-        document.toJson(QJsonDocument::Compact),
-        QIODevice::Text);
+    const JsonFile::WriteResult result = JsonFile::writeFileAtomically(path, bytes, QIODevice::Text);
+    if (result.ok) {
+        lastStateBytes_ = bytes;
+        lastStateStamp_ = stampOf(path);
+    }
+    return result;
 }

@@ -7,6 +7,7 @@
 #include "app/AppUpdateCheckCoordinator.h"
 #include "app/ApplicationRestartCoordinator.h"
 #include "appcore/AppRuntimeResolver.h"
+#include "appcore/LocationGroupLaunch.h"
 #include "app/RuntimeStateSnapshotBuilder.h"
 #include "app/StartupBanner.h"
 #include "app/StartupCorePromptPolicy.h"
@@ -20,6 +21,7 @@
 #include "appcore/CoreDiscoveryService.h"
 #include "app/CoreUpdateCoordinator.h"
 #include "app/DefaultServerSwitchCoordinator.h"
+#include "app/SessionFailureFallbackCoordinator.h"
 #include "app/GeoResourceUpdateCoordinator.h"
 #include "appcore/IUserFeedback.h"
 #include "appcore/OutboundLivenessProbeService.h"
@@ -470,7 +472,11 @@ void AppBootstrap::applyConfiguredTheme()
         config_.ui().themeName,
         systemPreferred,
         AppTheme::lightThemeName());
+    if (resolved == appliedThemeName_) {
+        return;
+    }
     AppTheme::applyApplicationTheme(*qApp, resolved);
+    appliedThemeName_ = resolved;
 }
 
 void AppBootstrap::setupSystemThemeWatcher()
@@ -597,6 +603,7 @@ void AppBootstrap::syncStatusIndicators()
         inputs.coreRunning = isCoreRunning();
         inputs.coreReady = isCoreReady();
         inputs.outboundReachable = objects_->proxySession != nullptr && objects_->proxySession->outboundReachable();
+        inputs.exitUnverified = objects_->proxySession != nullptr && objects_->proxySession->exitUnverified();
         const RuntimeStateSnapshot snapshot = objects_->runtimeStateSnapshotBuilder->buildSnapshot(inputs);
         objects_->runtimeState->applySnapshot(snapshot);
     }
@@ -837,12 +844,41 @@ void AppBootstrap::startManagedProxyCoreInternal(
         return;
     }
 
+    recordLocationGroupAnchorAsCurrentNode();
     objects_->proxySession->start(makeProxySessionStartRequest(
         config_,
         existingCoreTypes_,
         skipTunCleanup,
         showStartupOverlay,
         setCurrentActivationPending_));
+}
+
+// A group session leaves config.currentIndexId wherever the user last was: a node of another
+// country after a switch between groups, the global first node after the anchor was deleted, a
+// subscription's first node after an update. The app-level auto-switch -- the promised fallback
+// when the whole group fails -- reads that id as the failed node, and a non-member made it give
+// up silently. Recording the anchor the session will plan (same plan, same inputs) keeps the
+// fallback, the list highlight and the tray check on a member of the running group.
+void AppBootstrap::recordLocationGroupAnchorAsCurrentNode()
+{
+    const QString groupTarget = config_.ui().activeLocationGroupId.trimmed();
+    if (groupTarget.isEmpty() || objects_->appRuntimeResolver == nullptr) {
+        return;
+    }
+    const QString anchor = LocationGroupLaunch::anchorToRecord(
+        config_.currentIndexId,
+        LocationGroupLaunch::plan(*objects_->appRuntimeResolver, config_, groupTarget, existingCoreTypes_));
+    if (anchor.isEmpty()) {
+        return;
+    }
+    config_.currentIndexId = anchor;
+    if (objects_->serverService != nullptr) {
+        const OperationResult saveResult = objects_->serverService->save(config_);
+        if (!saveResult.success) {
+            appendResult(saveResult);
+        }
+    }
+    syncWindow();
 }
 
 void AppBootstrap::stopCore(bool immediate)
@@ -923,6 +959,7 @@ void AppBootstrap::restartCoreIfRunning(const QString& reason, bool showStartupO
     if (!reason.isEmpty()) {
         appendResult(OperationResult::ok(reason));
     }
+    recordLocationGroupAnchorAsCurrentNode();
     objects_->proxySession->restartIfRunning(
         makeProxySessionStartRequest(
             config_,

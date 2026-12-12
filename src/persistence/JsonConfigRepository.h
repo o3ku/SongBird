@@ -2,6 +2,8 @@
 
 #include <memory>
 
+#include <QByteArray>
+#include <QJsonObject>
 #include <QString>
 
 #include "common/JsonFile.h"
@@ -48,6 +50,21 @@ private:
     JsonFile::WriteResult savePrimaryConfig(const Config& config);
     JsonFile::WriteResult saveStateConfig(const Config& config);
 
+    // Size + modification time of a file, as last seen by this repository. Two equal stamps
+    // are taken to mean "nobody else wrote the file in between"; a missing file never matches.
+    struct FileStamp {
+        bool valid = false;
+        qint64 size = -1;
+        qint64 modifiedMs = -1;
+        bool operator==(const FileStamp& other) const
+        {
+            return valid && other.valid && size == other.size && modifiedMs == other.modifiedMs;
+        }
+    };
+    static FileStamp stampOf(const QString& path);
+    void rememberPrimary(const QJsonObject& plaintextRoot);
+    void forgetPrimary();
+
     QString configPath_;
     QString lastLoadError_;
     QString lastLoadWarning_;
@@ -65,4 +82,15 @@ private:
     bool schemaTooNew_ = false;
     int loadedSchemaVersion_ = -1;
     std::unique_ptr<const ISecretStore> secretStore_;
+
+    // What this repository last knows the primary file to hold, in plaintext (credentials
+    // decoded), and the file's stamp at that moment. A save whose plaintext equals it, with the
+    // file stamp unchanged, is a no-op decided before any credential is protected or any byte
+    // is read. Set after a load that read the file cleanly and after every save that wrote or
+    // matched it; cleared whenever that cannot be vouched for.
+    QJsonObject lastPrimaryPlaintext_;
+    FileStamp lastPrimaryStamp_;
+    // The same for the state file, compared as the serialized bytes.
+    QByteArray lastStateBytes_;
+    FileStamp lastStateStamp_;
 };
