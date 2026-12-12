@@ -39,6 +39,7 @@ QString buildToolTip(
     const QString& appVersion,
     const QString& currentServerName,
     ProxyUiState proxyUiState,
+    bool exitUnverified,
     bool systemProxyApplied,
     bool autoRunEnabled,
     bool tunEnabled,

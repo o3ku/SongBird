@@ -603,6 +603,7 @@ void AppBootstrap::syncStatusIndicators()
         inputs.coreRunning = isCoreRunning();
         inputs.coreReady = isCoreReady();
         inputs.outboundReachable = objects_->proxySession != nullptr && objects_->proxySession->outboundReachable();
+        inputs.exitUnverified = objects_->proxySession != nullptr && objects_->proxySession->exitUnverified();
         const RuntimeStateSnapshot snapshot = objects_->runtimeStateSnapshotBuilder->buildSnapshot(inputs);
         objects_->runtimeState->applySnapshot(snapshot);
     }

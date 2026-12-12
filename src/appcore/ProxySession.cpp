@@ -503,6 +503,11 @@ bool ProxySession::outboundReachable() const
     return outboundReachable_;
 }
 
+bool ProxySession::exitUnverified() const
+{
+    return healthWatch_->waivedOutboundWarningActive();
+}
+
 bool ProxySession::isManagedProxyActive() const
 {
     return managedSystemProxyActive_;
@@ -1431,24 +1436,30 @@ void ProxySession::queryOutboundConnection(const QString& serverIndexId)
                     // the probe hosts even with the core out of the picture. Failing closed here
                     // would take away a proxy the user may need precisely *because* the local
                     // network is in trouble, so the check is waived and the session comes up --
-                    // with a warning that outlives the checklist in the status bar.
+                    // with a warning that outlives the checklist in the status bar. The step is
+                    // marked Warning, not Passed: a green check here reads as "the exit was
+                    // verified" when nothing was verified at all.
                     emit logMessage(tr("Outbound check waived: direct connectivity failed as well")
                         + QStringLiteral(" | ")
                         + outboundGateFacts(activationId_, httpPort, attemptedHosts, elapsedMs));
                     const QString warning = tr(
                         "The outbound check could not be completed: this machine cannot reach the probe hosts directly either.");
                     outboundReachable_ = true;
-                    setCheckpointStatus(CoreStartupCheckpointStatus::Passed, connectionStep, warning);
+                    setCheckpointStatus(CoreStartupCheckpointStatus::Warning, connectionStep, warning);
                     if (applySystemProxyAfterOutboundCheck()) {
+                        // Only this branch's warning describes the local network rather than the
+                        // node, so only this branch arms the retraction. Nothing else in the session
+                        // can retract it: the health watch speaks for the node, and its own clear is
+                        // never reached now that the node is known to be fine. Armed before the
+                        // warning is published: setServerWarning syncs the UI synchronously, and
+                        // that sync reads exitUnverified() to qualify the tray and title -- arming
+                        // afterwards would publish one snapshot that still claims a verified exit,
+                        // with no later sync guaranteed to correct it.
+                        healthWatch_->notifyWaivedOutboundWarningShown();
                         // Set after the phase change, never before: setPhase(Proxying) clears the
                         // warning, because one left over from a previous core must not describe the
                         // core now running. Setting it first is how this line was lost.
                         setServerWarning(warning);
-                        // Only this branch's warning describes the local network rather than the
-                        // node, so only this branch arms the retraction. Nothing else in the session
-                        // can retract it: the health watch speaks for the node, and its own clear is
-                        // never reached now that the node is known to be fine.
-                        healthWatch_->notifyWaivedOutboundWarningShown();
                         clearChecklistAfterStableRun(CoreStartupCompletionOverlayDelayMs);
                         queryServerLocation(activeServerId);
                     }

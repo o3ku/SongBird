@@ -35,6 +35,10 @@ public:
         // while the tunnel works is a missing flag, not a missing connection. The rule itself
         // lives in appcore/ProxyUiStateDecision.h so it can be tested.
         bool outboundReachable = false;
+        // True while the session is up on a waived outbound check: Active, but the exit was
+        // never verified. Display only -- it qualifies the tray/title text and decides
+        // nothing, the same standing as the warning sentence it accompanies.
+        bool exitUnverified = false;
     };
 
     struct Callbacks {

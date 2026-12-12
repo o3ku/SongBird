@@ -330,6 +330,9 @@ private:
     bool hideToTrayEnabled_ = false;
     bool allowClose_ = false;
     ProxyUiState proxyUiState_ = ProxyUiState::Idle;
+    // From the runtime snapshot: the session is up on a waived outbound check, so the
+    // title qualifies "Proxy ON" instead of claiming a verified exit.
+    bool exitUnverified_ = false;
     bool qrPreviewVisible_ = false;
     QString currentServerLocation_;
     QString currentServerWarning_;

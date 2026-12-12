@@ -3023,6 +3023,10 @@ Switch this protocol to %3?</source>
         <translation>代理开</translation>
     </message>
     <message>
+        <source>Proxy ON (exit unverified)</source>
+        <translation>代理开（出口未验证）</translation>
+    </message>
+    <message>
         <source>Proxy OFF</source>
         <translation>代理关</translation>
     </message>
@@ -4036,6 +4040,10 @@ This setting still controls the fallback when the whole group fails.</source>
     <message>
         <source>Running</source>
         <translation>运行中</translation>
+    </message>
+    <message>
+        <source>Running (exit unverified)</source>
+        <translation>运行中（出口未验证）</translation>
     </message>
     <message>
         <source>Starting</source>

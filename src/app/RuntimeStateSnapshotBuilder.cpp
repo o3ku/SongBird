@@ -48,6 +48,7 @@ RuntimeStateSnapshot RuntimeStateSnapshotBuilder::buildSnapshot(const Inputs& in
         snapshot.listenSummary = buildListenSummaryText(*inputs.config);
     }
     snapshot.proxyUiState = computeProxyUiState(inputs);
+    snapshot.exitUnverified = inputs.exitUnverified;
     snapshot.systemProxyMode = inputs.systemProxyMode;
     snapshot.systemProxyApplied = inputs.systemProxyApplied;
     snapshot.autoRunEnabled = inputs.autoRunEnabled;

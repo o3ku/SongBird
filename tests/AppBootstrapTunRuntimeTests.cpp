@@ -46,6 +46,7 @@ void AppBootstrapTunRuntimeTests::coreStartupChecklistMarksUseEmoji()
     QCOMPARE(coreStartupChecklistMark(CoreStartupCheckpointStatus::Pending), emojiMark(0x26AA));
     QCOMPARE(coreStartupChecklistMark(CoreStartupCheckpointStatus::Started), emojiMark(0x23F3));
     QCOMPARE(coreStartupChecklistMark(CoreStartupCheckpointStatus::Passed), emojiMark(0x2705));
+    QCOMPARE(coreStartupChecklistMark(CoreStartupCheckpointStatus::Warning), emojiMark(0x26A0));
     QCOMPARE(coreStartupChecklistMark(CoreStartupCheckpointStatus::Skipped), emojiMark(0x2796));
     QCOMPARE(coreStartupChecklistMark(CoreStartupCheckpointStatus::Failed), emojiMark(0x274C));
 }
