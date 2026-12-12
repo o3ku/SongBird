@@ -1,6 +1,8 @@
 #include "app/AppBootstrap.h"
 #include "app/AppBootstrapObjects.h"
 
+#include <utility>
+
 #include <QCoreApplication>
 #include <QMessageBox>
 #include <QStringList>
@@ -10,6 +12,7 @@
 #include "appcore/BackgroundTaskCoordinator.h"
 #include "app/CoreUpdateCoordinator.h"
 #include "app/DefaultServerSwitchCoordinator.h"
+#include "app/SessionFailureFallbackCoordinator.h"
 #include "app/NetworkCheckCoordinator.h"
 #include "app/GeoResourceUpdateCoordinator.h"
 #include "appcore/ProxySession.h"
@@ -130,8 +133,30 @@ void AppBootstrap::wireProxySessionSignals()
                          appendResult(OperationResult::ok(QStringLiteral("tun-compat | %1").arg(tagged)),
                                       logSeverityFromCoreOutput(line));
                      });
+    // One failure, one answer, decided in one place (SessionFailureFallbackCoordinator): the
+    // user's queued switch, else the leave-group offer for a spent target, else the in-group
+    // auto-switch. The failure's kind travels in failed() itself.
+    SessionFailureFallbackCoordinator::Callbacks fallbackCallbacks;
+    fallbackCallbacks.replayQueuedSwitch = [this]() {
+        return objects_->defaultServerSwitchCoordinator != nullptr
+            && objects_->defaultServerSwitchCoordinator->resumePendingActivationSwitch();
+    };
+    fallbackCallbacks.spendGroupTarget = [this](const QString& spentGroupTargetId) {
+        spendFailedGroupTarget(spentGroupTargetId);
+    };
+    fallbackCallbacks.offerLeaveGroupMode = [this](const QString& spentGroupTargetId, const QString& reason) {
+        offerSubscriptionModeAfterGroupTargetFailure(spentGroupTargetId, reason);
+    };
+    fallbackCallbacks.proxyOccupied = [this]() {
+        return objects_->proxySession != nullptr
+            && (objects_->proxySession->isActive() || objects_->proxySession->isActivationInProgress());
+    };
+    fallbackCallbacks.isShuttingDown = [this]() { return shuttingDown_.load(); };
+    fallbackCallbacks.autoSwitchWithinGroup = [this]() { autoSwitchWithinGroupOnFailure(); };
+    objects_->sessionFailureFallbackCoordinator =
+        std::make_unique<SessionFailureFallbackCoordinator>(std::move(fallbackCallbacks));
     QObject::connect(objects_->proxySession.get(), &ProxySession::failed,
-                     objects_->mainWindow.get(), [this](const QString& reason) {
+                     objects_->mainWindow.get(), [this](const QString& reason, const QString& spentGroupTargetId) {
                          appendResult(OperationResult::fail(reason));
                          saveSystemProxyMode(SystemProxyMode::ForcedClear);
                          if (setCurrentActivationPending_) {
@@ -146,19 +171,14 @@ void AppBootstrap::wireProxySessionSignals()
                              setCurrentActivationPending_ = false;
                          }
                          syncStatusIndicators();
-                         // The auto-switch decision runs after the teardown above is done: the
-                         // session is stopped by the time failed arrives, so this handler is
-                         // The auto-switch decision runs after the teardown above is done: the
-                         // session is stopped by the time failed arrives, so this handler is
-                         // already the post-teardown path and the switch is a plain "write the
-                         // next node, start the proxy". A switch the user queued while this
-                         // activation was in flight replays first: their choice outranks the
-                         // automatic one, and the start it begins makes proxyOccupied() true,
-                         // which is exactly what suppresses the auto-switch below.
-                         if (objects_->defaultServerSwitchCoordinator != nullptr) {
-                             objects_->defaultServerSwitchCoordinator->resumePendingActivationSwitch();
-                         }
-                         autoSwitchWithinGroupOnFailure();
+                         // The fallback runs after the teardown above is done: the session is
+                         // stopped by the time failed arrives, so this handler is already the
+                         // post-teardown path. A switch the user queued while this activation was
+                         // in flight replays first and, replayed, is the whole answer -- even when
+                         // it fails synchronously (it then comes back through here with its own
+                         // failure and its own kind).
+                         objects_->sessionFailureFallbackCoordinator->handleSessionFailure(
+                             reason, spentGroupTargetId);
                      });
     // UDP relay diagnosis. TUN mode plus UDP Routing = "rule" is a promise that UDP leaves
     // through the node; this asks that promise once per session and says something once when the
@@ -273,10 +293,6 @@ void AppBootstrap::wireProxySessionSignals()
                          systemProxyUndoWarning_ = warning;
                          syncStatusIndicators();
                      });
-    QObject::connect(objects_->proxySession.get(), &ProxySession::groupTargetUnavailable,
-                     objects_->mainWindow.get(), [this](const QString& locationId, const QString& reason) {
-                         offerSubscriptionModeAfterGroupTargetFailure(locationId, reason);
-                     });
     QObject::connect(objects_->proxySession.get(), &ProxySession::stopped,
                      objects_->mainWindow.get(), [this]() {
                          // The user's own stop outranks any switch queued while an activation
@@ -332,26 +348,34 @@ void AppBootstrap::wireProxySessionSignals()
     });
 }
 
-// The leave-group-mode offer after ProxySession::groupTargetUnavailable. The session already
-// failed the start and undid its own work; the target itself is spent (no embeddable member,
-// or a launch core that cannot build an auto-select group), so both answers clear it -- a
-// START would only fail on it again. "Yes" additionally returns the server list to
-// subscription grouping and starts the current single node, the pre-group shape whose core
-// resolution is the single-node path's own.
-void AppBootstrap::offerSubscriptionModeAfterGroupTargetFailure(const QString& locationId, const QString& reason)
+// A start failed because its group target cannot run at all (no embeddable member, or a
+// launch core that cannot build an auto-select group): a START would only fail on it again, so
+// the target is spent right away, before any queued switch replays. Only the target that failed
+// is cleared -- a group the user picked since stays.
+void AppBootstrap::spendFailedGroupTarget(const QString& locationId)
 {
-    if (shuttingDown_.load() || objects_->mainWindow == nullptr) {
+    const QString failedTarget = config_.ui().activeLocationGroupId.trimmed();
+    if (failedTarget.isEmpty() || failedTarget.compare(locationId.trimmed(), Qt::CaseInsensitive) != 0) {
         return;
     }
-
-    const QString failedTarget = config_.ui().activeLocationGroupId.trimmed();
     config_.ui().activeLocationGroupId.clear();
-    if (!failedTarget.isEmpty() && objects_->serverService != nullptr) {
+    if (objects_->serverService != nullptr) {
         appendResult(objects_->serverService->save(config_));
         appendResult(OperationResult::ok(QCoreApplication::translate(
             "AppBootstrap", "The active location group target was cleared because it cannot run.")));
     }
     syncStatusIndicators();
+}
+
+// The leave-group-mode offer after a spent group target (SessionFailureFallbackCoordinator,
+// queued, only when no queued switch replayed and nothing is activating by now). The target is
+// already spent. "Yes" returns the server list to subscription grouping and starts the current
+// single node, the pre-group shape whose core resolution is the single-node path's own.
+void AppBootstrap::offerSubscriptionModeAfterGroupTargetFailure(const QString& locationId, const QString& reason)
+{
+    if (shuttingDown_.load() || objects_->mainWindow == nullptr) {
+        return;
+    }
 
     const QMessageBox::StandardButton choice = DialogUtils::askYesNoQuestion(
         objects_->mainWindow.get(),
@@ -621,7 +645,8 @@ void AppBootstrap::wireMainWindowCommands()
     });
 
     QObject::connect(objects_->mainWindow.get(), &MainWindow::setDefaultServerRequested, objects_->mainWindow.get(), [this](const QString& indexId) {
-        routeServerActivationGesture(indexId);
+        // The tab the click came from decides which group a node in two groups means.
+        routeServerActivationGesture(indexId, objects_->mainWindow->viewedLocationId());
     });
     QObject::connect(objects_->mainWindow.get(), &MainWindow::connectLocationGroupRequested, objects_->mainWindow.get(), [this](const QString& locationId) {
         if (objects_->defaultServerSwitchCoordinator != nullptr) {

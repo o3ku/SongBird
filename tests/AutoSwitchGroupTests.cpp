@@ -112,6 +112,8 @@ private slots:
     void activationGestureFromStoppedActivatesTheNode();
     void activationGestureInGroupSessionSwitchesNoOpsAndFallsBack();
     void activationGestureTreatsAFavoritedGroupMemberAsSameGroup();
+    void activationGestureUsesTheViewedTabForAFavoritedNode();
+    void activationGestureNeverActivatesTheOtherGroup();
 
     // Coordinator
     // Coordinator
@@ -375,12 +377,66 @@ void AutoSwitchGroupTests::activationGestureTreatsAFavoritedGroupMemberAsSameGro
     QCOMPARE(static_cast<int>(sameGroup.kind),
              static_cast<int>(ServerActivationGestureLogic::ActivationGesture::Kind::NoOp));
 
-    // The FAVORITE group itself still resolves to FAVORITE for a node outside the running group.
+    // The FAVORITE group itself is still reachable: clicked from the Favorite tab, a favorited
+    // node outside the running group means the FAVORITE group.
     const auto favoriteGroup = ServerActivationGestureLogic::resolveServerActivationGesture(
-        true, QStringLiteral("JP"), servers, QStringLiteral("us-fav"));
+        true, QStringLiteral("JP"), servers, QStringLiteral("us-fav"), QStringLiteral("FAVORITE"));
     QCOMPARE(static_cast<int>(favoriteGroup.kind),
              static_cast<int>(ServerActivationGestureLogic::ActivationGesture::Kind::ActivateGroup));
     QCOMPARE(favoriteGroup.locationId, QStringLiteral("FAVORITE"));
+}
+
+// A favorited JP node belongs to two groups (JP and FAVORITE). Clicked in the JP tab while the
+// US group runs, it means the JP group -- not the mixed-country FAVORITE pseudo-group that
+// locationIdOfServer resolves first. Without a tab (the tray) it means its own country group.
+void AutoSwitchGroupTests::activationGestureUsesTheViewedTabForAFavoritedNode()
+{
+    const QList<VmessItem> servers{
+        makeServer(QStringLiteral("us-1"), QStringLiteral("us 1"), QStringLiteral("US")),
+        makeServer(QStringLiteral("jp-fav"), QStringLiteral("jp fav"), QStringLiteral("JP"), true),
+    };
+
+    const auto fromCountryTab = ServerActivationGestureLogic::resolveServerActivationGesture(
+        true, QStringLiteral("US"), servers, QStringLiteral("jp-fav"), QStringLiteral("JP"));
+    QCOMPARE(static_cast<int>(fromCountryTab.kind),
+             static_cast<int>(ServerActivationGestureLogic::ActivationGesture::Kind::ActivateGroup));
+    QCOMPARE(fromCountryTab.locationId, QStringLiteral("JP"));
+
+    const auto fromFavoriteTab = ServerActivationGestureLogic::resolveServerActivationGesture(
+        true, QStringLiteral("US"), servers, QStringLiteral("jp-fav"), QStringLiteral("FAVORITE"));
+    QCOMPARE(fromFavoriteTab.locationId, QStringLiteral("FAVORITE"));
+
+    const auto withoutTab = ServerActivationGestureLogic::resolveServerActivationGesture(
+        true, QStringLiteral("US"), servers, QStringLiteral("jp-fav"));
+    QCOMPARE(static_cast<int>(withoutTab.kind),
+             static_cast<int>(ServerActivationGestureLogic::ActivationGesture::Kind::ActivateGroup));
+    QCOMPARE(withoutTab.locationId, QStringLiteral("JP"));
+
+    // A tab the node is not a member of (stale or unrelated) does not name its group either.
+    const auto foreignTab = ServerActivationGestureLogic::resolveServerActivationGesture(
+        true, QStringLiteral("US"), servers, QStringLiteral("jp-fav"), QStringLiteral("SG"));
+    QCOMPARE(foreignTab.locationId, QStringLiteral("JP"));
+}
+
+// OTHER is every uncatalogued country at once; a click on one of its nodes during a group
+// session is a single-node activation of that node, never an auto-select over OTHER.
+void AutoSwitchGroupTests::activationGestureNeverActivatesTheOtherGroup()
+{
+    const QList<VmessItem> servers{
+        makeServer(QStringLiteral("us-1"), QStringLiteral("us 1"), QStringLiteral("US")),
+        makeServer(QStringLiteral("fr-1"), QStringLiteral("fr 1"), QStringLiteral("OTHER")),
+    };
+
+    const auto fromOtherTab = ServerActivationGestureLogic::resolveServerActivationGesture(
+        true, QStringLiteral("US"), servers, QStringLiteral("fr-1"), QStringLiteral("OTHER"));
+    QCOMPARE(static_cast<int>(fromOtherTab.kind),
+             static_cast<int>(ServerActivationGestureLogic::ActivationGesture::Kind::ActivateNode));
+    QCOMPARE(fromOtherTab.indexId, QStringLiteral("fr-1"));
+
+    const auto withoutTab = ServerActivationGestureLogic::resolveServerActivationGesture(
+        true, QStringLiteral("US"), servers, QStringLiteral("fr-1"));
+    QCOMPARE(static_cast<int>(withoutTab.kind),
+             static_cast<int>(ServerActivationGestureLogic::ActivationGesture::Kind::ActivateNode));
 }
 
 void AutoSwitchGroupTests::failureIsIgnoredWhenPreferenceOff()
