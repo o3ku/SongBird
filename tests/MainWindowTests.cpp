@@ -1717,6 +1717,7 @@ void MainWindowTests::trayMenuSupportBuildsServerAndRoutingEntries()
         QStringLiteral("2.2.1"),
         QStringLiteral("First"),
         ProxyUiState::Active,
+        false,
         true,
         false,
         true,
@@ -1726,11 +1727,42 @@ void MainWindowTests::trayMenuSupportBuildsServerAndRoutingEntries()
         QStringLiteral("SongBird 2.2.1\nCurrent: First\nAuto Run: OFF\nRouting: Direct\nCore Running | Proxy ON | Tun ON"));
     QVERIFY(!tooltip.contains(QStringLiteral("Advanced")));
 
+    // Up on a waived outbound check, the tray must not claim a verified exit.
+    const QString unverifiedTooltip = TrayMenuSupport::buildToolTip(
+        nullptr,
+        QStringLiteral("2.2.1"),
+        QStringLiteral("First"),
+        ProxyUiState::Active,
+        true,
+        true,
+        false,
+        true,
+        QStringLiteral("Direct"));
+    QVERIFY2(unverifiedTooltip.contains(
+                 QStringLiteral("Core Running (exit unverified) | Proxy ON | Tun ON")),
+        qPrintable(unverifiedTooltip));
+
+    // The flag can outlive the session; a stopped core is just stopped.
+    const QString stoppedTooltip = TrayMenuSupport::buildToolTip(
+        nullptr,
+        QStringLiteral("2.2.1"),
+        QStringLiteral("First"),
+        ProxyUiState::Idle,
+        true,
+        false,
+        false,
+        false,
+        QStringLiteral("Direct"));
+    QVERIFY2(stoppedTooltip.contains(QStringLiteral("Core Stopped | Proxy OFF | Tun OFF")),
+        qPrintable(stoppedTooltip));
+    QVERIFY(!stoppedTooltip.contains(QStringLiteral("unverified")));
+
     const QString advancedOnlyTooltip = TrayMenuSupport::buildToolTip(
         nullptr,
         QStringLiteral("2.2.1"),
         QStringLiteral("First"),
         ProxyUiState::Active,
+        false,
         true,
         false,
         false,
@@ -3373,6 +3405,7 @@ void MainWindowTests::windowTitleSupportFormatsAndElidesRuntimeState()
         QString(),
         ProxyUiState::Idle,
         false,
+        false,
         widget.fontMetrics(),
         300);
     QCOMPARE(defaultTitle, QStringLiteral("SongBird [Unknown] [None] [Proxy OFF] [TUN OFF]"));
@@ -3382,12 +3415,36 @@ void MainWindowTests::windowTitleSupportFormatsAndElidesRuntimeState()
         QStringLiteral("sing-box"),
         longServerName,
         ProxyUiState::Active,
+        false,
         true,
         widget.fontMetrics(),
         90);
     QVERIFY(activeTitle.startsWith(QStringLiteral("SongBird [sing-box] [")));
     QVERIFY(activeTitle.contains(QStringLiteral("[Proxy ON] [TUN ON]")));
     QVERIFY(!activeTitle.contains(longServerName));
+
+    // Up on a waived outbound check, the title must not claim a verified exit.
+    const QString unverifiedTitle = MainWindowTitleSupport::formatWindowTitle(
+        QStringLiteral("sing-box"),
+        QStringLiteral("First"),
+        ProxyUiState::Active,
+        true,
+        true,
+        widget.fontMetrics(),
+        300);
+    QCOMPARE(unverifiedTitle,
+        QStringLiteral("SongBird [sing-box] [First] [Proxy ON (exit unverified)] [TUN ON]"));
+
+    // The flag can outlive the session; a stopped proxy is just off.
+    const QString stoppedTitle = MainWindowTitleSupport::formatWindowTitle(
+        QStringLiteral("sing-box"),
+        QStringLiteral("First"),
+        ProxyUiState::Idle,
+        true,
+        false,
+        widget.fontMetrics(),
+        300);
+    QCOMPARE(stoppedTitle, QStringLiteral("SongBird [sing-box] [First] [Proxy OFF] [TUN OFF]"));
 }
 
 void MainWindowTests::coreStatusRemainsStartingUntilStrictActivation()

@@ -418,6 +418,12 @@ void AppBootstrap::wireRuntimeStateSignals()
                          }
                          objects_->trayController->setProxyUiState(state);
                      });
+    QObject::connect(objects_->runtimeState.get(), &RuntimeState::exitUnverifiedChanged,
+                     objects_->trayController.get(), [this](bool exitUnverified) {
+                         if (objects_->trayController != nullptr) {
+                             objects_->trayController->setExitUnverified(exitUnverified);
+                         }
+                     });
     QObject::connect(objects_->runtimeState.get(), &RuntimeState::systemProxyStateChanged,
                      objects_->trayController.get(), [this](int mode, bool enabled) {
                          if (objects_->trayController != nullptr) {

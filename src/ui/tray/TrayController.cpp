@@ -108,6 +108,16 @@ void TrayController::setProxyUiState(ProxyUiState state)
     updateMenuText();
 }
 
+void TrayController::setExitUnverified(bool exitUnverified)
+{
+    if (exitUnverified_ == exitUnverified) {
+        return;
+    }
+
+    exitUnverified_ = exitUnverified;
+    updateToolTip();
+}
+
 void TrayController::setSystemProxyState(int mode, bool enabled)
 {
     const SystemProxyMode normalizedMode = normalizeSystemProxyMode(mode);
@@ -302,6 +312,7 @@ void TrayController::updateToolTip()
         QCoreApplication::applicationVersion(),
         currentServerName_,
         proxyUiState_,
+        exitUnverified_,
         systemProxyApplied_,
         autoRunEnabled_,
         tunEnabled_,

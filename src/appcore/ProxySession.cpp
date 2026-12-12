@@ -503,6 +503,11 @@ bool ProxySession::outboundReachable() const
     return outboundReachable_;
 }
 
+bool ProxySession::exitUnverified() const
+{
+    return healthWatch_->waivedOutboundWarningActive();
+}
+
 bool ProxySession::isManagedProxyActive() const
 {
     return managedSystemProxyActive_;
@@ -1442,15 +1447,19 @@ void ProxySession::queryOutboundConnection(const QString& serverIndexId)
                     outboundReachable_ = true;
                     setCheckpointStatus(CoreStartupCheckpointStatus::Warning, connectionStep, warning);
                     if (applySystemProxyAfterOutboundCheck()) {
+                        // Only this branch's warning describes the local network rather than the
+                        // node, so only this branch arms the retraction. Nothing else in the session
+                        // can retract it: the health watch speaks for the node, and its own clear is
+                        // never reached now that the node is known to be fine. Armed before the
+                        // warning is published: setServerWarning syncs the UI synchronously, and
+                        // that sync reads exitUnverified() to qualify the tray and title -- arming
+                        // afterwards would publish one snapshot that still claims a verified exit,
+                        // with no later sync guaranteed to correct it.
+                        healthWatch_->notifyWaivedOutboundWarningShown();
                         // Set after the phase change, never before: setPhase(Proxying) clears the
                         // warning, because one left over from a previous core must not describe the
                         // core now running. Setting it first is how this line was lost.
                         setServerWarning(warning);
-                        // Only this branch's warning describes the local network rather than the
-                        // node, so only this branch arms the retraction. Nothing else in the session
-                        // can retract it: the health watch speaks for the node, and its own clear is
-                        // never reached now that the node is known to be fine.
-                        healthWatch_->notifyWaivedOutboundWarningShown();
                         clearChecklistAfterStableRun(CoreStartupCompletionOverlayDelayMs);
                         queryServerLocation(activeServerId);
                     }

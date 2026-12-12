@@ -61,6 +61,7 @@ private slots:
     void startFailsWhenTheOutboundNeverAnswers();
     void skipOutboundCheckAppliesTheProxyWithoutProbing();
     void gateFailureWithNoLocalConnectivityAppliesTheProxyAnyway();
+    void waivedWarningRetractionClearsExitUnverified();
     void theGateResultAndTheActivationIdReachTheLog();
     void anUnresolvableLocationDoesNotFailTheStartup();
     void stopDuringHeldOutboundCheckIgnoresLateResult();
@@ -1323,6 +1324,16 @@ void ProxySessionTests::gateFailureWithNoLocalConnectivityAppliesTheProxyAnyway(
     QSignalSpy activatedSpy(harness.session.get(), SIGNAL(activated(QString)));
     QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
     QSignalSpy checklistSpy(harness.session.get(), SIGNAL(checklistUpdated(QStringList)));
+    // Every UI sync, with the two facts the tray and title qualify on. The sync runs
+    // synchronously inside setServerWarning, so this also pins the publication order: a
+    // sync that can already see the waiver sentence must already see the flag, or the
+    // tray/title publish one snapshot claiming a verified exit.
+    QList<QPair<QString, bool>> syncs;
+    QObject::connect(harness.session.get(), &ProxySession::statusSyncRequested,
+                     harness.session.get(), [&harness, &syncs]() {
+                         syncs.append({harness.session->serverWarning(),
+                                       harness.session->exitUnverified()});
+                     });
 
     ProxySession::StartRequest request = harness.launchableRequest();
     request.showOverlay = true;
@@ -1372,6 +1383,20 @@ void ProxySessionTests::gateFailureWithNoLocalConnectivityAppliesTheProxyAnyway(
                  coreStartupChecklistMark(CoreStartupCheckpointStatus::Warning)),
         qPrintable(connectionItem));
 
+    // The tray and title qualify their running text from this flag, so a waived session
+    // must report it -- and every sync that could see the waiver sentence must already
+    // have seen it set, never one sync behind.
+    QVERIFY(harness.session->exitUnverified());
+    bool sawWaiverSync = false;
+    for (const QPair<QString, bool>& sync : syncs) {
+        if (sync.first.contains(QStringLiteral("could not be completed"))) {
+            sawWaiverSync = true;
+            QVERIFY2(sync.second,
+                "a UI sync saw the waiver warning before exitUnverified was armed");
+        }
+    }
+    QVERIFY(sawWaiverSync);
+
     // The one piece of evidence a "it must be DNS" explanation cannot be argued without. Asserted
     // on content rather than on the keys alone: a line that prints the keys with the wrong resolver
     // in them would answer the report with a confident lie.
@@ -1383,6 +1408,55 @@ void ProxySessionTests::gateFailureWithNoLocalConnectivityAppliesTheProxyAnyway(
         qPrintable(dns));
     QVERIFY2(dns.contains(QStringLiteral("proxyServerDns=9.9.9.9")), qPrintable(dns));
     QVERIFY2(dns.contains(QStringLiteral("fakeIp=")), qPrintable(dns));
+
+    harness.session->stop(true);
+}
+
+// The other half of the waiver: once this machine can reach the probe hosts directly
+// again, the warning is retracted and the exit-unverified flag the tray/title qualify on
+// must clear with it -- driven by a status sync, not left for some later incidental one.
+void ProxySessionTests::waivedWarningRetractionClearsExitUnverified()
+{
+    ProxySessionHarness harness(QByteArrayLiteral(""), FakeProxyAnswer::DropConnection);
+    QVERIFY(harness.tempDir.isValid());
+    QVERIFY(harness.proxyServer.listen());
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("singbox.exe"));
+    harness.activeServer = harness.launchableServer();
+    harness.currentServerIndexId = harness.activeServer->indexId;
+    harness.mainCore.emitExitOnStop = true;
+    harness.directConnectivityAvailable = false;
+    // The availability probe always answers, so the health watch never raises a warning
+    // of its own; its only job here is the short cadence the direct recheck shares.
+    auto script = std::make_shared<ScriptedAvailability>();
+    harness.session->setAvailabilityCheck(makeScriptedCheck(script), 10);
+
+    QVERIFY(!harness.session->exitUnverified());
+
+    QList<bool> syncFlags;
+    QObject::connect(harness.session.get(), &ProxySession::statusSyncRequested,
+                     harness.session.get(), [&harness, &syncFlags]() {
+                         syncFlags.append(harness.session->exitUnverified());
+                     });
+
+    harness.session->start(harness.launchableRequest());
+    harness.mainCore.triggerStarted(QStringLiteral("core is up"));
+
+    QTRY_COMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+    QTRY_VERIFY_WITH_TIMEOUT(harness.session->exitUnverified(), 5000);
+    QVERIFY(harness.session->serverWarning().contains(QStringLiteral("could not be completed")));
+
+    // The local network comes back. The recheck retracts the warning, the flag clears,
+    // and a sync carries the cleared flag to the tray and title.
+    const int syncsBeforeRecovery = syncFlags.size();
+    harness.directConnectivityAvailable = true;
+    QTRY_VERIFY_WITH_TIMEOUT(!harness.session->exitUnverified(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !harness.session->serverWarning().contains(QStringLiteral("could not be completed")), 5000);
+    QVERIFY2(syncFlags.size() > syncsBeforeRecovery,
+        "retraction must request a status sync, not wait for an incidental one");
+    QVERIFY(!syncFlags.last());
 
     harness.session->stop(true);
 }

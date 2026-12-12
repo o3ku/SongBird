@@ -21,6 +21,7 @@ void RuntimeState::applySnapshot(const RuntimeStateSnapshot& snapshot)
         || snapshot_.currentServerWarning != snapshot.currentServerWarning
         || snapshot_.systemProxyUndoWarning != snapshot.systemProxyUndoWarning;
     const bool proxyUiStateChanged = snapshot_.proxyUiState != snapshot.proxyUiState;
+    const bool exitUnverifiedChanged = snapshot_.exitUnverified != snapshot.exitUnverified;
     const bool systemProxyStateChanged = snapshot_.systemProxyMode != snapshot.systemProxyMode
         || snapshot_.systemProxyApplied != snapshot.systemProxyApplied;
     const bool autoRunChanged = snapshot_.autoRunEnabled != snapshot.autoRunEnabled;
@@ -39,6 +40,9 @@ void RuntimeState::applySnapshot(const RuntimeStateSnapshot& snapshot)
     }
     if (proxyUiStateChanged) {
         emit this->proxyUiStateChanged(snapshot_.proxyUiState);
+    }
+    if (exitUnverifiedChanged) {
+        emit this->exitUnverifiedChanged(snapshot_.exitUnverified);
     }
     if (systemProxyStateChanged) {
         emit this->systemProxyStateChanged(

@@ -521,6 +521,7 @@ void MainWindow::applyRuntimeState(const RuntimeStateSnapshot& snapshot)
     routingSummary_ = snapshot.routingSummary.trimmed();
     listenSummary_ = snapshot.listenSummary.trimmed();
     proxyUiState_ = snapshot.proxyUiState;
+    exitUnverified_ = snapshot.exitUnverified;
 
     updateActionState();
     updateStatusPresentation(true);
@@ -1688,6 +1689,7 @@ void MainWindow::updateWindowTitle()
         currentCoreName_,
         currentServerName_,
         proxyUiState_,
+        exitUnverified_,
         tunEnabled_,
         fontMetrics(),
         WindowTitleServerNameMaximumWidth));

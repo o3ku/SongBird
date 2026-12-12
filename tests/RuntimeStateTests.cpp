@@ -8,6 +8,7 @@ class RuntimeStateTests : public QObject {
 private slots:
     void applySnapshotEmitsOnlyChangedGroups();
     void undoWarningAloneCountsAsCurrentServerChange();
+    void exitUnverifiedAloneEmitsItsSignal();
 };
 
 void RuntimeStateTests::applySnapshotEmitsOnlyChangedGroups()
@@ -79,6 +80,35 @@ void RuntimeStateTests::undoWarningAloneCountsAsCurrentServerChange()
     state.applySnapshot(snapshot);
     QCOMPARE(currentServerSpy.count(), 2);
     QCOMPARE(proxyUiStateSpy.count(), 0);
+}
+
+void RuntimeStateTests::exitUnverifiedAloneEmitsItsSignal()
+{
+    RuntimeState state;
+    QSignalSpy exitUnverifiedSpy(&state, &RuntimeState::exitUnverifiedChanged);
+    QSignalSpy proxyUiStateSpy(&state, &RuntimeState::proxyUiStateChanged);
+
+    RuntimeStateSnapshot snapshot;
+    snapshot.proxyUiState = ProxyUiState::Active;
+    state.applySnapshot(snapshot);
+    QCOMPARE(exitUnverifiedSpy.count(), 0);
+    QCOMPARE(proxyUiStateSpy.count(), 1);
+
+    // The waiver arms without the UI state moving -- Active before, Active after -- so
+    // the flag needs its own signal or the tray keeps claiming a verified exit.
+    snapshot.exitUnverified = true;
+    state.applySnapshot(snapshot);
+    QCOMPARE(exitUnverifiedSpy.count(), 1);
+    QCOMPARE(exitUnverifiedSpy.at(0).at(0).toBool(), true);
+    QCOMPARE(proxyUiStateSpy.count(), 1);
+
+    // Retraction is the same shape in reverse, and an identical replay fires nothing.
+    snapshot.exitUnverified = false;
+    state.applySnapshot(snapshot);
+    QCOMPARE(exitUnverifiedSpy.count(), 2);
+    QCOMPARE(exitUnverifiedSpy.at(1).at(0).toBool(), false);
+    state.applySnapshot(snapshot);
+    QCOMPARE(exitUnverifiedSpy.count(), 2);
 }
 QTEST_MAIN(RuntimeStateTests)
 

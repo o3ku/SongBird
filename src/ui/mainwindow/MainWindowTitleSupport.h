@@ -12,6 +12,7 @@ QString formatWindowTitle(
     const QString& coreName,
     const QString& serverName,
     ProxyUiState proxyUiState,
+    bool exitUnverified,
     bool tunEnabled,
     const QFontMetrics& fontMetrics,
     int serverNameMaximumWidth);
