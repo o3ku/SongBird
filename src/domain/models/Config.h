@@ -114,6 +114,12 @@ struct UiConfigState {
     // none was found anywhere. Persisted so the offer is spent after the first
     // launch instead of returning on every start.
     bool coreSetupPromptShown = false;
+    // One-shot for the failed UDP relay probe's tray notice. The prompt is global: every
+    // activation of a node that cannot relay UDP would repeat it, and one explanation is enough.
+    // The log line still records each session, and Help -> Network check stays available for a
+    // fresh look. State-only: written to the .state.json companion, never to the primary config,
+    // so copying a config to another machine starts that machine with the notice unspent.
+    bool udpRelayNoticeShown = false;
 };
 
 struct RootConfigState {

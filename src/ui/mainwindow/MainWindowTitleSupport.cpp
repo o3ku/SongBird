@@ -9,6 +9,7 @@ QString MainWindowTitleSupport::formatWindowTitle(
     const QString& coreName,
     const QString& serverName,
     ProxyUiState proxyUiState,
+    bool exitUnverified,
     bool tunEnabled,
     const QFontMetrics& fontMetrics,
     int serverNameMaximumWidth)
@@ -19,8 +20,11 @@ QString MainWindowTitleSupport::formatWindowTitle(
     const QString displayedServerName = serverName.trimmed().isEmpty()
         ? QObject::tr("None")
         : TextElision::elideRight(fontMetrics, serverName.trimmed(), serverNameMaximumWidth);
+    // A waived outbound check means the exit was never verified; plain "Proxy ON" would
+    // claim otherwise. The qualifier only ever rides the Active text -- the flag can
+    // outlive the session, and a stopped proxy is just off.
     const QString proxyState = proxyUiState == ProxyUiState::Active
-        ? QObject::tr("Proxy ON")
+        ? (exitUnverified ? QObject::tr("Proxy ON (exit unverified)") : QObject::tr("Proxy ON"))
         : QObject::tr("Proxy OFF");
     const QString tunState = tunEnabled ? QObject::tr("TUN ON") : QObject::tr("TUN OFF");
 
