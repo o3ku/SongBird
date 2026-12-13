@@ -13,6 +13,53 @@
 
 #include "common/JsonFile.h"
 
+namespace {
+
+// The state-only fields a backup carries inside the merged primary document. These lists are
+// the round-trip contract between mergeStateIntoPrimary and extractStateFromMergedRoot, and
+// they must cover everything the state file writes (JsonConfigStateSerialization): a field
+// missing here is silently lost on backup/restore, which is how favorite, locationOverride,
+// systemProxySnapshot and several ui keys used to disappear. Add a new state field here in
+// the same change that adds it to the state file. healthStrip is deliberately absent:
+// nothing collects health history in normal runtime yet, so there is nothing to carry.
+const QStringList& stateUiKeys()
+{
+    static const QStringList keys = {
+        QStringLiteral("mainLocationX"),
+        QStringLiteral("mainLocationY"),
+        QStringLiteral("mainSizeWidth"),
+        QStringLiteral("mainSizeHeight"),
+        QStringLiteral("mainServerSortColumn"),
+        QStringLiteral("mainServerSortOrder"),
+        QStringLiteral("mainSelectedSubscriptionId"),
+        QStringLiteral("mainGroupByLocation"),
+        QStringLiteral("mainSelectedLocationId"),
+        QStringLiteral("autoSwitchInGroup"),
+        QStringLiteral("activeLocationGroupId"),
+        QStringLiteral("settingsRoutingRuleTabKey"),
+        QStringLiteral("mainServerLogSplitPercent"),
+        QStringLiteral("mainServerQrSplitPercent"),
+        QStringLiteral("mainQrPreviewVisible"),
+        QStringLiteral("mainProxyEnabled"),
+        QStringLiteral("coreSetupPromptShown"),
+        QStringLiteral("udpRelayNoticeShown"),
+        QStringLiteral("mainColumnWidths")
+    };
+    return keys;
+}
+
+const QStringList& serverStateKeys()
+{
+    static const QStringList keys = {
+        QStringLiteral("testResult"),
+        QStringLiteral("locationOverride"),
+        QStringLiteral("favorite")
+    };
+    return keys;
+}
+
+} // namespace
+
 QString ConfigBackupStateDocument::stateConfigPathFor(const QString& configPath,
                                                       const QString& localDataDirectory)
 {
@@ -79,6 +126,9 @@ OperationResult ConfigBackupStateDocument::writeJsonObject(const QString& path, 
 
 void ConfigBackupStateDocument::mergeStateIntoPrimary(QJsonObject& primaryRoot, const QJsonObject& stateRoot)
 {
+    // Every state ui key rides into the backup, known or not: extraction decides what comes
+    // back out, and a key this build does not know is still recoverable from the backup file
+    // instead of being dropped at backup time.
     if (stateRoot.contains(QStringLiteral("ui")) && stateRoot.value(QStringLiteral("ui")).isObject()) {
         QJsonObject ui = primaryRoot.value(QStringLiteral("ui")).toObject();
         const QJsonObject stateUi = stateRoot.value(QStringLiteral("ui")).toObject();
@@ -88,6 +138,14 @@ void ConfigBackupStateDocument::mergeStateIntoPrimary(QJsonObject& primaryRoot, 
         if (!ui.isEmpty()) {
             primaryRoot.insert(QStringLiteral("ui"), ui);
         }
+    }
+
+    // The snapshot is not a primary field, so it rides at the root of the merged document and
+    // extraction takes it back out; without this a restore silently dropped the captured
+    // system proxy settings the teardown path needs.
+    if (stateRoot.value(QStringLiteral("systemProxySnapshot")).isObject()) {
+        primaryRoot.insert(QStringLiteral("systemProxySnapshot"),
+                           stateRoot.value(QStringLiteral("systemProxySnapshot")));
     }
 
     const QJsonArray serverStates = stateRoot.value(QStringLiteral("serverStates")).toArray();
@@ -117,8 +175,10 @@ void ConfigBackupStateDocument::mergeStateIntoPrimary(QJsonObject& primaryRoot, 
                 continue;
             }
 
-            if (stateObject.contains(QStringLiteral("testResult"))) {
-                server.insert(QStringLiteral("testResult"), stateObject.value(QStringLiteral("testResult")));
+            for (const QString& key : serverStateKeys()) {
+                if (stateObject.contains(key)) {
+                    server.insert(key, stateObject.value(key));
+                }
             }
             servers[i] = server;
             break;
@@ -137,22 +197,7 @@ QJsonObject ConfigBackupStateDocument::extractStateFromMergedRoot(QJsonObject& p
     if (primaryRoot.contains(QStringLiteral("ui")) && primaryRoot.value(QStringLiteral("ui")).isObject()) {
         QJsonObject ui = primaryRoot.value(QStringLiteral("ui")).toObject();
         QJsonObject stateUi;
-        const QStringList stateKeys = {
-            QStringLiteral("mainLocationX"),
-            QStringLiteral("mainLocationY"),
-            QStringLiteral("mainSizeWidth"),
-            QStringLiteral("mainSizeHeight"),
-            QStringLiteral("mainServerSortColumn"),
-            QStringLiteral("mainServerSortOrder"),
-            QStringLiteral("mainSelectedSubscriptionId"),
-            QStringLiteral("settingsRoutingRuleTabKey"),
-            QStringLiteral("mainServerLogSplitPercent"),
-            QStringLiteral("mainServerQrSplitPercent"),
-            QStringLiteral("mainQrPreviewVisible"),
-            QStringLiteral("mainProxyEnabled"),
-            QStringLiteral("mainColumnWidths")
-        };
-        for (const QString& key : stateKeys) {
+        for (const QString& key : stateUiKeys()) {
             if (ui.contains(key)) {
                 stateUi.insert(key, ui.take(key));
             }
@@ -181,8 +226,10 @@ QJsonObject ConfigBackupStateDocument::extractStateFromMergedRoot(QJsonObject& p
             if (!indexId.trimmed().isEmpty()) {
                 stateObject.insert(QStringLiteral("indexId"), indexId);
             }
-            if (server.contains(QStringLiteral("testResult"))) {
-                stateObject.insert(QStringLiteral("testResult"), server.take(QStringLiteral("testResult")));
+            for (const QString& key : serverStateKeys()) {
+                if (server.contains(key)) {
+                    stateObject.insert(key, server.take(key));
+                }
             }
             if (stateObject.size() > 1) {
                 serverStates.append(stateObject);
@@ -192,6 +239,16 @@ QJsonObject ConfigBackupStateDocument::extractStateFromMergedRoot(QJsonObject& p
         primaryRoot.insert(QStringLiteral("servers"), servers);
         if (!serverStates.isEmpty()) {
             stateRoot.insert(QStringLiteral("serverStates"), serverStates);
+        }
+    }
+
+    // A backup written before the snapshot was carried has no such key and simply restores
+    // without one; a non-object value is not a snapshot and is dropped rather than left in
+    // the primary document, where it was never a field.
+    if (primaryRoot.contains(QStringLiteral("systemProxySnapshot"))) {
+        const QJsonValue snapshot = primaryRoot.take(QStringLiteral("systemProxySnapshot"));
+        if (snapshot.isObject()) {
+            stateRoot.insert(QStringLiteral("systemProxySnapshot"), snapshot);
         }
     }
 
