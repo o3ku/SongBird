@@ -84,6 +84,7 @@ private slots:
     void stopCancelsPendingRestartResume();
     void stopCancelsARestartScheduledAfterTheCoreExited();
     void stopDuringTunCleanupCancelsStartupResume();
+    void startDuringTunCleanupRecoversInsteadOfSticking();
     void stopClearsAdoptedManagedSystemProxy();
     void stopForCoreUpdateKeepsManagedProxyFlagWhenTheClearFails();
     void stopRestoresThroughTheCapturedSnapshotWhenWired();
@@ -98,6 +99,8 @@ private slots:
     void aSpentRestartBudgetOnTheMainCoreAnnouncesOneEvent();
     void aSpentRestartBudgetOnTheAuxiliaryCoreAnnouncesOneEvent();
     void aSpentRestartBudgetOnTheAuxiliaryCoreForgetsOwnershipOnce();
+    void aSpentMainCoreRestartBudgetStopsTheTunSidecar();
+    void auxiliaryCrashWarnsThatTunTrafficIsDown();
     void theDeadCoreForgetNeverWritesToADestroyedSession();
 
     void healthWatchWarnsAfterTwoConsecutiveFailedProbes();
@@ -2015,6 +2018,45 @@ void ProxySessionTests::stopDuringTunCleanupCancelsStartupResume()
     QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
 }
 
+// A start that arrives while a TUN cleanup is still running is rejected, but
+// the rejection must not strand the session: before this fix the phase stayed
+// at EnvironmentCleanup with nothing ever moving it out, which disabled
+// Start/Stop, the TUN switch, subscription updates and speed tests until the
+// program restarted. The assertions are synchronous, on purpose: the first
+// start resumes once its cleanup finishes (the CleaningThenResume machinery),
+// so a later phase read would describe that start, not the rejected one.
+void ProxySessionTests::startDuringTunCleanupRecoversInsteadOfSticking()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+
+    harness.tunCleanupDelayMs = 500;
+    harness.tunCleanupResult = OperationResult::ok(QStringLiteral("tun cleanup completed"));
+
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
+    QSignalSpy statusSpy(harness.session.get(), &ProxySession::statusSyncRequested);
+
+    ProxySession::StartRequest request;
+    request.config = Config{};
+    request.config.tun().tunModeItem.enableTun = true;
+    harness.session->start(request);
+
+    QTRY_COMPARE(harness.tunCleanupCount.load(), 1);
+    harness.session->start(request);
+
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
+    QVERIFY(!harness.session->isActivationInProgress());
+    QVERIFY(statusSpy.count() > 0);
+    QCOMPARE(failedSpy.count(), 0);
+    QCOMPARE(harness.mainCore.startCount, 0);
+
+    // The first start still resumes once its cleanup finishes, and terminates
+    // cleanly for this bare config -- the fix abandons only the rejected
+    // attempt, it does not cancel the one that was already running.
+    QTRY_COMPARE(failedSpy.count(), 1);
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
+}
+
 void ProxySessionTests::stopClearsAdoptedManagedSystemProxy()
 {
     ProxySessionHarness harness;
@@ -2533,6 +2575,63 @@ void ProxySessionTests::aSpentRestartBudgetOnTheAuxiliaryCoreForgetsOwnershipOnc
     }
     QCOMPARE(undoLines + undoFailedSpy.count(), 1);
     QVERIFY(!harness.session->isManagedProxyActive());
+}
+
+// When the main core burns its restart budget, the session is over -- but the
+// TUN sidecar it launched is not part of that exit, so without an explicit
+// stop it keeps intercepting traffic for a core that will never come back.
+// The sidecar is modelled as live here (running = true) rather than started
+// through a full Xray+TUN startup: the exit path under test does not consult
+// how the sidecar got there, only that it must be stopped.
+void ProxySessionTests::aSpentMainCoreRestartBudgetStopsTheTunSidecar()
+{
+    ProxySessionHarness harness;
+    harness.auxiliaryCore.running = true;
+    QSignalSpy stoppedSpy(harness.session.get(), &ProxySession::stopped);
+    QSignalSpy failedSpy(harness.session.get(), &ProxySession::failed);
+
+    for (int round = 1; round <= 5; ++round) {
+        harness.session->handleCoreExitedForTest(0, QProcess::CrashExit, false, false);
+    }
+
+    QCOMPARE(harness.auxiliaryCore.stopCount, 0);
+    QCOMPARE(failedSpy.count(), 0);
+
+    harness.session->handleCoreExitedForTest(0, QProcess::CrashExit, false, false);
+
+    QCOMPARE(harness.auxiliaryCore.stopCount, 1);
+    QVERIFY(!harness.auxiliaryCore.lastImmediate);
+    QCOMPARE(failedSpy.count(), 1);
+    QCOMPARE(stoppedSpy.count(), 0);
+}
+
+// The auxiliary core dies while the main core keeps running. The scheduled
+// restart is a full startInternal, which rejectOverlappingStart refuses
+// while the main core is up -- so without this fix the only trace is the
+// misleading "Restarting in Ns..." line and the UI keeps reporting connected
+// with a green health check. The fix says so in the log and in the server
+// warning instead. Asserted synchronously: the restart timer fires 3 s
+// later and its rejection is the same no-op, already warned about.
+void ProxySessionTests::auxiliaryCrashWarnsThatTunTrafficIsDown()
+{
+    ProxySessionHarness harness;
+    QVERIFY2(driveToProxying(harness), "session did not reach Proxying");
+
+    QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+    QSignalSpy failedSpy(harness.session.get(), &ProxySession::failed);
+    QSignalSpy stoppedSpy(harness.session.get(), &ProxySession::stopped);
+
+    harness.session->handleCoreExitedForTest(0, QProcess::CrashExit, false, true);
+
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+    QVERIFY(harness.mainCore.isRunning());
+    QVERIFY(!harness.session->serverWarning().isEmpty());
+    QVERIFY(harness.session->serverWarning().contains(QStringLiteral("Auxiliary core stopped")));
+    QVERIFY(!findLogLine(logLines(logSpy),
+        QStringLiteral("auxiliary core (sing-box) has stopped")).isEmpty());
+    QCOMPARE(failedSpy.count(), 0);
+    QCOMPARE(stoppedSpy.count(), 0);
+    QCOMPARE(harness.mainCore.stopCount, 0);
 }
 
 void ProxySessionTests::theDeadCoreForgetNeverWritesToADestroyedSession()

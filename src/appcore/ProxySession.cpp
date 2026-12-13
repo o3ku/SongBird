@@ -880,6 +880,14 @@ bool ProxySession::ensureTunCleanupCompleted(const StartupContext& context)
         if (tunCleanupState_ != TunCleanupState::Idle) {
             keepChecklistForUserDismissal(context.steps.environment,
                 QCoreApplication::translate("ProxySession", "TUN adapter cleanup is already in progress."));
+            // The attempt started nothing -- no core, no proxy, no config -- so there
+            // is nothing to fail, only an attempt to abandon. Leaving the phase at
+            // EnvironmentCleanup would keep Start/Stop, the TUN switch, subscription
+            // updates and speed tests disabled until the program restarts: nothing else
+            // ever moves the phase out of it. Cancel the attempt and sync, so the user
+            // can start again once the cleanup finishes.
+            cancelActivation();
+            emit statusSyncRequested();
             return false;
         }
 
@@ -1791,9 +1799,33 @@ void ProxySession::handleCoreExited(int exitCode, int status, bool stopRequested
         // around to retry a write that failed.
         managedSystemProxyActive_ = false;
         clearProxyStateAfterStopped();
+        // The main core will never come back, so a TUN sidecar left running would
+        // keep intercepting traffic for a core that is gone. Only Xray declares a
+        // sidecar, so this is a no-op for the other cores -- and a no-op for the
+        // auxiliary's own budget, whose core already exited.
+        stopAuxiliaryCore(false);
         emit statusSyncRequested();
         emit failed(restartDecision.message, QString());
         return;
+    }
+
+    if (restartDecision.action == ProxyCrashRestartPolicy::Action::ScheduleRestart
+        && auxiliary
+        && deps_.mainCore.isRunning()) {
+        // The scheduled restart is a full startInternal, and rejectOverlappingStart
+        // refuses it while the main core is running -- so this restart will never
+        // run, and without this the only trace would be the "Restarting in Ns..."
+        // line above. Say so plainly instead: the auxiliary core is down, TUN
+        // traffic is down with it, and the session still reports connected
+        // because the health check only probes the main core's HTTP inbound.
+        // A real auxiliary-only restart is a later change; this step only makes
+        // the no-op visible.
+        const QString message = tr("Warning: the auxiliary core (sing-box) has stopped, so TUN traffic is down. Its automatic restart cannot run while the main core is still running; restart the proxy to bring it back.");
+        emit logMessage(message);
+        // A sidecar warning must not replace a stronger health-watch warning.
+        if (currentServerWarning_.isEmpty()) {
+            setServerWarning(tr("Auxiliary core stopped; TUN traffic is down."));
+        }
     }
 
     scheduleCoreRestart(restartDecision.message, restartDecision.auxiliary, restartDecision.delayMs);

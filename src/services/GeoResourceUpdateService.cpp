@@ -155,11 +155,19 @@ GeoResourceUpdateService::ExpectedGeoDigest GeoResourceUpdateService::expectedDi
                 ExpectedGeoDigest digest;
                 digest.hex = ReleaseChecksum::digestToHex(asset.digest);
                 digest.fromOfficial = isGitHubOriginUrl(answeredFrom);
+                digest.metadataFetched = true;
                 return digest;
             }
         }
     }
-    return {};
+    // The metadata arrived and parsed, but no listed stable release names this file:
+    // upstream publishes no checksum for it (sing-geosite publishes no .srs assets,
+    // only the .db databases and their checksum files). That is a fact about the
+    // release, not a failed fetch, so callers may treat it as unverifiable-by-design
+    // instead of refusing outright.
+    ExpectedGeoDigest noChecksum;
+    noChecksum.metadataFetched = true;
+    return noChecksum;
 }
 
 OperationResult GeoResourceUpdateService::downloadAndSave(
@@ -179,10 +187,16 @@ OperationResult GeoResourceUpdateService::downloadAndSave(
             QCoreApplication::translate("GeoResourceUpdateService", "Failed to create the geo target directory."));
     }
 
-    // The expected checksum is fetched before the file so a release that cannot be verified
-    // fails fast instead of after a download.
+    // The expected checksum is fetched before the file. A release that names no checksum
+    // for the file at all does not fail here: sing-geosite publishes no .srs assets, so
+    // a rule-set can never be verified against the release, and refusing would leave a
+    // fresh sing-box install with no rule-set and no way to start. That case downloads
+    // first and warns loudly instead (see below). A metadata fetch that failed outright
+    // still fails fast, exactly as before: an unreachable API says nothing about
+    // whether a checksum exists, so it must not be read as "no checksum published".
     QString expectedDigest;
     bool digestFromOfficial = false;
+    bool unverifiableByDesign = false;
     QString digestError;
     if (repositoryPath.trimmed().isEmpty()) {
         digestError = QCoreApplication::translate(
@@ -191,12 +205,14 @@ OperationResult GeoResourceUpdateService::downloadAndSave(
         const ExpectedGeoDigest expected = expectedDigestForGeoFile(repositoryPath, sourceFileName);
         expectedDigest = expected.hex;
         digestFromOfficial = expected.fromOfficial;
-        if (expectedDigest.isEmpty()) {
+        if (expectedDigest.isEmpty() && !expected.metadataFetched) {
             digestError = QCoreApplication::translate(
                 "GeoResourceUpdateService",
                 "No SHA-256 checksum is available for %1 in the latest %2 release.")
                 .arg(sourceFileName)
                 .arg(repositoryPath);
+        } else if (expectedDigest.isEmpty()) {
+            unverifiableByDesign = true;
         }
     }
     if (!digestError.isEmpty()) {
@@ -229,19 +245,27 @@ OperationResult GeoResourceUpdateService::downloadAndSave(
                 .arg(fileName));
     }
 
-    if (!ReleaseChecksum::matchesSha256(content, expectedDigest)) {
+    if (unverifiableByDesign) {
+        // No checksum exists to check against, so there is nothing a mismatch could
+        // mean: the file is saved unverified, and the warning says so loudly, mirroring
+        // the core update's bootstrap case (CoreUpdateService). The download still came
+        // over TLS, and the source it came from is named in the progress log; the
+        // residual risk is a compromised source, which no local check can rule out
+        // without metadata.
+        reportProgress(
+            QCoreApplication::translate("GeoResourceUpdateService", "Warning: no SHA-256 checksum is published for %1, so the downloaded file could not be verified. Saving it anyway because the release publishes no checksum for this file; keep it only if you trust the source it was downloaded from.")
+                .arg(fileName));
+    } else if (!ReleaseChecksum::matchesSha256(content, expectedDigest)) {
         return OperationResult::fail(
             QCoreApplication::translate("GeoResourceUpdateService", "SHA-256 checksum mismatch for geo file %1: the downloaded file does not match the checksum published for %2 (expected %3, got %4). The file was not saved.")
                 .arg(fileName)
                 .arg(sourceFileName)
                 .arg(expectedDigest)
                 .arg(ReleaseChecksum::sha256Hex(content)));
-    }
-
-    // A digest that arrived through a mirror only proves the file agrees with the mirror,
-    // not with GitHub: a geodata file the core trusts blindly is a routing decision made by
-    // whoever served the bytes, so the install says so loudly instead of silently.
-    if (!digestFromOfficial) {
+    } else if (!digestFromOfficial) {
+        // A digest that arrived through a mirror only proves the file agrees with the mirror,
+        // not with GitHub: a geodata file the core trusts blindly is a routing decision made by
+        // whoever served the bytes, so the install says so loudly instead of silently.
         reportProgress(
             QCoreApplication::translate("GeoResourceUpdateService", "Warning: GitHub was unreachable, so %1 was verified against a checksum from a download mirror only. A mirror can serve any bytes it chooses, so keep the file only if you trust the mirror that served it.")
                 .arg(fileName));
@@ -279,7 +303,11 @@ OperationResult GeoResourceUpdateService::downloadAndSave(
     QString updatedMessage =
         QCoreApplication::translate("GeoResourceUpdateService", "Updated %1.")
             .arg(QDir::toNativeSeparators(targetPath));
-    if (!digestFromOfficial) {
+    if (unverifiableByDesign) {
+        updatedMessage += QStringLiteral(" ") + QCoreApplication::translate(
+            "GeoResourceUpdateService",
+            "Warning: no SHA-256 checksum is published for this file, so it could not be verified.");
+    } else if (!digestFromOfficial) {
         updatedMessage += QStringLiteral(" ") + QCoreApplication::translate(
             "GeoResourceUpdateService",
             "Warning: GitHub was unreachable, so this file was verified against a checksum from a download mirror only.");
