@@ -45,7 +45,10 @@ private:
     Config loadPrimaryConfig();
     bool loadStateInto(Config& config);
     // The newest backup that restores onto the primary path, or empty when none does.
-    // Backups are tried newest-first; a corrupt backup is skipped, not fatal.
+    // Backups are tried newest-first; a corrupt backup is skipped, not fatal. Before the
+    // first restore attempt the corrupt primary is copied aside (see
+    // preservedCorruptPrimaryPath_); when that copy cannot be made, nothing is restored
+    // and the primary is left untouched.
     QString restoreNewestUsableBackup();
     JsonFile::WriteResult savePrimaryConfig(const Config& config);
     JsonFile::WriteResult saveStateConfig(const Config& config);
@@ -81,6 +84,11 @@ private:
     // understands: the config loads, but save() refuses to overwrite it.
     bool schemaTooNew_ = false;
     int loadedSchemaVersion_ = -1;
+    // Where the corrupt primary was copied before an automatic backup restore overwrote
+    // it ("<config>.corrupt-<uuid>", the state file's preservation pattern). Set by
+    // restoreNewestUsableBackup during load() so the restore warning can name it; empty
+    // when no restore happened.
+    QString preservedCorruptPrimaryPath_;
     std::unique_ptr<const ISecretStore> secretStore_;
 
     // What this repository last knows the primary file to hold, in plaintext (credentials

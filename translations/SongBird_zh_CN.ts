@@ -2177,6 +2177,10 @@ The running core will be stopped before installation if needed.</source>
         <translation>配置文件已损坏，已从备份 %1 恢复。</translation>
     </message>
     <message>
+        <source>Configuration file was corrupt; restored from backup %1. The corrupt file was preserved as %2.</source>
+        <translation>配置文件已损坏，已从备份 %1 恢复。损坏的文件已保留为 %2。</translation>
+    </message>
+    <message>
         <source>Configuration file was written by a newer version of SongBird (schema version %1); it will not be overwritten.</source>
         <translation>配置文件由更新版本的 SongBird 写入（架构版本 %1），不会被覆盖。</translation>
     </message>
