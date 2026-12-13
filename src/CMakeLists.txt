@@ -2,6 +2,9 @@ set(SONGBIRD_SHARED_SOURCES
     appcore/StartupAdminElevation.h
     appcore/FunctionRuntimeAdapters.h
     appcore/FunctionRuntimeAdapters.cpp
+    appcore/ActivationTiming.h
+    appcore/CoreListenReadiness.h
+    appcore/CoreListenReadiness.cpp
     appcore/CoreProcessCleanupService.h
     appcore/CoreProcessCleanupService.cpp
     appcore/CoreDiscoveryService.h
@@ -36,6 +39,7 @@ set(SONGBIRD_SHARED_SOURCES
     appcore/CountryNameInference.cpp
     appcore/LocationCatalog.h
     appcore/LocationCatalog.cpp
+    appcore/LocationGroupLaunch.h
     domain/models/RuntimeState.h
     domain/models/RuntimeState.cpp
     appcore/AppRuntimeResolver.h
@@ -107,6 +111,8 @@ set(SONGBIRD_SHARED_SOURCES
     runtime/CoreLaunchCompatDecision.h
     runtime/ProtocolCoreCompat.h
     runtime/AuxiliaryTunConfig.h
+    runtime/CoreVersionCache.h
+    runtime/CoreVersionCache.cpp
     runtime/CoreConfigPreflight.h
     runtime/CoreConfigPreflight.cpp
     runtime/TunAdapterNames.h
@@ -187,6 +193,7 @@ set(SONGBIRD_SHARED_SOURCES
     runtime/QtCoreProcessHost.h
     runtime/QtCoreProcessHost.cpp
     persistence/IConfigRepository.h
+    persistence/CachingSecretStore.h
     persistence/JsonConfigRepository.h
     persistence/JsonConfigRepository.cpp
     persistence/SecretFieldCodec.h
@@ -399,6 +406,8 @@ set(SONGBIRD_SOURCES
     app/ConfigBackupCoordinator.cpp
     app/DefaultServerSwitchCoordinator.h
     app/DefaultServerSwitchCoordinator.cpp
+    app/SessionFailureFallbackCoordinator.h
+    app/SessionFailureFallbackCoordinator.cpp
     app/CoreUpdateCoordinator.h
     app/CoreUpdateCoordinator.cpp
     app/CoreUpdatePendingState.h

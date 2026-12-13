@@ -866,7 +866,9 @@ void SubscriptionViewController::showContextMenu(const QString& tabKey, const QP
     // subscriptions are edited from the subscription view.
     if (groupByLocation_) {
         const QString locationId = SubscriptionViewSupport::locationIdFromTabKey(tabKey);
-        if (!locationId.isEmpty()) {
+        // OTHER folds every country the catalog has no item for into one tab; as an auto-select
+        // group it would pick an exit country nobody chose, so it carries no group command.
+        if (!locationId.isEmpty() && locationId != QLatin1String(LocationCatalog::kOtherId)) {
             auto* connectGroupAction = menu.addAction(QObject::tr("Connect as Auto-Select Group"));
             connectGroupAction->setObjectName(QStringLiteral("connectLocationGroupAction"));
             // Enabled exactly when an activation would succeed: the composition root injects

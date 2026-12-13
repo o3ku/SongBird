@@ -49,11 +49,14 @@ QString elidedText(QMenu* menu, const QString& text, int maximumWidth)
     return TextElision::elideRight(menu->fontMetrics(), text, maximumWidth);
 }
 
-QString coreStatusText(ProxyUiState state)
+QString coreStatusText(ProxyUiState state, bool exitUnverified)
 {
     switch (state) {
     case ProxyUiState::Active:
-        return trayText("Running");
+        // A waived outbound check means the exit was never verified; plain "Running"
+        // would claim otherwise. The qualifier only ever rides the Active text -- the
+        // flag can outlive the session, and a stopped core is just stopped.
+        return exitUnverified ? trayText("Running (exit unverified)") : trayText("Running");
     case ProxyUiState::Transitioning:
         return trayText("Starting");
     case ProxyUiState::Inconsistent:
@@ -173,6 +176,7 @@ QString TrayMenuSupport::buildToolTip(
     const QString& appVersion,
     const QString& currentServerName,
     ProxyUiState proxyUiState,
+    bool exitUnverified,
     bool systemProxyApplied,
     bool autoRunEnabled,
     bool tunEnabled,
@@ -200,7 +204,7 @@ QString TrayMenuSupport::buildToolTip(
         lines.append(trayText("Routing: %1").arg(routing));
     }
     lines.append(trayText("Core %1 | Proxy %2 | Tun %3")
-                     .arg(coreStatusText(proxyUiState))
+                     .arg(coreStatusText(proxyUiState, exitUnverified))
                      .arg(proxyText)
                      .arg(tunEnabled ? trayText("ON") : trayText("OFF")));
     return lines.join(QChar('\n'));

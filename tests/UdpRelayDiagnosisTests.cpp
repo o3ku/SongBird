@@ -1,4 +1,4 @@
-#include <QtTest>
+﻿#include <QtTest>
 
 #include <QElapsedTimer>
 #include <QUdpSocket>
@@ -80,6 +80,8 @@ UdpRelayDiagnosisLogic::Inputs makeInputs(bool tunEnabled, const QString& policy
 struct CoordinatorHarness {
     bool tunEnabled = true;
     QString policy = QStringLiteral("rule");
+    // The host's persisted one-shot, standing in for the .state.json flag.
+    bool noticeGiven = false;
     QStringList notices;
     QStringList logLines;
     QStringList warnings;
@@ -89,6 +91,8 @@ struct CoordinatorHarness {
         return UdpRelayDiagnosisCoordinator::Dependencies{
             [this]() { return tunEnabled; },
             [this]() { return policy; },
+            [this]() { return noticeGiven; },
+            [this]() { noticeGiven = true; },
             [this](const QString&, const QString& message) { notices.append(message); },
             [this](const QString& message, bool warning) {
                 logLines.append(message);
@@ -114,7 +118,7 @@ private slots:
     void bindingSuccessRequiresTheSameTransactionId();
     void probeReportsAnAnswerFromAServer();
     void probeReportsSilenceWhenNothingAnswers();
-    void coordinatorWarnsOncePerSessionAndAgainAfterItStops();
+    void coordinatorWarnsOnlyOnceEvenAfterANewSession();
     void coordinatorStaysSilentWhenTheNodeRelaysUdp();
 };
 
@@ -238,7 +242,7 @@ void UdpRelayDiagnosisTests::probeReportsSilenceWhenNothingAnswers()
     QVERIFY(result.latencyMs >= kTestEndpointTimeoutMs - 1);
 }
 
-void UdpRelayDiagnosisTests::coordinatorWarnsOncePerSessionAndAgainAfterItStops()
+void UdpRelayDiagnosisTests::coordinatorWarnsOnlyOnceEvenAfterANewSession()
 {
     FakeStunServer server;
     server.answers = false;
@@ -254,17 +258,19 @@ void UdpRelayDiagnosisTests::coordinatorWarnsOncePerSessionAndAgainAfterItStops(
     QCOMPARE(harness.warnings.size(), 1);
     QVERIFY(harness.warnings.first().contains(QStringLiteral("failed")));
 
-    // Same session, same node: one activation may be retried by the host, and repeating the
-    // message would read as a second, different failure.
+    // Same session, the activation retried by the host: one notice.
     coordinator.noteSessionActivated();
     QTest::qWait(50);
     QCOMPARE(harness.notices.size(), 1);
     QCOMPARE(harness.warnings.size(), 1);
 
-    // A new session is a new node as far as this message is concerned.
+    // A new session probes again and logs the failure again, but the prompt is global and
+    // one-shot: the user has already seen the explanation.
+    QVERIFY(harness.noticeGiven);
     coordinator.noteSessionStopped();
     coordinator.noteSessionActivated();
-    QTRY_COMPARE_WITH_TIMEOUT(harness.notices.size(), 2, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(harness.warnings.size(), 2, 5000);
+    QCOMPARE(harness.notices.size(), 1);
 }
 
 void UdpRelayDiagnosisTests::coordinatorStaysSilentWhenTheNodeRelaysUdp()

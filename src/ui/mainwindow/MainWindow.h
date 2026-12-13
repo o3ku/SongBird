@@ -81,6 +81,10 @@ public:
     void setShareLinksExportProvider(std::function<QString(const QStringList&)> provider);
     void setClashYamlExportProvider(std::function<QString(const QStringList&)> provider);
     void setLocationGroupActivatableProvider(std::function<bool(const QString&)> provider);
+    // The location tab the server list is showing ("JP", "FAVORITE"); empty outside location
+    // mode. A server click is read against it: the same favorited node means its country group
+    // in the country tab and the Favorite group in the Favorite tab.
+    QString viewedLocationId() const;
     void setExistingCoreTypes(const QList<CoreType>& coreTypes);
     // Borrowed, never owned, and outlives this window: the composition root
     // declares it first so it is destroyed last. Leaving it unset is supported and
@@ -330,6 +334,9 @@ private:
     bool coreReady_ = false;
     bool systemProxyApplied_ = false;
     bool outboundReachable_ = false;
+    // From the runtime snapshot: the session is up on a waived outbound check, so the
+    // title qualifies "Proxy ON" instead of claiming a verified exit.
+    bool exitUnverified_ = false;
     bool qrPreviewVisible_ = false;
     QString currentServerLocation_;
     QString currentServerWarning_;

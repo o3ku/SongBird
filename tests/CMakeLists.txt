@@ -584,9 +584,16 @@ set(SONGBIRD_PROXY_RUNTIME_TEST_DEPENDENCIES
     ../src/backends/xray/XrayCoreDescriptor.h
 )
 
+# The host-ordering cases drive the real switch coordinator (where a switch asked for during an
+# activation is queued and replayed) and the real failure-fallback decision against the real
+# session: one failure, one fallback, in every ordering.
 set(SONGBIRD_PROXY_SESSION_TEST_SOURCES
     ProxySessionTests.cpp
     ${SONGBIRD_PROXY_RUNTIME_TEST_DEPENDENCIES}
+    ../src/app/DefaultServerSwitchCoordinator.h
+    ../src/app/DefaultServerSwitchCoordinator.cpp
+    ../src/app/SessionFailureFallbackCoordinator.h
+    ../src/app/SessionFailureFallbackCoordinator.cpp
 )
 
 songbird_add_qt_test(songbird_proxy_session_tests proxy-session-state

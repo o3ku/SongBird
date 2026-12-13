@@ -11,6 +11,7 @@
 #include <QWidget>
 
 #include "appcore/AppRuntimeResolver.h"
+#include "appcore/LocationCatalog.h"
 #include "appcore/BackgroundTaskCoordinator.h"
 #include "appcore/OutboundLivenessProbeService.h"
 #include "appcore/OutboundLocationProbeService.h"
@@ -115,7 +116,7 @@ void AppBootstrap::wireProxyStack()
 // clicking a node of the same group is a no-op and a node of another group switches the
 // auto-select to that group (ServerActivationGestureLogic); every other case keeps the
 // single-node behavior the app always had.
-void AppBootstrap::routeServerActivationGesture(const QString& indexId)
+void AppBootstrap::routeServerActivationGesture(const QString& indexId, const QString& viewedLocationId)
 {
     if (objects_->defaultServerSwitchCoordinator == nullptr) {
         return;
@@ -123,9 +124,10 @@ void AppBootstrap::routeServerActivationGesture(const QString& indexId)
 
     const auto gesture = ServerActivationGestureLogic::resolveServerActivationGesture(
         isCoreRunning(),
-        config_.ui().activeLocationGroupId,
+        LocationCatalog::groupTargetId(config_.ui().activeLocationGroupId),
         config_.collection().servers,
-        indexId);
+        indexId,
+        viewedLocationId);
     switch (gesture.kind) {
     case ServerActivationGestureLogic::ActivationGesture::Kind::ActivateNode:
         objects_->defaultServerSwitchCoordinator->setDefaultServer(gesture.indexId);

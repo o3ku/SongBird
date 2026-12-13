@@ -15,6 +15,10 @@ enum class CoreStartupCheckpointStatus {
     Pending,
     Started,
     Passed,
+    // The step did not pass, but startup deliberately continued anyway (the waived
+    // outbound check). Distinct from Passed so the checklist never claims a check
+    // that never succeeded, and from Skipped, which means the step never ran.
+    Warning,
     Skipped,
     Failed
 };
@@ -28,6 +32,8 @@ inline QString coreStartupCheckpointStatusText(CoreStartupCheckpointStatus statu
         return QStringLiteral("START");
     case CoreStartupCheckpointStatus::Passed:
         return QStringLiteral("OK");
+    case CoreStartupCheckpointStatus::Warning:
+        return QStringLiteral("WARN");
     case CoreStartupCheckpointStatus::Skipped:
         return QStringLiteral("SKIP");
     case CoreStartupCheckpointStatus::Failed:
@@ -46,6 +52,8 @@ inline QString coreStartupChecklistMark(CoreStartupCheckpointStatus status)
         return QString(QChar(static_cast<ushort>(0x23F3)));
     case CoreStartupCheckpointStatus::Passed:
         return QString(QChar(static_cast<ushort>(0x2705)));
+    case CoreStartupCheckpointStatus::Warning:
+        return QString(QChar(static_cast<ushort>(0x26A0)));
     case CoreStartupCheckpointStatus::Skipped:
         return QString(QChar(static_cast<ushort>(0x2796)));
     case CoreStartupCheckpointStatus::Failed:

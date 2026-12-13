@@ -13,9 +13,10 @@
 //
 // The probe answers "did a UDP datagram come back"; UdpRelayDiagnosisLogic decides whether that
 // answer is worth a message. This class owns only the two things neither of them can: when to ask
-// (once per session, after the session is up) and how often to repeat the message (never, for a
-// given session). A failure is a hint about the node, not a verdict on it -- the user's node may
-// simply not relay UDP, which is exactly the case the message is for.
+// (once per session, after the session is up) and how often to repeat the message (exactly once
+// for the profile: every activation of a node that cannot relay UDP would repeat it, and one
+// explanation is enough). A failure is a hint about the node, not a verdict on it -- the user's
+// node may simply not relay UDP, which is exactly the case the message is for.
 //
 // It never changes a setting. Auto-falling back to `direct` would trade a visible failure for an
 // invisible leak, which is the trade this whole feature exists to refuse.
@@ -29,6 +30,11 @@ public:
         // one that must be judged.
         std::function<bool()> tunEnabled;
         std::function<QString()> udpRouting;
+        // Whether the host has already shown the notice, and how to record that it has. The
+        // prompt is global and one-shot, so the memory is one flag the host persists; a host
+        // without one still gets a notice per session (the in-session fallback below).
+        std::function<bool()> noticeAlreadyGiven;
+        std::function<void()> markNoticeGiven;
         // The one-time user-visible notice. Empty in a host with no UI; the diagnosis then only
         // reaches the log.
         std::function<void(const QString& title, const QString& message)> notify;
@@ -46,8 +52,9 @@ public:
 
     // Called by the host when a session came up. Starts the probe at most once per session.
     void noteSessionActivated();
-    // Called when the session is gone: the next activation probes again, and a message is allowed
-    // again -- a node switch between sessions is exactly when the answer can change.
+    // Called when the session is gone: the next activation probes again. A node switch between
+    // sessions is exactly when the answer can change, but the one-shot memory -- not this call --
+    // is what decides whether a failure is still worth a notice.
     void noteSessionStopped();
 
     // The probe this coordinator drives, or null before the first activation. Exposed so a test

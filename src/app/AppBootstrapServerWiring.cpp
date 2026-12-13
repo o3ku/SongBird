@@ -8,6 +8,7 @@
 #include <QWidget>
 
 #include "app/DefaultServerSwitchCoordinator.h"
+#include "appcore/LocationCatalog.h"
 #include "appcore/LocationGroupScan.h"
 #include "appcore/ProxySession.h"
 #include "app/ServerCollectionCoordinator.h"
@@ -40,7 +41,8 @@ void AppBootstrap::wireServerCoordinators()
     };
     defaultServerCallbacks.activeLocationGroupId = [this]() { return config_.ui().activeLocationGroupId; };
     defaultServerCallbacks.setActiveLocationGroup = [this](const QString& locationId) {
-        config_.ui().activeLocationGroupId = locationId.trimmed();
+        // Same gate as the coordinator and the session: OTHER never becomes a stored target.
+        config_.ui().activeLocationGroupId = LocationCatalog::groupTargetId(locationId);
         if (objects_->serverService == nullptr) {
             return OperationResult::fail(QCoreApplication::translate("AppBootstrap", "Server service is unavailable."));
         }

@@ -792,10 +792,6 @@ Open the package now? It will mount in Finder — drag SongBird to Applications 
         <translation>%1 分组，%2 个节点</translation>
     </message>
     <message>
-        <source>Favorite</source>
-        <translation>收藏</translation>
-    </message>
-    <message>
         <source>Reloading core after removing the active server.</source>
         <translation>移除当前服务器后正在重启核心。</translation>
     </message>
@@ -2190,6 +2186,17 @@ The running core will be stopped before installation if needed.</source>
     </message>
 </context>
 <context>
+    <name>LocationGroupLaunch</name>
+    <message>
+        <source>Favorite</source>
+        <translation>收藏</translation>
+    </message>
+    <message>
+        <source>Other</source>
+        <translation>其它</translation>
+    </message>
+</context>
+<context>
     <name>LogListModel</name>
     <message>
         <source> ... [truncated]</source>
@@ -2517,10 +2524,6 @@ The running core will be stopped before installation if needed.</source>
         <translation>%1 分组（%2 个节点，自动选择）</translation>
     </message>
     <message>
-        <source>Favorite</source>
-        <translation>收藏</translation>
-    </message>
-    <message>
         <source>Outbound check passed</source>
         <translation>出站检查通过</translation>
     </message>
@@ -2677,8 +2680,8 @@ The running core will be stopped before installation if needed.</source>
         <translation>TUN 兼容模式需要 %1，但未找到兼容的 %1 可执行文件。</translation>
     </message>
     <message>
-        <source>Validating TUN compatibility relay.</source>
-        <translation>正在校验 TUN 兼容中继。</translation>
+        <source>Runtime config written. The core checks it as it starts.</source>
+        <translation>运行时配置已生成，核心启动时会自行校验。</translation>
     </message>
     <message>
         <source>Starting TUN compatibility relay core.</source>
@@ -3030,6 +3033,10 @@ Switch this protocol to %3?</source>
     <message>
         <source>Proxy ON</source>
         <translation>代理开</translation>
+    </message>
+    <message>
+        <source>Proxy ON (exit unverified)</source>
+        <translation>代理开（出口未验证）</translation>
     </message>
     <message>
         <source>Proxy OFF</source>
@@ -4061,6 +4068,10 @@ This setting still controls the fallback when the whole group fails.</source>
     <message>
         <source>Running</source>
         <translation>运行中</translation>
+    </message>
+    <message>
+        <source>Running (exit unverified)</source>
+        <translation>运行中（出口未验证）</translation>
     </message>
     <message>
         <source>Starting</source>

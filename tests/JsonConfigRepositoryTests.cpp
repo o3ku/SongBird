@@ -1,4 +1,4 @@
-#include <QtTest>
+﻿#include <QtTest>
 
 #include <QDateTime>
 #include <QDir>
@@ -350,6 +350,8 @@ private slots:
     void healthStripRoundTripsThroughTheStateFile();
     void locationStateRoundTripsThroughTheStateFile();
     void groupActivationTargetRoundTripsThroughTheStateFile();
+    void loadMigratesLegacyGroupActivationTargets();
+    void udpRelayNoticeRoundTripsThroughTheStateFile();
     void subscriptionLastUpdatedRoundTripsAndDefaultsToNever();
     void loadDropsAHealthStripThePolicyCannotRead();
     void saveReportsPrimaryConfigWriteFailure();
@@ -1083,6 +1085,95 @@ void JsonConfigRepositoryTests::groupActivationTargetRoundTripsThroughTheStateFi
                  .value(QStringLiteral("ui"))
                  .toObject()
                  .contains(QStringLiteral("activeLocationGroupId")));
+}
+
+void JsonConfigRepositoryTests::loadMigratesLegacyGroupActivationTargets()
+{
+    // A state file written by an older version may name OTHER as the activation target, in any
+    // case. OTHER is never a group, so the load drops the target (the restored session is the
+    // current node on its own); a known id in another case is canonicalised so the membership
+    // predicate (case-sensitive) finds its members; an empty or unknown id must not crash and
+    // leaves nothing that reads as OTHER.
+    struct Case {
+        QString persisted;
+        QString expected;
+    };
+    const QList<Case> cases{
+        {QStringLiteral("OTHER"), QString()},
+        {QStringLiteral("other"), QString()},
+        {QStringLiteral(" Other "), QString()},
+        {QStringLiteral("us"), QStringLiteral("US")},
+        {QStringLiteral("favorite"), QStringLiteral("FAVORITE")},
+        {QStringLiteral("FAVORITE"), QStringLiteral("FAVORITE")},
+        {QString(), QString()},
+        {QStringLiteral("XX"), QStringLiteral("XX")},
+    };
+    for (const Case& testCase : cases) {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        QTemporaryDir stateDir;
+        QVERIFY(stateDir.isValid());
+
+        Config config;
+        config.collection().servers = {makeServer()};
+        config.ui().mainProxyEnabled = true;
+        config.ui().activeLocationGroupId = QStringLiteral("US");
+        JsonConfigRepository repository(makeConfigPath(tempDir), stateDir.path());
+        QVERIFY(repository.save(config));
+
+        QJsonObject state = readJsonFile(makeStatePath(stateDir));
+        QJsonObject ui = state.value(QStringLiteral("ui")).toObject();
+        ui.insert(QStringLiteral("activeLocationGroupId"), testCase.persisted);
+        state.insert(QStringLiteral("ui"), ui);
+        QVERIFY(writeJsonFile(makeStatePath(stateDir), state));
+
+        const Config reloaded = repository.load();
+        QVERIFY2(reloaded.ui().activeLocationGroupId == testCase.expected,
+            qPrintable(QStringLiteral("'%1' loaded as '%2'")
+                           .arg(testCase.persisted, reloaded.ui().activeLocationGroupId)));
+        QVERIFY(reloaded.ui().mainProxyEnabled);
+    }
+}
+
+void JsonConfigRepositoryTests::udpRelayNoticeRoundTripsThroughTheStateFile()
+{
+    // "The UDP notice has been shown" is history about this machine, not about a node: it belongs
+    // in the .state.json beside the other UI state, so a config file copied to another machine
+    // starts with the notice unspent.
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    QTemporaryDir stateDir;
+    QVERIFY(stateDir.isValid());
+
+    Config config;
+    config.collection().servers = {makeServer()};
+    config.ui().udpRelayNoticeShown = true;
+
+    JsonConfigRepository repository(makeConfigPath(tempDir), stateDir.path());
+    QVERIFY(repository.save(config));
+
+    QVERIFY(readJsonFile(makeStatePath(stateDir))
+                .value(QStringLiteral("ui"))
+                .toObject()
+                .value(QStringLiteral("udpRelayNoticeShown"))
+                .toBool());
+    QVERIFY(!QJsonDocument(readJsonFile(makeConfigPath(tempDir)))
+                 .toJson()
+                 .contains("udpRelayNoticeShown"));
+
+    const Config reloaded = repository.load();
+    QVERIFY(reloaded.ui().udpRelayNoticeShown);
+
+    // Unspent writes no key at all, so a profile that never saw the failure keeps a state file
+    // without this field and reads back false.
+    Config cleared = reloaded;
+    cleared.ui().udpRelayNoticeShown = false;
+    QVERIFY(repository.save(cleared));
+    QVERIFY(!readJsonFile(makeStatePath(stateDir))
+                 .value(QStringLiteral("ui"))
+                 .toObject()
+                 .contains(QStringLiteral("udpRelayNoticeShown")));
+    QVERIFY(!repository.load().ui().udpRelayNoticeShown);
 }
 
 void JsonConfigRepositoryTests::locationStateRoundTripsThroughTheStateFile()
