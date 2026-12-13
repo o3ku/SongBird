@@ -20,7 +20,8 @@ private slots:
     void stateConfigPathFallsBackBesidePrimaryWithoutLocalDataDirectory();
     void mergeStateIntoPrimaryCopiesUiAndMatchingServerState();
     void extractStateFromMergedRootRemovesStateOnlyFields();
-    void mergeExtractRoundTripsEveryStateOnlyField();
+    void mergeExtractRoundTripsPortableStateFields();
+    void preserveMachineLocalStateKeepsCurrentSnapshotAndSession();
     void extractStateFromMergedRootHandlesBackupsWrittenBeforeStateFieldsWereCarried();
     void writeJsonObjectNamesTheFileAndTheStepThatFailed();
 
@@ -107,21 +108,33 @@ void ConfigBackupStateDocumentTests::mergeStateIntoPrimaryCopiesUiAndMatchingSer
     primaryRoot.insert(QStringLiteral("servers"), servers);
 
     QJsonObject stateUi;
+    stateUi.insert(QStringLiteral("mainGroupByLocation"), true);
     stateUi.insert(QStringLiteral("mainProxyEnabled"), true);
+    stateUi.insert(QStringLiteral("activeLocationGroupId"), QStringLiteral("JP"));
 
     QJsonObject serverState;
     serverState.insert(QStringLiteral("indexId"), QStringLiteral("server-b"));
     serverState.insert(QStringLiteral("testResult"), QStringLiteral("42ms"));
 
+    QJsonObject snapshot;
+    snapshot.insert(QStringLiteral("enabled"), true);
+    snapshot.insert(QStringLiteral("server"), QStringLiteral("127.0.0.1:8080"));
+
     QJsonObject stateRoot;
     stateRoot.insert(QStringLiteral("ui"), stateUi);
     stateRoot.insert(QStringLiteral("serverStates"), QJsonArray{serverState});
+    stateRoot.insert(QStringLiteral("systemProxySnapshot"), snapshot);
 
     ConfigBackupStateDocument::mergeStateIntoPrimary(primaryRoot, stateRoot);
 
     const QJsonObject mergedUi = primaryRoot.value(QStringLiteral("ui")).toObject();
     QCOMPARE(mergedUi.value(QStringLiteral("theme")).toString(), QStringLiteral("dark"));
-    QCOMPARE(mergedUi.value(QStringLiteral("mainProxyEnabled")).toBool(), true);
+    QCOMPARE(mergedUi.value(QStringLiteral("mainGroupByLocation")).toBool(), true);
+    // The session keys and the snapshot describe this machine's live session, not the
+    // configuration: they never enter a backup, so a restore elsewhere cannot import them.
+    QVERIFY(!mergedUi.contains(QStringLiteral("mainProxyEnabled")));
+    QVERIFY(!mergedUi.contains(QStringLiteral("activeLocationGroupId")));
+    QVERIFY(!primaryRoot.contains(QStringLiteral("systemProxySnapshot")));
 
     const QJsonArray mergedServers = primaryRoot.value(QStringLiteral("servers")).toArray();
     QVERIFY(!mergedServers.at(0).toObject().contains(QStringLiteral("testResult")));
@@ -139,6 +152,7 @@ void ConfigBackupStateDocumentTests::extractStateFromMergedRootRemovesStateOnlyF
     ui.insert(QStringLiteral("theme"), QStringLiteral("dark"));
     ui.insert(QStringLiteral("mainLocationX"), 12);
     ui.insert(QStringLiteral("mainProxyEnabled"), true);
+    ui.insert(QStringLiteral("activeLocationGroupId"), QStringLiteral("JP"));
     ui.insert(QStringLiteral("mainColumnWidths"), mainColumnWidths);
 
     QJsonObject server;
@@ -146,20 +160,30 @@ void ConfigBackupStateDocumentTests::extractStateFromMergedRootRemovesStateOnlyF
     server.insert(QStringLiteral("address"), QStringLiteral("127.0.0.1"));
     server.insert(QStringLiteral("testResult"), QStringLiteral("88ms"));
 
+    QJsonObject snapshot;
+    snapshot.insert(QStringLiteral("enabled"), true);
+    snapshot.insert(QStringLiteral("server"), QStringLiteral("127.0.0.1:8080"));
+
     QJsonObject primaryRoot;
     primaryRoot.insert(QStringLiteral("ui"), ui);
     primaryRoot.insert(QStringLiteral("servers"), QJsonArray{server});
+    primaryRoot.insert(QStringLiteral("systemProxySnapshot"), snapshot);
 
     const QJsonObject stateRoot = ConfigBackupStateDocument::extractStateFromMergedRoot(primaryRoot);
 
     const QJsonObject remainingUi = primaryRoot.value(QStringLiteral("ui")).toObject();
     QCOMPARE(remainingUi.size(), 1);
     QCOMPARE(remainingUi.value(QStringLiteral("theme")).toString(), QStringLiteral("dark"));
+    QVERIFY(!primaryRoot.contains(QStringLiteral("systemProxySnapshot")));
 
     const QJsonObject stateUi = stateRoot.value(QStringLiteral("ui")).toObject();
     QCOMPARE(stateUi.value(QStringLiteral("mainLocationX")).toInt(), 12);
-    QCOMPARE(stateUi.value(QStringLiteral("mainProxyEnabled")).toBool(), true);
     QVERIFY(stateUi.value(QStringLiteral("mainColumnWidths")).isObject());
+    // A backup that already contains session state or a snapshot does not import them:
+    // they are stripped from the primary document and never reach the state root.
+    QVERIFY(!stateUi.contains(QStringLiteral("mainProxyEnabled")));
+    QVERIFY(!stateUi.contains(QStringLiteral("activeLocationGroupId")));
+    QVERIFY(!stateRoot.contains(QStringLiteral("systemProxySnapshot")));
 
     const QJsonObject restoredServer = primaryRoot.value(QStringLiteral("servers")).toArray().at(0).toObject();
     QVERIFY(!restoredServer.contains(QStringLiteral("testResult")));
@@ -171,13 +195,13 @@ void ConfigBackupStateDocumentTests::extractStateFromMergedRootRemovesStateOnlyF
         QStringLiteral("88ms"));
 }
 
-void ConfigBackupStateDocumentTests::mergeExtractRoundTripsEveryStateOnlyField()
+void ConfigBackupStateDocumentTests::mergeExtractRoundTripsPortableStateFields()
 {
-    // Every field the state file writes must survive backup -> restore: favorite,
-    // locationOverride, systemProxySnapshot and six ui keys used to be dropped on the way
-    // through the merged backup document. The state root below carries each of them, with
-    // the snapshot's autoConfigUrl absent on purpose -- absent and empty are different
-    // captured states and both have to round-trip.
+    // Every portable field the state file writes must survive backup -> restore: favorite,
+    // locationOverride and six ui keys used to be dropped on the way through the merged
+    // backup document. The snapshot and the session keys are the deliberate exception --
+    // they describe this machine's live session and must not travel -- so the state root
+    // below carries them too and expects them left behind.
     QJsonObject ui;
     ui.insert(QStringLiteral("themeName"), QStringLiteral("Dark"));
 
@@ -235,21 +259,68 @@ void ConfigBackupStateDocumentTests::mergeExtractRoundTripsEveryStateOnlyField()
     const QJsonObject mergedServer = primaryRoot.value(QStringLiteral("servers")).toArray().at(0).toObject();
     QCOMPARE(mergedServer.value(QStringLiteral("locationOverride")).toString(), QStringLiteral("JP"));
     QCOMPARE(mergedServer.value(QStringLiteral("favorite")).toBool(), true);
-    QCOMPARE(primaryRoot.value(QStringLiteral("systemProxySnapshot")).toObject(), snapshot);
+    QVERIFY(!primaryRoot.contains(QStringLiteral("systemProxySnapshot")));
+    const QJsonObject mergedUi = primaryRoot.value(QStringLiteral("ui")).toObject();
+    QVERIFY(!mergedUi.contains(QStringLiteral("activeLocationGroupId")));
+    QVERIFY(!mergedUi.contains(QStringLiteral("mainProxyEnabled")));
 
     const QJsonObject extractedStateRoot =
         ConfigBackupStateDocument::extractStateFromMergedRoot(primaryRoot);
 
-    QCOMPARE(extractedStateRoot, stateRoot);
+    QJsonObject expectedStateRoot = stateRoot;
+    expectedStateRoot.remove(QStringLiteral("systemProxySnapshot"));
+    QJsonObject expectedUi = expectedStateRoot.value(QStringLiteral("ui")).toObject();
+    expectedUi.remove(QStringLiteral("activeLocationGroupId"));
+    expectedUi.remove(QStringLiteral("mainProxyEnabled"));
+    expectedStateRoot.insert(QStringLiteral("ui"), expectedUi);
+    QCOMPARE(extractedStateRoot, expectedStateRoot);
     QCOMPARE(primaryRoot, originalPrimaryRoot);
+}
+
+void ConfigBackupStateDocumentTests::preserveMachineLocalStateKeepsCurrentSnapshotAndSession()
+{
+    // Restore replaces the state file wholesale and the backup carries no snapshot or
+    // session state, so the current machine's values are carried into the restored state
+    // document explicitly -- otherwise restoring any backup would destroy the captured
+    // system proxy settings teardown needs.
+    QJsonObject restoredUi;
+    restoredUi.insert(QStringLiteral("mainGroupByLocation"), true);
+    QJsonObject restoredStateRoot;
+    restoredStateRoot.insert(QStringLiteral("ui"), restoredUi);
+
+    QJsonObject currentUi;
+    currentUi.insert(QStringLiteral("mainProxyEnabled"), true);
+    currentUi.insert(QStringLiteral("activeLocationGroupId"), QStringLiteral("JP"));
+    currentUi.insert(QStringLiteral("mainGroupByLocation"), false);
+    QJsonObject snapshot;
+    snapshot.insert(QStringLiteral("enabled"), true);
+    snapshot.insert(QStringLiteral("server"), QStringLiteral("127.0.0.1:8080"));
+    QJsonObject currentStateRoot;
+    currentStateRoot.insert(QStringLiteral("ui"), currentUi);
+    currentStateRoot.insert(QStringLiteral("systemProxySnapshot"), snapshot);
+
+    ConfigBackupStateDocument::preserveMachineLocalState(restoredStateRoot, currentStateRoot);
+
+    QCOMPARE(restoredStateRoot.value(QStringLiteral("systemProxySnapshot")).toObject(), snapshot);
+    const QJsonObject ui = restoredStateRoot.value(QStringLiteral("ui")).toObject();
+    QCOMPARE(ui.value(QStringLiteral("mainProxyEnabled")).toBool(), true);
+    QCOMPARE(ui.value(QStringLiteral("activeLocationGroupId")).toString(), QStringLiteral("JP"));
+    // Portable preferences come from the backup, not from the current machine.
+    QCOMPARE(ui.value(QStringLiteral("mainGroupByLocation")).toBool(), true);
+
+    // No current state (fresh machine): nothing is invented.
+    QJsonObject emptyRestored;
+    ConfigBackupStateDocument::preserveMachineLocalState(emptyRestored, QJsonObject{});
+    QVERIFY(emptyRestored.isEmpty());
 }
 
 void ConfigBackupStateDocumentTests::extractStateFromMergedRootHandlesBackupsWrittenBeforeStateFieldsWereCarried()
 {
-    // A backup written by an older build: the ui keys it merged but never extracted are
-    // still in the merged ui and are recovered into the state root, while the fields it
-    // never carried (favorite, locationOverride, systemProxySnapshot) are simply absent --
-    // the restore proceeds without them instead of failing.
+    // A backup written by an older build: the portable ui keys it merged but never
+    // extracted are still in the merged ui and are recovered into the state root, while
+    // the fields it never carried (favorite, locationOverride) are simply absent -- the
+    // restore proceeds without them instead of failing. The session key it merged is
+    // stripped, not recovered: session state does not travel with a restore.
     QJsonObject ui;
     ui.insert(QStringLiteral("themeName"), QStringLiteral("Dark"));
     ui.insert(QStringLiteral("mainGroupByLocation"), true);
@@ -277,8 +348,8 @@ void ConfigBackupStateDocumentTests::extractStateFromMergedRootHandlesBackupsWri
     QVERIFY(!stateRoot.contains(QStringLiteral("systemProxySnapshot")));
 
     const QJsonObject stateUi = stateRoot.value(QStringLiteral("ui")).toObject();
-    QCOMPARE(stateUi.size(), 6);
-    QCOMPARE(stateUi.value(QStringLiteral("activeLocationGroupId")).toString(), QStringLiteral("US"));
+    QCOMPARE(stateUi.size(), 5);
+    QVERIFY(!stateUi.contains(QStringLiteral("activeLocationGroupId")));
 
     const QJsonArray serverStates = stateRoot.value(QStringLiteral("serverStates")).toArray();
     QCOMPARE(serverStates.size(), 1);
