@@ -3536,6 +3536,7 @@ void MainWindowTests::trayTooltipNamesInconsistentInsteadOfStarting()
         ProxyUiState::Inconsistent,
         false,
         false,
+        false,
         true,
         QStringLiteral("Direct (Advanced)"));
     QVERIFY(tooltip.contains(QStringLiteral("Core Inconsistent | Proxy OFF | Tun ON")));
