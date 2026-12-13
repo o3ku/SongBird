@@ -17,7 +17,9 @@
 
 namespace {
 
-constexpr int kGeoDownloadTimeoutMs = 30000;
+// Geo files (geoip.dat is ~17 MB) are large downloads, so they share the
+// large-download budget with the core packages instead of the 30 s metadata
+// budget: below ~4.5 Mbps a 30 s timeout could never finish one.
 
 void reportProgress(
     const GeoResourceUpdateService::ProgressHandler& progressHandler,
@@ -155,7 +157,7 @@ OperationResult GeoResourceDownload::downloadBytes(
             }
         });
         cancellationTimer.start();
-        timeoutTimer.start(kGeoDownloadTimeoutMs);
+        timeoutTimer.start(ServiceTimeouts::kLargeDownloadTimeoutMs);
         loop.exec();
         timeoutTimer.stop();
         cancellationTimer.stop();
