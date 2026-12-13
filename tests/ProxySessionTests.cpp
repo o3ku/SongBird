@@ -2033,7 +2033,7 @@ void ProxySessionTests::startDuringTunCleanupRecoversInsteadOfSticking()
     harness.tunCleanupDelayMs = 500;
     harness.tunCleanupResult = OperationResult::ok(QStringLiteral("tun cleanup completed"));
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
     QSignalSpy statusSpy(harness.session.get(), &ProxySession::statusSyncRequested);
 
     ProxySession::StartRequest request;
