@@ -618,6 +618,14 @@ Restart SongBird as administrator now to apply the saved TUN setting?</source>
         <translation>代理正在启动。</translation>
     </message>
     <message>
+        <source>Proxy UI state inconsistent: phase=%1 coreProcessRunning=%2 coreReady=%3 systemProxyApplied=%4 outboundReachable=%5 currentServerLocation="%6" systemProxyMode=%7</source>
+        <translation>代理 UI 状态不一致：phase=%1 coreProcessRunning=%2 coreReady=%3 systemProxyApplied=%4 outboundReachable=%5 currentServerLocation="%6" systemProxyMode=%7</translation>
+    </message>
+    <message>
+        <source>The system proxy was turned off outside the app while the session is running.</source>
+        <translation>系统代理在会话运行期间被应用外关闭。</translation>
+    </message>
+    <message>
         <source>%1 is already running. Please wait for it to finish.</source>
         <translation>%1 正在进行，请等待其完成。</translation>
     </message>
@@ -930,6 +938,10 @@ Open the package now? It will mount in Finder — drag SongBird to Applications 
     <message>
         <source>Stopping the active core because system proxy was cleared.</source>
         <translation>由于已清除系统代理，正在停止活动核心。</translation>
+    </message>
+    <message>
+        <source>System proxy was turned off outside the app while the session is running. Traffic is no longer going through the proxy. Stop the session, then start it again to restore the proxy.</source>
+        <translation>系统代理在会话运行期间被应用外关闭，流量已不再经过代理。请先停止会话，再重新启动以恢复代理。</translation>
     </message>
     <message>
         <source>System proxy mode set to %1.</source>
@@ -3075,6 +3087,22 @@ Switch this protocol to %3?</source>
         <translation>代理状态不一致。请检查日志。</translation>
     </message>
     <message>
+        <source>System proxy is off while the core is running. Stop the session, then start it again to restore the proxy.</source>
+        <translation>系统代理已关闭，但核心仍在运行。请先停止会话，再重新启动以恢复代理。</translation>
+    </message>
+    <message>
+        <source>Outbound is unreachable. Check the server and network, then stop and restart the session.</source>
+        <translation>出站连接不可达。请检查服务器和网络，然后停止并重新启动会话。</translation>
+    </message>
+    <message>
+        <source>Core is not running. Stop the session, then start it again.</source>
+        <translation>核心未运行。请先停止会话，再重新启动。</translation>
+    </message>
+    <message>
+        <source>Core is running but not ready yet. If it stays like this, stop the session and check the logs.</source>
+        <translation>核心正在运行但尚未就绪。如果长时间保持此状态，请停止会话并检查日志。</translation>
+    </message>
+    <message>
         <source>Stop the running core and clear system proxy.</source>
         <translation>停止正在运行的核心并清除系统代理。</translation>
     </message>
@@ -4064,6 +4092,10 @@ This setting still controls the fallback when the whole group fails.</source>
     <message>
         <source>Starting</source>
         <translation>启动中</translation>
+    </message>
+    <message>
+        <source>Inconsistent</source>
+        <translation>不一致</translation>
     </message>
     <message>
         <source>Stopped</source>

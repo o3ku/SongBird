@@ -182,6 +182,14 @@ ProxyToggleDecision decideProxyToggle(
         return {ProxyToggleCommand::DisableProxy, {}};
     }
 
+    // Inconsistent is not a state to start from: whatever the unmet condition
+    // is, the session behind it is the thing to stop. The toggle is enabled
+    // there for exactly this, and DisableProxy stops a running core through
+    // SystemProxyCoordinator (setMode ForcedClear stops when the core runs).
+    if (snapshot.uiState == ProxyUiState::Inconsistent) {
+        return {ProxyToggleCommand::DisableProxy, {}};
+    }
+
     if (snapshot.uiState != ProxyUiState::Idle) {
         return {};
     }
@@ -521,6 +529,10 @@ void MainWindow::applyRuntimeState(const RuntimeStateSnapshot& snapshot)
     routingSummary_ = snapshot.routingSummary.trimmed();
     listenSummary_ = snapshot.listenSummary.trimmed();
     proxyUiState_ = snapshot.proxyUiState;
+    coreRunning_ = snapshot.coreRunning;
+    coreReady_ = snapshot.coreReady;
+    systemProxyApplied_ = snapshot.systemProxyApplied;
+    outboundReachable_ = snapshot.outboundReachable;
     exitUnverified_ = snapshot.exitUnverified;
 
     updateActionState();
@@ -542,6 +554,10 @@ void MainWindow::restoreUiState(const Config& config)
         sharePanel_->setPreviewVisible(qrPreviewVisible_);
     }
     proxyUiState_ = ProxyUiState::Idle;
+    coreRunning_ = false;
+    coreReady_ = false;
+    systemProxyApplied_ = false;
+    outboundReachable_ = false;
     tunEnabled_ = config.tun().tunModeItem.enableTun;
     updateRuntimeUiState();
     updateQrPanelActionText();
@@ -1452,6 +1468,10 @@ void MainWindow::setupToggleConnections()
 
         ProxyToolbarController::Snapshot snapshot;
         snapshot.uiState = proxyUiState_;
+        snapshot.coreRunning = coreRunning_;
+        snapshot.coreReady = coreReady_;
+        snapshot.systemProxyApplied = systemProxyApplied_;
+        snapshot.outboundReachable = outboundReachable_;
         snapshot.tunEnabled = tunEnabled_;
         snapshot.existingCoreTypes = existingCoreTypes_;
         snapshot.coreTypeItems = configSnapshot_.coreTypeItems;
@@ -1940,6 +1960,10 @@ void MainWindow::syncProxyToolbarController()
 
     ProxyToolbarController::Snapshot snapshot;
     snapshot.uiState = proxyUiState_;
+    snapshot.coreRunning = coreRunning_;
+    snapshot.coreReady = coreReady_;
+    snapshot.systemProxyApplied = systemProxyApplied_;
+    snapshot.outboundReachable = outboundReachable_;
     snapshot.tunEnabled = tunEnabled_;
     snapshot.existingCoreTypes = existingCoreTypes_;
     snapshot.coreTypeItems = configSnapshot_.coreTypeItems;

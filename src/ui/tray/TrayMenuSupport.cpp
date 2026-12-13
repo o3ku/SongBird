@@ -58,8 +58,9 @@ QString coreStatusText(ProxyUiState state, bool exitUnverified)
         // flag can outlive the session, and a stopped core is just stopped.
         return exitUnverified ? trayText("Running (exit unverified)") : trayText("Running");
     case ProxyUiState::Transitioning:
-    case ProxyUiState::Inconsistent:
         return trayText("Starting");
+    case ProxyUiState::Inconsistent:
+        return trayText("Inconsistent");
     case ProxyUiState::Idle:
         break;
     }

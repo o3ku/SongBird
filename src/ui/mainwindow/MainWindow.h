@@ -330,6 +330,10 @@ private:
     bool hideToTrayEnabled_ = false;
     bool allowClose_ = false;
     ProxyUiState proxyUiState_ = ProxyUiState::Idle;
+    bool coreRunning_ = false;
+    bool coreReady_ = false;
+    bool systemProxyApplied_ = false;
+    bool outboundReachable_ = false;
     // From the runtime snapshot: the session is up on a waived outbound check, so the
     // title qualifies "Proxy ON" instead of claiming a verified exit.
     bool exitUnverified_ = false;

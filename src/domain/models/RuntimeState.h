@@ -39,6 +39,13 @@ struct RuntimeStateSnapshot {
     bool exitUnverified = false;
     SystemProxyMode systemProxyMode = SystemProxyMode::ForcedClear;
     bool systemProxyApplied = false;
+    // The decision inputs behind proxyUiState, carried so the toolbar can name
+    // the unmet condition and offer the right action instead of a generic
+    // "inconsistent" label. They are display inputs only: RuntimeState's
+    // change signals still compare the fields they always compared.
+    bool coreRunning = false;
+    bool coreReady = false;
+    bool outboundReachable = false;
     bool autoRunEnabled = false;
 };
 

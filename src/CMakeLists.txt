@@ -349,6 +349,8 @@ if(WIN32)
         platform/windows/SecretStoreFactory.cpp
         platform/windows/WindowsSystemProxyService.h
         platform/windows/WindowsSystemProxyService.cpp
+        platform/windows/WindowsSystemProxyChangeWatcher.h
+        platform/windows/WindowsSystemProxyChangeWatcher.cpp
         platform/windows/WindowsTerminalProxyService.h
         platform/windows/WindowsTerminalProxyService.cpp
         platform/windows/WindowsThemePreferenceService.h

@@ -818,6 +818,8 @@ songbird_add_qt_test(songbird_core_update_coordinator_tests core-update-coordina
 
 set(SONGBIRD_RUNTIME_STATE_TEST_SOURCES
     RuntimeStateTests.cpp
+    ../src/app/RuntimeStateSnapshotBuilder.h
+    ../src/app/RuntimeStateSnapshotBuilder.cpp
 )
 
 songbird_add_qt_test(songbird_runtime_state_tests runtime-state
