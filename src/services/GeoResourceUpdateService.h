@@ -29,9 +29,13 @@ private:
     void reportProgress(const QString& message) const;
     // Downloads `fileName` from `url` and saves it at `targetPath`, verifying its SHA-256
     // against the digest the releases API reports for `sourceFileName` in `repositoryPath`
-    // before anything is written. A geo file with no verifiable checksum is refused, not
-    // saved: a database the core trusts blindly is a routing decision made by whoever served
-    // the bytes.
+    // before anything is written. When the release publishes no checksum for the file at
+    // all, the file is still downloaded and saved, but with a loud warning: refusing
+    // would leave a fresh sing-box install with no rule-set and no way to start, and
+    // the absence is upstream design, not a transient failure (SagerNet/sing-geosite
+    // publishes no .srs assets). A digest mismatch still refuses outright, and a
+    // metadata fetch that fails still refuses: only a release that was actually read
+    // and names no checksum for the file may proceed unverified.
     OperationResult downloadAndSave(
         const QUrl& url,
         const QString& fileName,
@@ -42,10 +46,15 @@ private:
     // or empty when the metadata cannot be fetched or names no such asset. `fromOfficial`
     // says whether the metadata arrived over the official GitHub channel: a digest from a
     // mirror only proves the file agrees with the mirror, so a match still installs, but
-    // with a loud warning (see downloadAndSave).
+    // with a loud warning (see downloadAndSave). `metadataFetched` says whether the
+    // releases API answered with a parseable release list at all: an empty hex with it
+    // set means the release publishes no checksum for this file (upstream design), while
+    // an empty hex without it means the fetch itself failed -- the two cases must not
+    // be conflated, because only the first may proceed unverified.
     struct ExpectedGeoDigest {
         QString hex;
         bool fromOfficial = false;
+        bool metadataFetched = false;
     };
     ExpectedGeoDigest expectedDigestForGeoFile(const QString& repositoryPath, const QString& sourceFileName) const;
     static QUrl buildDownloadUrl(const QString& geoName);
