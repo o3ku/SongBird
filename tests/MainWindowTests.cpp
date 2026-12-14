@@ -155,6 +155,8 @@ private slots:
     void serverSelectionDoesNotShowTransientStatusMessage();
     void longBackgroundTaskStatusUsesThreeDotsAndTooltip();
     void backgroundTaskCancelButtonOnlyShowsForCancellableTasks();
+    void trayProxyToggleTextAndEnablementFollowProxyState();
+    void disabledActionsNameTheirBlockerInTooltips();
     void requestExitShowsConfirmationEvenWhenHideToTrayIsEnabled();
     void requestExitConfirmationUsesMainWindowAsParentWhenHidden();
     void statusLabelsUseThemePropertiesInsteadOfInlineStyleSheets();
@@ -3637,6 +3639,82 @@ void MainWindowTests::backgroundTaskCancelButtonOnlyShowsForCancellableTasks()
     window.setBackgroundTaskRunning(false);
     QCoreApplication::processEvents();
     QVERIFY(!cancelButton->isVisible());
+}
+
+void MainWindowTests::trayProxyToggleTextAndEnablementFollowProxyState()
+{
+    QCOMPARE(TrayMenuSupport::proxyToggleActionText(ProxyUiState::Idle),
+             QStringLiteral("Start Proxy"));
+    QVERIFY(TrayMenuSupport::proxyToggleActionEnabled(ProxyUiState::Idle));
+    QCOMPARE(TrayMenuSupport::proxyToggleActionText(ProxyUiState::Active),
+             QStringLiteral("Stop Proxy"));
+    QVERIFY(TrayMenuSupport::proxyToggleActionEnabled(ProxyUiState::Active));
+    // Inconsistent stops, exactly like the toolbar toggle; a transition disables.
+    QCOMPARE(TrayMenuSupport::proxyToggleActionText(ProxyUiState::Inconsistent),
+             QStringLiteral("Stop Proxy"));
+    QVERIFY(TrayMenuSupport::proxyToggleActionEnabled(ProxyUiState::Inconsistent));
+    QVERIFY(!TrayMenuSupport::proxyToggleActionEnabled(ProxyUiState::Transitioning));
+
+    // The tray item routes through the toolbar toggle path, so triggering it from
+    // Idle with an active server asks for the proxy to start.
+    MainWindow window;
+    window.setConfig(createServerSelectionConfig());
+    window.setExistingCoreTypes({CoreType::SingBox});
+    QCoreApplication::processEvents();
+    QSignalSpy enableSpy(&window, SIGNAL(enableSystemProxyRequested()));
+    QVERIFY(enableSpy.isValid());
+    window.triggerProxyToggle();
+    QCOMPARE(enableSpy.count(), 1);
+}
+
+void MainWindowTests::disabledActionsNameTheirBlockerInTooltips()
+{
+    MainWindow window;
+    window.setConfig(createServerSelectionConfig());
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* updateAction = window.findChild<QAction*>(QStringLiteral("updateSubscriptionsAction"));
+    auto* testAction = window.findChild<QAction*>(QStringLiteral("testAction"));
+    QVERIFY(updateAction != nullptr);
+    QVERIFY(testAction != nullptr);
+    QVERIFY(updateAction->isEnabled());
+    const QString updateDefaultToolTip = updateAction->toolTip();
+
+    window.setBackgroundTaskDescription(QStringLiteral("Updating subscriptions"));
+    window.setBackgroundTaskRunning(true);
+    QCoreApplication::processEvents();
+
+    QVERIFY(!updateAction->isEnabled());
+    QVERIFY2(updateAction->toolTip().contains(QStringLiteral("Updating subscriptions")),
+             qPrintable(updateAction->toolTip()));
+    if (!testAction->isEnabled()) {
+        QVERIFY2(testAction->toolTip().contains(QStringLiteral("Updating subscriptions"))
+                     || testAction->toolTip().contains(QStringLiteral("Select a server")),
+                 qPrintable(testAction->toolTip()));
+    }
+
+    window.setBackgroundTaskRunning(false);
+    QCoreApplication::processEvents();
+    QVERIFY(updateAction->isEnabled());
+    QCOMPARE(updateAction->toolTip(), updateDefaultToolTip);
+
+    // Selection-dependent actions explain themselves with no selection.
+    MainWindow emptyWindow;
+    emptyWindow.setConfig(Config());
+    emptyWindow.show();
+    QCoreApplication::processEvents();
+    auto* emptyTestAction = emptyWindow.findChild<QAction*>(QStringLiteral("testAction"));
+    auto* emptyMoveAction = emptyWindow.findChild<QAction*>(QStringLiteral("moveServerUpAction"));
+    auto* emptyTunAction =
+        emptyWindow.findChild<QAction*>(QStringLiteral("setDefaultServerWithTunAction"));
+    QVERIFY(emptyTestAction != nullptr);
+    QVERIFY(emptyMoveAction != nullptr);
+    QVERIFY(emptyTunAction != nullptr);
+    QVERIFY(!emptyTestAction->isEnabled());
+    QCOMPARE(emptyTestAction->toolTip(), QStringLiteral("Select a server first."));
+    QCOMPARE(emptyMoveAction->toolTip(), QStringLiteral("Select a server first."));
+    QCOMPARE(emptyTunAction->toolTip(), QStringLiteral("Select exactly one server."));
 }
 
 void MainWindowTests::requestExitShowsConfirmationEvenWhenHideToTrayIsEnabled()

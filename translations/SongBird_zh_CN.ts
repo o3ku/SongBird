@@ -2480,6 +2480,22 @@ The running core will be stopped before installation if needed.</source>
         <source>Cancel the current task</source>
         <translation>取消当前任务</translation>
     </message>
+    <message>
+        <source>Unavailable while another background task is running.</source>
+        <translation>另一个后台任务运行期间不可用。</translation>
+    </message>
+    <message>
+        <source>Unavailable while %1 is running.</source>
+        <translation>%1 运行期间不可用。</translation>
+    </message>
+    <message>
+        <source>Unavailable while the proxy is starting.</source>
+        <translation>代理启动期间不可用。</translation>
+    </message>
+    <message>
+        <source>Unavailable while the proxy state is inconsistent.</source>
+        <translation>代理状态不一致期间不可用。</translation>
+    </message>
 </context>
 <context>
     <name>MihomoCoreBackend</name>
@@ -4222,6 +4238,18 @@ This setting still controls the fallback when the whole group fails.</source>
         <translation>退出</translation>
     </message>
     <message>
+        <source>Start Proxy</source>
+        <translation>启动代理</translation>
+    </message>
+    <message>
+        <source>Stop Proxy</source>
+        <translation>停止代理</translation>
+    </message>
+    <message>
+        <source>Starting...</source>
+        <translation>启动中...</translation>
+    </message>
+    <message>
         <source>No servers</source>
         <translation>没有服务器</translation>
     </message>
@@ -4536,6 +4564,25 @@ Fix the reason above, then import again. The log panel below has the full report
     </message>
 </context>
 <context>
+    <name>ServerActionsController</name>
+    <message>
+        <source>Select a server first.</source>
+        <translation>请先选择服务器。</translation>
+    </message>
+    <message>
+        <source>Select exactly one server.</source>
+        <translation>请选择恰好一台服务器。</translation>
+    </message>
+    <message>
+        <source>The selected servers have no shareable form.</source>
+        <translation>所选服务器没有可分享的形式。</translation>
+    </message>
+    <message>
+        <source>Add another server to reorder.</source>
+        <translation>再添加一台服务器后才能排序。</translation>
+    </message>
+</context>
+<context>
     <name>ShortcutsCheatSheetDialog</name>
     <message>
         <source>Action</source>
@@ -4544,6 +4591,10 @@ Fix the reason above, then import again. The log panel below has the full report
     <message>
         <source>Alt+1 .. Alt+9</source>
         <translation>Alt+1 .. Alt+9</translation>
+    </message>
+    <message>
+        <source>Alt+P</source>
+        <translation>Alt+P</translation>
     </message>
     <message>
         <source>Alt+T</source>
@@ -4576,6 +4627,10 @@ Fix the reason above, then import again. The log panel below has the full report
     <message>
         <source>Ctrl+R</source>
         <translation>Ctrl+R</translation>
+    </message>
+    <message>
+        <source>Ctrl+Shift+T</source>
+        <translation>Ctrl+Shift+T</translation>
     </message>
     <message>
         <source>Ctrl+Shift+R</source>
@@ -4650,8 +4705,16 @@ Fix the reason above, then import again. The log panel below has the full report
         <translation>主窗口中可用的快捷键。</translation>
     </message>
     <message>
+        <source>Start or stop the proxy</source>
+        <translation>启动或停止代理</translation>
+    </message>
+    <message>
         <source>Speed test the selected servers</source>
         <translation>对所选服务器测速</translation>
+    </message>
+    <message>
+        <source>Toggle TUN mode</source>
+        <translation>切换 TUN 模式</translation>
     </message>
     <message>
         <source>Switch to subscription tab 1-9</source>

@@ -706,6 +706,11 @@ void AppBootstrap::wireMainWindowCommands()
 
 void AppBootstrap::wireTraySignals()
 {
+    QObject::connect(objects_->trayController.get(), &TrayController::proxyToggleRequested,
+                     objects_->mainWindow.get(), [this]() {
+                         objects_->mainWindow->triggerProxyToggle();
+                     });
+
     QObject::connect(objects_->trayController.get(), &TrayController::defaultServerRequested, objects_->mainWindow.get(), [this](const QString& indexId) {
         routeServerActivationGesture(indexId);
     });

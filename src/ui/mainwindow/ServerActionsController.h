@@ -2,6 +2,9 @@
 
 #include <functional>
 
+#include <QHash>
+#include <QString>
+
 #include <QList>
 #include <QPoint>
 #include <QStringList>
@@ -41,6 +44,10 @@ public:
         bool hasShareExports = false;
         bool canReorder = false;
         bool canSpeedTest = false;
+        bool hasMultipleServers = false;
+        // Why the speed test is blocked by the background-task gate, when it is;
+        // shown as the test action's tooltip while disabled for that reason.
+        QString speedTestBlockReason;
     };
 
     struct SelectionSnapshot {
@@ -48,6 +55,7 @@ public:
         bool hasServers = false;
         bool canStartTask = false;
         QStringList selectedShareLinks;
+        QString backgroundTaskBlockReason;
     };
 
     ServerActionsController(
@@ -70,6 +78,7 @@ public:
 
 private:
     Context context_;
+    QHash<QAction*, QString> defaultToolTips_;
     std::function<QString()> selectedServerId_;
     std::function<QStringList()> selectedServerIds_;
     // Reads the favorite flag off the current selection's rows: the toggle's label depends on it

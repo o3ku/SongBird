@@ -110,6 +110,9 @@ public:
     void setAvailableAppUpdateVersion(const QString& version);
     void clearAvailableAppUpdateVersion();
     void applyRuntimeState(const RuntimeStateSnapshot& snapshot);
+    // Runs the toolbar proxy toggle exactly as a click would (same decision logic);
+    // the tray start/stop item routes here so the two never drift apart.
+    void triggerProxyToggle();
     void restoreUiState(const Config& config);
     void captureUiState(Config& config) const;
     bool selectSubscriptionTab(const QString& selectionId);
