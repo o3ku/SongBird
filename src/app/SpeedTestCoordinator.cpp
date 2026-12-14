@@ -160,7 +160,17 @@ void SpeedTestCoordinator::cancelActiveSpeedTest()
         saveDirtyResults();
     }
     speedTestResultsDirty_ = false;
-    speedTestTaskToken_ = {};
+    // Keep the token while the controller is still stopping: its
+    // runningChanged(false) is what finishes the background task, so a user
+    // cancel does not strand the task slot. Proxy startup invalidates the
+    // token itself through BackgroundTaskCoordinator::cancelActive().
+    if ((deps_.speedTestController == nullptr || !deps_.speedTestController->isRunning())
+        && deps_.backgroundTasks != nullptr
+        && deps_.backgroundTasks->isCurrent(speedTestTaskToken_)) {
+        deps_.backgroundTasks->resetSpeedTestProgress();
+        deps_.backgroundTasks->finish(speedTestTaskToken_);
+        speedTestTaskToken_ = {};
+    }
 }
 
 void SpeedTestCoordinator::handleRunningChanged(bool running)

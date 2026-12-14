@@ -105,6 +105,7 @@ enum class BackgroundTaskBlockReason {
     None,
     BackgroundTaskUnavailable,
     ProxyStartupInProgress,
+    ProxyInconsistent,
 };
 
 enum class ProxyToggleCommand {
@@ -141,7 +142,8 @@ ServerActionsController::SelectionSnapshot makeServerActionSelectionSnapshot(
     const ServerSelectionController* serverSelectionController,
     const ServerTableModel* serverModel,
     const QStringList& selectedShareLinks,
-    bool canStartTask)
+    bool canStartTask,
+    const QString& backgroundTaskBlockReason)
 {
     ServerActionsController::SelectionSnapshot snapshot;
     snapshot.selectedItems = serverSelectionController == nullptr
@@ -150,6 +152,7 @@ ServerActionsController::SelectionSnapshot makeServerActionSelectionSnapshot(
     snapshot.hasServers = serverModel != nullptr && serverModel->rowCount() > 1;
     snapshot.canStartTask = canStartTask;
     snapshot.selectedShareLinks = selectedShareLinks;
+    snapshot.backgroundTaskBlockReason = backgroundTaskBlockReason;
     return snapshot;
 }
 
@@ -167,10 +170,35 @@ BackgroundTaskBlockReason backgroundTaskBlockReason(
         return BackgroundTaskBlockReason::ProxyStartupInProgress;
     }
     if (proxyUiState == ProxyUiState::Inconsistent) {
-        return BackgroundTaskBlockReason::BackgroundTaskUnavailable;
+        return BackgroundTaskBlockReason::ProxyInconsistent;
     }
 
     return BackgroundTaskBlockReason::None;
+}
+
+// The tooltip a disabled background-task action shows: which blocker, in words.
+// Empty when nothing blocks, which is also the signal to restore default tooltips.
+QString backgroundTaskDisabledReason(
+    BackgroundTaskBlockReason blockReason,
+    const QString& runningTaskDescription)
+{
+    switch (blockReason) {
+    case BackgroundTaskBlockReason::BackgroundTaskUnavailable:
+        return runningTaskDescription.trimmed().isEmpty()
+            ? QCoreApplication::translate(
+                  "MainWindow", "Unavailable while another background task is running.")
+            : QCoreApplication::translate("MainWindow", "Unavailable while %1 is running.")
+                  .arg(runningTaskDescription.trimmed());
+    case BackgroundTaskBlockReason::ProxyStartupInProgress:
+        return QCoreApplication::translate(
+            "MainWindow", "Unavailable while the proxy is starting.");
+    case BackgroundTaskBlockReason::ProxyInconsistent:
+        return QCoreApplication::translate(
+            "MainWindow", "Unavailable while the proxy state is inconsistent.");
+    case BackgroundTaskBlockReason::None:
+        break;
+    }
+    return {};
 }
 
 ProxyToggleDecision decideProxyToggle(
@@ -481,10 +509,24 @@ void MainWindow::setBackgroundTaskRunning(bool running)
     applyBackgroundTaskRunningState(running);
 }
 
+void MainWindow::setBackgroundTaskCancellable(bool cancellable)
+{
+    if (backgroundTaskCancellable_ == cancellable) {
+        return;
+    }
+    backgroundTaskCancellable_ = cancellable;
+    updateStatusPresentation();
+}
+
 void MainWindow::setBackgroundTaskDescription(const QString& description)
 {
+    if (backgroundTaskDescription_ == description.trimmed()) {
+        return;
+    }
     backgroundTaskDescription_ = description.trimmed();
     updateStatusPresentation();
+    // Disabled-action tooltips name the running task, so they follow the description.
+    updateActionState();
 }
 
 void MainWindow::setAvailableAppUpdateVersion(const QString& version)
@@ -699,19 +741,28 @@ bool MainWindow::selectSubscriptionTab(const QString& selectionId)
 
 void MainWindow::updateActionState()
 {
-    const bool canStartTask = canStartBackgroundTask();
+    const BackgroundTaskBlockReason blockReason = backgroundTaskBlockReason(
+        backgroundTaskRunning_,
+        proxyUiState_,
+        coreStartupChecklistVisible_,
+        coreStartupChecklistFailed_);
+    const bool canStartTask = blockReason == BackgroundTaskBlockReason::None;
+    const QString disabledReason =
+        backgroundTaskDisabledReason(blockReason, backgroundTaskDescription_);
     if (serverActionsController_ != nullptr) {
         const ServerActionsController::SelectionSnapshot snapshot =
             makeServerActionSelectionSnapshot(
                 serverSelectionController_,
                 serverModel_,
                 selectedShareLinks(),
-                canStartTask);
+                canStartTask,
+                disabledReason);
         serverActionsController_->syncActionState(serverActionsController_->buildActionState(snapshot));
     }
 
     if (backgroundTaskActionsController_ != nullptr) {
-        backgroundTaskActionsController_->sync(BackgroundTaskActionsController::State{canStartTask});
+        backgroundTaskActionsController_->sync(
+            BackgroundTaskActionsController::State{canStartTask, disabledReason});
     }
 
     // The refresh button on the empty-state panel is a background task too, and this is
@@ -1008,6 +1059,9 @@ void MainWindow::createToolbarMenus(QToolBar* toolBar, QMenu*& helpMenu)
 
     helpMenu = new QMenu(tr("Help"), toolBar);
     helpMenu->setObjectName(QStringLiteral("helpMenu"));
+    // QMenu hides action tooltips by default; the update entries below carry their blocker as
+    // the tooltip while disabled (BackgroundTaskActionsController), so the menu has to show it.
+    helpMenu->setToolTipsVisible(true);
     helpMenu->addAction(aboutAction_);
     helpMenu->addAction(shortcutsAction_);
     helpMenu->addAction(networkCheckAction_);
@@ -1321,7 +1375,8 @@ void MainWindow::setupStatusBarController()
         statusBar(),
         [this]() { emit settingsRequested(); },
         [this]() { showCurrentServerInTable(); },
-        [this]() { emit downloadAppUpdateRequested(); });
+        [this]() { emit downloadAppUpdateRequested(); },
+        [this]() { emit cancelBackgroundTaskRequested(); });
 }
 
 void MainWindow::setupServerSelectionController()
@@ -1457,6 +1512,13 @@ void MainWindow::setupHelpActionConnections()
     connect(checkAppUpdateAction_, &QAction::triggered, this, &MainWindow::checkAppUpdateRequested);
     connect(networkCheckAction_, &QAction::triggered, this, &MainWindow::networkCheckRequested);
     connect(uwpLoopbackAction_, &QAction::triggered, this, &MainWindow::uwpLoopbackRequested);
+}
+
+void MainWindow::triggerProxyToggle()
+{
+    if (proxyToggleAction_ != nullptr && proxyToggleAction_->isEnabled()) {
+        proxyToggleAction_->trigger();
+    }
 }
 
 void MainWindow::setupToggleConnections()
@@ -1631,7 +1693,9 @@ void MainWindow::setupShortcutController()
             testAction_,
             updateSubscriptionsAction_,
             updateCurrentSubscriptionShortcutAction_,
-            shortcutsAction_},
+            shortcutsAction_,
+            proxyToggleAction_,
+            tunToggleAction_},
         {
             [this]() { triggerCurrentSubscriptionUpdate(); },
             [this]() { requestExit(); }},
@@ -1946,6 +2010,7 @@ void MainWindow::syncStatusBarController()
         composedWarning,
         listenSummary_,
         backgroundTaskRunning_,
+        backgroundTaskCancellable_,
         backgroundTaskDescription_,
         appVersionStatusText_,
         appUpdateStatusText_,

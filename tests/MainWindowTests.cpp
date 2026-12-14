@@ -157,6 +157,10 @@ private slots:
     void runtimeStatusLabelsRemainVisibleInStatusBar();
     void serverSelectionDoesNotShowTransientStatusMessage();
     void longBackgroundTaskStatusUsesThreeDotsAndTooltip();
+    void backgroundTaskCancelButtonOnlyShowsForCancellableTasks();
+    void trayProxyToggleTextAndEnablementFollowProxyState();
+    void disabledActionsNameTheirBlockerInTooltips();
+    void menusThatCarryDisabledReasonsShowActionTooltips();
     void requestExitShowsConfirmationEvenWhenHideToTrayIsEnabled();
     void requestExitConfirmationUsesMainWindowAsParentWhenHidden();
     void statusLabelsUseThemePropertiesInsteadOfInlineStyleSheets();
@@ -3711,6 +3715,170 @@ void MainWindowTests::longBackgroundTaskStatusUsesThreeDotsAndTooltip()
     QVERIFY(backgroundTaskStatusLabel->text().endsWith(QStringLiteral("...")));
     QVERIFY(backgroundTaskStatusLabel->text().size() < expectedFullText.size());
     QCOMPARE(backgroundTaskStatusLabel->toolTip(), expectedFullText);
+}
+
+void MainWindowTests::backgroundTaskCancelButtonOnlyShowsForCancellableTasks()
+{
+    MainWindow window;
+    window.setConfig(Config());
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* cancelButton = window.findChild<QToolButton*>(QStringLiteral("backgroundTaskCancelButton"));
+    QVERIFY(cancelButton != nullptr);
+    QVERIFY(!cancelButton->isVisible());
+
+    QSignalSpy cancelSpy(&window, &MainWindow::cancelBackgroundTaskRequested);
+    window.setBackgroundTaskRunning(true);
+    window.setBackgroundTaskDescription(QStringLiteral("Updating core"));
+    QCoreApplication::processEvents();
+    QVERIFY(!cancelButton->isVisible());
+
+    window.setBackgroundTaskCancellable(true);
+    window.setBackgroundTaskDescription(QStringLiteral("Updating subscriptions"));
+    QCoreApplication::processEvents();
+    QVERIFY(cancelButton->isVisible());
+    cancelButton->click();
+    QCOMPARE(cancelSpy.count(), 1);
+
+    window.setBackgroundTaskRunning(false);
+    QCoreApplication::processEvents();
+    QVERIFY(!cancelButton->isVisible());
+}
+
+void MainWindowTests::trayProxyToggleTextAndEnablementFollowProxyState()
+{
+    QCOMPARE(TrayMenuSupport::proxyToggleActionText(ProxyUiState::Idle),
+             QStringLiteral("Start Proxy"));
+    QVERIFY(TrayMenuSupport::proxyToggleActionEnabled(ProxyUiState::Idle));
+    QCOMPARE(TrayMenuSupport::proxyToggleActionText(ProxyUiState::Active),
+             QStringLiteral("Stop Proxy"));
+    QVERIFY(TrayMenuSupport::proxyToggleActionEnabled(ProxyUiState::Active));
+    // Inconsistent stops, exactly like the toolbar toggle; a transition disables.
+    QCOMPARE(TrayMenuSupport::proxyToggleActionText(ProxyUiState::Inconsistent),
+             QStringLiteral("Stop Proxy"));
+    QVERIFY(TrayMenuSupport::proxyToggleActionEnabled(ProxyUiState::Inconsistent));
+    QVERIFY(!TrayMenuSupport::proxyToggleActionEnabled(ProxyUiState::Transitioning));
+
+    // The tray item routes through the toolbar toggle path, so triggering it from
+    // Idle with an active server asks for the proxy to start.
+    MainWindow window;
+    window.setConfig(createServerSelectionConfig());
+    window.setExistingCoreTypes({CoreType::SingBox});
+    QCoreApplication::processEvents();
+    QSignalSpy enableSpy(&window, SIGNAL(enableSystemProxyRequested()));
+    QVERIFY(enableSpy.isValid());
+    window.triggerProxyToggle();
+    QCOMPARE(enableSpy.count(), 1);
+}
+
+void MainWindowTests::disabledActionsNameTheirBlockerInTooltips()
+{
+    MainWindow window;
+    window.setConfig(createServerSelectionConfig());
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* updateAction = window.findChild<QAction*>(QStringLiteral("updateSubscriptionsAction"));
+    auto* testAction = window.findChild<QAction*>(QStringLiteral("testAction"));
+    QVERIFY(updateAction != nullptr);
+    QVERIFY(testAction != nullptr);
+    QVERIFY(updateAction->isEnabled());
+    const QString updateDefaultToolTip = updateAction->toolTip();
+
+    window.setBackgroundTaskDescription(QStringLiteral("Updating subscriptions"));
+    window.setBackgroundTaskRunning(true);
+    QCoreApplication::processEvents();
+
+    QVERIFY(!updateAction->isEnabled());
+    QVERIFY2(updateAction->toolTip().contains(QStringLiteral("Updating subscriptions")),
+             qPrintable(updateAction->toolTip()));
+    if (!testAction->isEnabled()) {
+        QVERIFY2(testAction->toolTip().contains(QStringLiteral("Updating subscriptions"))
+                     || testAction->toolTip().contains(QStringLiteral("Select a server")),
+                 qPrintable(testAction->toolTip()));
+    }
+
+    window.setBackgroundTaskRunning(false);
+    QCoreApplication::processEvents();
+    QVERIFY(updateAction->isEnabled());
+    QCOMPARE(updateAction->toolTip(), updateDefaultToolTip);
+
+    // Selection-dependent actions explain themselves with no selection.
+    MainWindow emptyWindow;
+    emptyWindow.setConfig(Config());
+    emptyWindow.show();
+    QCoreApplication::processEvents();
+    auto* emptyTestAction = emptyWindow.findChild<QAction*>(QStringLiteral("testAction"));
+    auto* emptyMoveAction = emptyWindow.findChild<QAction*>(QStringLiteral("moveServerUpAction"));
+    auto* emptyTunAction =
+        emptyWindow.findChild<QAction*>(QStringLiteral("setDefaultServerWithTunAction"));
+    QVERIFY(emptyTestAction != nullptr);
+    QVERIFY(emptyMoveAction != nullptr);
+    QVERIFY(emptyTunAction != nullptr);
+    QVERIFY(!emptyTestAction->isEnabled());
+    QCOMPARE(emptyTestAction->toolTip(), QStringLiteral("Select a server first."));
+    QCOMPARE(emptyMoveAction->toolTip(), QStringLiteral("Select a server first."));
+    QCOMPARE(emptyTunAction->toolTip(), QStringLiteral("Select exactly one server."));
+}
+
+// A tooltip on a menu action is not shown unless the menu says so: QMenu hides action tooltips by
+// default, so the disabled-reason tooltips above were set correctly and then never rendered in
+// the two places most of those actions live -- the server table's context menu and the Help menu.
+// The toolbar needs no switch (a disabled QToolButton still gets the tooltip event).
+void MainWindowTests::menusThatCarryDisabledReasonsShowActionTooltips()
+{
+    MainWindow window;
+    window.setConfig(createServerSelectionConfig());
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* helpMenu = window.findChild<QMenu*>(QStringLiteral("helpMenu"));
+    QVERIFY(helpMenu != nullptr);
+    // The Help menu holds the update entries BackgroundTaskActionsController manages.
+    QVERIFY(helpMenu->toolTipsVisible());
+    bool helpMenuCarriesManagedAction = false;
+    for (QAction* action : helpMenu->actions()) {
+        if (action != nullptr && action->objectName() == QStringLiteral("updateSubscriptionsAction")) {
+            helpMenuCarriesManagedAction = true;
+        }
+    }
+    QVERIFY(helpMenuCarriesManagedAction);
+
+    auto* serverView = window.findChild<QTableView*>(QStringLiteral("serverTableView"));
+    QVERIFY(serverView != nullptr);
+    const QModelIndex blank = serverView->model()->index(0, 0);
+    QVERIFY(blank.isValid());
+    selectServerRow(serverView, blank.row());
+    QCoreApplication::processEvents();
+    const QPoint menuPoint = serverView->visualRect(blank).center();
+
+    QMetaObject::invokeMethod(
+        &window,
+        "showServerContextMenu",
+        Qt::DirectConnection,
+        Q_ARG(QPoint, menuPoint));
+
+    // Identify the server context menu by an action only it carries, not by "a QMenu that is
+    // not the Help menu": earlier cases leave other popups (the location submenu, a tray menu)
+    // among the top-level widgets, and those carry no disabled-reason action.
+    QMenu* contextMenu = nullptr;
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+        auto* menu = qobject_cast<QMenu*>(widget);
+        if (menu == nullptr) {
+            continue;
+        }
+        for (QAction* action : menu->actions()) {
+            if (action != nullptr && action->objectName() == QStringLiteral("toggleServerFavoriteAction")) {
+                contextMenu = menu;
+            }
+        }
+    }
+    QVERIFY2(contextMenu != nullptr, "the server context menu did not open");
+    QVERIFY(contextMenu->toolTipsVisible());
+
+    contextMenu->close();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
 
 void MainWindowTests::requestExitShowsConfirmationEvenWhenHideToTrayIsEnabled()

@@ -6,7 +6,9 @@
 #include <QMouseEvent>
 #include <QPoint>
 #include <QSizePolicy>
+#include <QCoreApplication>
 #include <QStatusBar>
+#include <QToolButton>
 #include <QStyle>
 #include <QWidget>
 
@@ -25,25 +27,43 @@ StatusBarController::StatusBarController(
     QStatusBar* statusBar,
     std::function<void()> settingsRequested,
     std::function<void()> currentServerRequested,
-    std::function<void()> updateDownloadRequested)
+    std::function<void()> updateDownloadRequested,
+    std::function<void()> backgroundTaskCancelRequested)
     : owner_(owner)
     , settingsRequested_(std::move(settingsRequested))
     , currentServerRequested_(std::move(currentServerRequested))
     , updateDownloadRequested_(std::move(updateDownloadRequested))
+    , backgroundTaskCancelRequested_(std::move(backgroundTaskCancelRequested))
 {
     currentServerStatusLabel_ = new QLabel(owner);
     routingStatusLabel_ = new QLabel(owner);
     backgroundTaskStatusLabel_ = new QLabel(owner);
+    backgroundTaskCancelButton_ = new QToolButton(owner);
 
     currentServerStatusLabel_->setObjectName(QStringLiteral("currentServerStatusLabel"));
     routingStatusLabel_->setObjectName(QStringLiteral("routingStatusLabel"));
     backgroundTaskStatusLabel_->setObjectName(QStringLiteral("backgroundTaskStatusLabel"));
+    backgroundTaskCancelButton_->setObjectName(QStringLiteral("backgroundTaskCancelButton"));
+    backgroundTaskCancelButton_->setText(QCoreApplication::translate("MainWindow", "Cancel"));
+    backgroundTaskCancelButton_->setToolTip(
+        QCoreApplication::translate("MainWindow", "Cancel the current task"));
+    backgroundTaskCancelButton_->setVisible(false);
+    QObject::connect(
+        backgroundTaskCancelButton_,
+        &QToolButton::clicked,
+        backgroundTaskCancelButton_,
+        [cancelRequested = backgroundTaskCancelRequested_]() {
+            if (cancelRequested) {
+                cancelRequested();
+            }
+        });
 
     AppTheme::applyCompactFont({
         statusBar,
         currentServerStatusLabel_,
         routingStatusLabel_,
-        backgroundTaskStatusLabel_});
+        backgroundTaskStatusLabel_,
+        backgroundTaskCancelButton_});
 
     currentServerStatusLabel_->setCursor(Qt::PointingHandCursor);
     currentServerStatusLabel_->setToolTip(QObject::tr("Click to show the current server."));
@@ -59,6 +79,7 @@ StatusBarController::StatusBarController(
     statusBar->addPermanentWidget(currentServerStatusLabel_);
     statusBar->addPermanentWidget(routingStatusLabel_);
     statusBar->addPermanentWidget(backgroundTaskStatusLabel_, 1);
+    statusBar->addPermanentWidget(backgroundTaskCancelButton_);
 
     updateStatusIndicators();
 }
@@ -69,6 +90,7 @@ void StatusBarController::refresh(
     const QString& currentServerWarning,
     const QString& listenSummary,
     bool backgroundTaskRunning,
+    bool backgroundTaskCancellable,
     const QString& backgroundTaskDescription,
     const QString& idleStatusText,
     const QString& updateAvailableText,
@@ -79,6 +101,7 @@ void StatusBarController::refresh(
     snapshot_.currentServerWarning = currentServerWarning;
     snapshot_.listenSummary = listenSummary;
     snapshot_.backgroundTaskRunning = backgroundTaskRunning;
+    snapshot_.backgroundTaskCancellable = backgroundTaskCancellable;
     snapshot_.backgroundTaskDescription = backgroundTaskDescription;
     snapshot_.idleStatusText = idleStatusText;
     snapshot_.updateAvailableText = updateAvailableText;
@@ -209,6 +232,10 @@ void StatusBarController::updateStatusIndicators()
 
     if (backgroundTaskStatusLabel_ != nullptr) {
         refreshBackgroundTaskStatusLabel(owner_ != nullptr && owner_->isVisible());
+    }
+    if (backgroundTaskCancelButton_ != nullptr) {
+        backgroundTaskCancelButton_->setVisible(
+            snapshot_.backgroundTaskRunning && snapshot_.backgroundTaskCancellable);
     }
 }
 

@@ -1,17 +1,20 @@
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <memory>
 
 #include <QHash>
 #include <QList>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 
 #include "appcore/BackgroundTaskCoordinator.h"
 #include "common/OperationResult.h"
 #include "domain/models/Config.h"
+#include "services/SubscriptionUpdateService.h"
 
 class QThread;
 
@@ -95,8 +98,24 @@ public:
     // when the button was pressed addresses a different subscription by the time the list is saved.
     void updateSelected(const QStringList& subscriptionIds);
     void updateByIds(const QStringList& subscriptionIds, bool useProxy, const QString& startupMessage);
+    // Cooperative cancel of the active subscription task. The background-task
+    // token is deliberately kept: the worker still posts its completion, so a
+    // user cancel reports its result (and reloads any subscriptions already
+    // saved) instead of vanishing. Proxy startup additionally invalidates the
+    // token through BackgroundTaskCoordinator::cancelActive() after calling
+    // this, because startup needs the slot back immediately.
+    void cancelActiveUpdate(
+        SubscriptionUpdateService::CancellationReason reason =
+            SubscriptionUpdateService::CancellationReason::User);
 
 private:
+    using CancellationReasonState = std::shared_ptr<std::atomic<int>>;
+    CancellationReasonState makeCancellationReasonState();
+    void registerActiveWorker(
+        QThread* thread,
+        const BackgroundTaskCoordinator::Token& token,
+        const CancellationReasonState& reasonState);
+    void clearActiveWorker(const BackgroundTaskCoordinator::Token& token);
     BackgroundTaskCoordinator::Token beginSubscriptionTask(bool reportAlreadyRunning);
     void finishOnUiThread(
         const BackgroundTaskCoordinator::Token& token,
@@ -111,4 +130,7 @@ private:
     UiCallbacks uiCallbacks_;
     ThreadCallbacks threadCallbacks_;
     WorkflowCallbacks workflowCallbacks_;
+    QPointer<QThread> activeWorkerThread_;
+    BackgroundTaskCoordinator::Token activeToken_;
+    CancellationReasonState activeCancellationReason_;
 };

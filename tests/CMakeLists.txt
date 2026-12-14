@@ -1096,6 +1096,7 @@ set(SONGBIRD_SUBSCRIPTION_IMPORT_FAILURE_TEST_SOURCES
     SubscriptionImportFailureTests.cpp
     ../src/app/SubscriptionImportFailure.h
     ../src/app/SubscriptionImportFailure.cpp
+    ../src/subscription/SubscriptionUrlImportService.cpp
 )
 
 songbird_add_qt_test(songbird_subscription_import_failure_tests subscription-import-failure
@@ -1435,6 +1436,24 @@ songbird_add_qt_test(songbird_subscription_update_service_tests subscription-upd
         Qt${QT_VERSION_MAJOR}::Network
 )
 
+set(SONGBIRD_SUBSCRIPTION_WORKFLOW_COORDINATOR_TEST_SOURCES
+    SubscriptionWorkflowCoordinatorTests.cpp
+    ../src/app/SubscriptionWorkflowCoordinator.h
+    ../src/app/SubscriptionWorkflowCoordinator.cpp
+    ../src/app/SubscriptionImportFailure.h
+    ../src/app/SubscriptionImportFailure.cpp
+    ../src/subscription/SubscriptionUrlImportService.cpp
+)
+
+songbird_add_qt_test(songbird_subscription_workflow_coordinator_tests subscription-workflow-coordinator
+    SOURCES
+        ${SONGBIRD_SUBSCRIPTION_WORKFLOW_COORDINATOR_TEST_SOURCES}
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+        Qt${QT_VERSION_MAJOR}::Widgets
+        Qt${QT_VERSION_MAJOR}::Network
+)
+
 set(SONGBIRD_SUBSCRIPTION_URL_IMPORT_SERVICE_TEST_SOURCES
     SubscriptionUrlImportServiceTests.cpp
     ../src/subscription/SubscriptionUrlImportService.h
@@ -1653,6 +1672,9 @@ set(SONGBIRD_APP_UPDATE_CHECK_COORDINATOR_TEST_SOURCES
     ../src/app/AppUpdateCheckCoordinator.cpp
     ../src/app/AppUpdateCheckPresentation.h
     ../src/app/AppUpdateCheckPresentation.cpp
+    ../src/app/AppUpdateInstallOutcome.h
+    ../src/app/AppUpdateInstallOutcome.cpp
+    ../src/services/CoreUpdateVersion.h
     ../src/services/AppUpdateService.h
     ../src/services/AppUpdateService.cpp
     ../src/services/AppUpdateReleaseMetadata.h

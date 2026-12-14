@@ -48,6 +48,9 @@ signals:
     void defaultServerRequested(const QString& indexId);
     void routingRequested(const QString& routingModeId);
     void autoRunToggled(bool enabled);
+    // The tray start/stop item; the composition root routes it to the same
+    // MainWindow toggle path as the toolbar button.
+    void proxyToggleRequested();
     void quitRequested();
 
 public slots:
@@ -66,6 +69,7 @@ private:
     QPointer<QAction> currentServerAction_;
     QPointer<QMenu> serversMenu_;
     QPointer<QMenu> routingsMenu_;
+    QPointer<QAction> proxyToggleAction_;
     QPointer<QAction> autoRunAction_;
     QPointer<QAction> quitAction_;
     QString currentServerName_;

@@ -3,6 +3,7 @@
 #include "app/UiThreadInvocation.h"
 #include "appcore/FunctionRuntimeAdapters.h"
 #include "app/AutoSwitchCoordinator.h"
+#include "app/AppUpdateInstallOutcome.h"
 #include "app/AppUpdateInstallService.h"
 #include "app/AppUpdateCheckCoordinator.h"
 #include "app/ApplicationRestartCoordinator.h"
@@ -48,6 +49,7 @@
 
 #include "appcore/LocationCatalog.h"
 #include <QDesktopServices>
+#include <QFile>
 #include <QFileInfo>
 #include <QDir>
 #include <QGuiApplication>
@@ -210,6 +212,10 @@ AppBootstrap::AppBootstrap(
 AppBootstrap::~AppBootstrap()
 {
     shuttingDown_.store(true);
+    if (objects_->subscriptionWorkflowCoordinator != nullptr) {
+        objects_->subscriptionWorkflowCoordinator->cancelActiveUpdate(
+            SubscriptionUpdateService::CancellationReason::Shutdown);
+    }
     lifetimeGuard_.reset();
     if (objects_->backgroundThreadTracker != nullptr
         && !objects_->backgroundThreadTracker->waitForAll()) {
@@ -259,6 +265,7 @@ bool AppBootstrap::run()
     sequencer.addStep(QStringLiteral("backup-config"), [this]() { autoBackupCurrentConfig(); });
     sequencer.addStep(QStringLiteral("adopt-managed-system-proxy"), [this]() { adoptManagedSystemProxyOnStartup(); });
     sequencer.addStep(QStringLiteral("present-main-window"), [this]() { presentMainWindowOnStartup(); });
+    sequencer.addStep(QStringLiteral("report-pending-app-update"), [this]() { reportPendingAppUpdateOutcome(); });
     sequencer.addStep(QStringLiteral("offer-core-download-on-startup"), [this]() { offerCoreDownloadOnStartup(); });
     sequencer.addStep(QStringLiteral("schedule-app-update-checks"), [this]() { scheduleAppUpdateChecks(); });
     sequencer.addStep(QStringLiteral("schedule-subscription-auto-update"), [this]() { scheduleSubscriptionAutoUpdate(); });
@@ -337,6 +344,68 @@ void AppBootstrap::presentMainWindowOnStartup()
     }
 
     uiReady_ = true;
+}
+
+void AppBootstrap::reportPendingAppUpdateOutcome()
+{
+    const QString pendingVersion = config_.ui().pendingAppUpdateVersion;
+    if (pendingVersion.trimmed().isEmpty() || shuttingDown_.load()) {
+        return;
+    }
+
+    const QString logPath = QDir(AppPaths::applicationDirectory())
+                                .filePath(QStringLiteral("updates/update-songbird.log"));
+    QString installLogText;
+    QFile logFile(logPath);
+    if (logFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        installLogText = QString::fromUtf8(logFile.readAll());
+    }
+
+    const AppUpdateInstallOutcome::Result outcome = AppUpdateInstallOutcome::evaluate(
+        QCoreApplication::applicationVersion(),
+        pendingVersion,
+        config_.ui().pendingAppUpdateStartedAtMs,
+        installLogText,
+        QDateTime::currentMSecsSinceEpoch());
+
+    switch (outcome.status) {
+    case AppUpdateInstallOutcome::Status::None:
+        return;
+    case AppUpdateInstallOutcome::Status::Pending:
+        // The install script may still be working (it waits for the old process, and
+        // this start may be the user relaunching the old executable by hand). Ask again
+        // shortly instead of announcing a failure that may not have happened.
+        QTimer::singleShot(30000, objects_->mainWindow.get(), [this]() {
+            reportPendingAppUpdateOutcome();
+        });
+        return;
+    case AppUpdateInstallOutcome::Status::Applied:
+    case AppUpdateInstallOutcome::Status::Failed:
+        break;
+    }
+
+    // Clear and persist before reporting: the report is once-only even if the tray is
+    // unavailable, and a crash after this point must not re-report on the next start.
+    config_.ui().pendingAppUpdateVersion.clear();
+    config_.ui().pendingAppUpdateStartedAtMs = 0;
+    persistUiState();
+
+    if (outcome.status != AppUpdateInstallOutcome::Status::Failed) {
+        return;
+    }
+
+    const QString message = outcome.failureDetail.isEmpty()
+        ? QCoreApplication::translate(
+              "AppBootstrap",
+              "The update to SongBird %1 did not complete. See updates/update-songbird.log for details.")
+              .arg(pendingVersion)
+        : QCoreApplication::translate("AppBootstrap", "The update to SongBird %1 failed: %2")
+              .arg(pendingVersion, outcome.failureDetail);
+    appendResult(OperationResult::fail(message));
+    if (objects_->userFeedback != nullptr) {
+        objects_->userFeedback->showTrayMessage(
+            QCoreApplication::translate("AppBootstrap", "Update Failed"), message, true, 15000);
+    }
 }
 
 void AppBootstrap::scheduleAppUpdateChecks()
@@ -994,6 +1063,30 @@ void AppBootstrap::cleanupCoreProcessesUsingConfiguredPorts()
     }
 }
 
+void AppBootstrap::cancelActiveBackgroundTask()
+{
+    if (objects_->backgroundTasks == nullptr) {
+        return;
+    }
+    switch (objects_->backgroundTasks->active()) {
+    case BackgroundTaskCoordinator::Kind::SpeedTest:
+        if (objects_->speedTestCoordinator != nullptr) {
+            objects_->speedTestCoordinator->cancelActiveSpeedTest();
+        }
+        break;
+    case BackgroundTaskCoordinator::Kind::SubscriptionUpdate:
+        if (objects_->subscriptionWorkflowCoordinator != nullptr) {
+            objects_->subscriptionWorkflowCoordinator->cancelActiveUpdate();
+        }
+        break;
+    case BackgroundTaskCoordinator::Kind::None:
+    case BackgroundTaskCoordinator::Kind::AppUpdate:
+    case BackgroundTaskCoordinator::Kind::CoreUpdate:
+    case BackgroundTaskCoordinator::Kind::GeoUpdate:
+        break;
+    }
+}
+
 void AppBootstrap::cancelBackgroundTasksForProxyStartup()
 {
     const BackgroundTaskCoordinator::Kind activeKind = objects_->backgroundTasks == nullptr
@@ -1005,9 +1098,20 @@ void AppBootstrap::cancelBackgroundTasksForProxyStartup()
         objects_->speedTestCoordinator->cancelActiveSpeedTest();
     }
 
-    if (activeKind == BackgroundTaskCoordinator::Kind::SubscriptionUpdate
-        && objects_->mainWindow != nullptr) {
-        objects_->mainWindow->setSubscriptionUpdateRunning(false);
+    if (activeKind == BackgroundTaskCoordinator::Kind::SubscriptionUpdate) {
+        // Start is the user's explicit intent, so the update yields without a
+        // confirmation -- but not silently: this line is the record of why
+        // the update stopped, and the worker's own result names the same
+        // reason if it is ever surfaced.
+        appendResult(OperationResult::cancel(QCoreApplication::translate(
+            "AppBootstrap", "Cancelling the subscription update to start the proxy.")));
+        if (objects_->subscriptionWorkflowCoordinator != nullptr) {
+            objects_->subscriptionWorkflowCoordinator->cancelActiveUpdate(
+                SubscriptionUpdateService::CancellationReason::Startup);
+        }
+        if (objects_->mainWindow != nullptr) {
+            objects_->mainWindow->setSubscriptionUpdateRunning(false);
+        }
     }
 
     if (objects_->backgroundThreadTracker != nullptr) {
@@ -1336,10 +1440,12 @@ void AppBootstrap::promptRestartForLanguageChange()
     }
 }
 
-bool AppBootstrap::promptRestartForDownloadedAppUpdate(const QString& newExecutablePath, QWidget* parent)
+bool AppBootstrap::promptRestartForDownloadedAppUpdate(
+    const QString& newExecutablePath, const QString& version, QWidget* parent)
 {
     return objects_->applicationRestartCoordinator != nullptr
-        && objects_->applicationRestartCoordinator->promptRestartForDownloadedAppUpdate(newExecutablePath, parent);
+        && objects_->applicationRestartCoordinator->promptRestartForDownloadedAppUpdate(
+               newExecutablePath, version, parent);
 }
 
 bool AppBootstrap::promptOpenDownloadedAppUpdatePackage(const QString& packagePath, QWidget* parent)

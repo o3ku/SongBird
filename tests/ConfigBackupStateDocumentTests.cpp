@@ -111,6 +111,8 @@ void ConfigBackupStateDocumentTests::mergeStateIntoPrimaryCopiesUiAndMatchingSer
     stateUi.insert(QStringLiteral("mainGroupByLocation"), true);
     stateUi.insert(QStringLiteral("mainProxyEnabled"), true);
     stateUi.insert(QStringLiteral("activeLocationGroupId"), QStringLiteral("JP"));
+    stateUi.insert(QStringLiteral("pendingAppUpdateVersion"), QStringLiteral("v9.9.9"));
+    stateUi.insert(QStringLiteral("pendingAppUpdateStartedAtMs"), 123456789);
 
     QJsonObject serverState;
     serverState.insert(QStringLiteral("indexId"), QStringLiteral("server-b"));
@@ -134,6 +136,8 @@ void ConfigBackupStateDocumentTests::mergeStateIntoPrimaryCopiesUiAndMatchingSer
     // configuration: they never enter a backup, so a restore elsewhere cannot import them.
     QVERIFY(!mergedUi.contains(QStringLiteral("mainProxyEnabled")));
     QVERIFY(!mergedUi.contains(QStringLiteral("activeLocationGroupId")));
+    QVERIFY(!mergedUi.contains(QStringLiteral("pendingAppUpdateVersion")));
+    QVERIFY(!mergedUi.contains(QStringLiteral("pendingAppUpdateStartedAtMs")));
     QVERIFY(!primaryRoot.contains(QStringLiteral("systemProxySnapshot")));
 
     const QJsonArray mergedServers = primaryRoot.value(QStringLiteral("servers")).toArray();
@@ -153,6 +157,8 @@ void ConfigBackupStateDocumentTests::extractStateFromMergedRootRemovesStateOnlyF
     ui.insert(QStringLiteral("mainLocationX"), 12);
     ui.insert(QStringLiteral("mainProxyEnabled"), true);
     ui.insert(QStringLiteral("activeLocationGroupId"), QStringLiteral("JP"));
+    ui.insert(QStringLiteral("pendingAppUpdateVersion"), QStringLiteral("v9.9.9"));
+    ui.insert(QStringLiteral("pendingAppUpdateStartedAtMs"), 123456789);
     ui.insert(QStringLiteral("mainColumnWidths"), mainColumnWidths);
 
     QJsonObject server;
@@ -291,6 +297,8 @@ void ConfigBackupStateDocumentTests::preserveMachineLocalStateKeepsCurrentSnapsh
     QJsonObject currentUi;
     currentUi.insert(QStringLiteral("mainProxyEnabled"), true);
     currentUi.insert(QStringLiteral("activeLocationGroupId"), QStringLiteral("JP"));
+    currentUi.insert(QStringLiteral("pendingAppUpdateVersion"), QStringLiteral("v9.9.9"));
+    currentUi.insert(QStringLiteral("pendingAppUpdateStartedAtMs"), 123456789);
     currentUi.insert(QStringLiteral("mainGroupByLocation"), false);
     QJsonObject snapshot;
     snapshot.insert(QStringLiteral("enabled"), true);
@@ -305,6 +313,9 @@ void ConfigBackupStateDocumentTests::preserveMachineLocalStateKeepsCurrentSnapsh
     const QJsonObject ui = restoredStateRoot.value(QStringLiteral("ui")).toObject();
     QCOMPARE(ui.value(QStringLiteral("mainProxyEnabled")).toBool(), true);
     QCOMPARE(ui.value(QStringLiteral("activeLocationGroupId")).toString(), QStringLiteral("JP"));
+    QCOMPARE(ui.value(QStringLiteral("pendingAppUpdateVersion")).toString(),
+             QStringLiteral("v9.9.9"));
+    QCOMPARE(ui.value(QStringLiteral("pendingAppUpdateStartedAtMs")).toInt(), 123456789);
     // Portable preferences come from the backup, not from the current machine.
     QCOMPARE(ui.value(QStringLiteral("mainGroupByLocation")).toBool(), true);
 

@@ -53,6 +53,10 @@ bool TrayController::initialize()
     currentServerAction_->setObjectName(QStringLiteral("trayCurrentServerAction"));
     currentServerAction_->setEnabled(false);
     trayMenu_->addSeparator();
+    proxyToggleAction_ = trayMenu_->addAction(TrayMenuSupport::proxyToggleActionText(proxyUiState_));
+    proxyToggleAction_->setObjectName(QStringLiteral("trayProxyToggleAction"));
+    proxyToggleAction_->setEnabled(TrayMenuSupport::proxyToggleActionEnabled(proxyUiState_));
+    trayMenu_->addSeparator();
     serversMenu_ = trayMenu_->addMenu(trayText("Switch Server"));
     serversMenu_->setObjectName(QStringLiteral("trayServersMenu"));
     routingsMenu_ = trayMenu_->addMenu(trayText("Switch Routing"));
@@ -68,6 +72,7 @@ bool TrayController::initialize()
 
     trayIcon_->setContextMenu(trayMenu_);
 
+    connect(proxyToggleAction_, &QAction::triggered, this, &TrayController::proxyToggleRequested);
     connect(quitAction_, &QAction::triggered, this, &TrayController::quitRequested);
     connect(autoRunAction_, &QAction::toggled, this, &TrayController::autoRunToggled);
     connect(trayMenu_, &QMenu::aboutToShow, this, &TrayController::updateMenuText);
@@ -283,6 +288,11 @@ void TrayController::updateMenuText()
     if (currentServerAction_ != nullptr) {
         currentServerAction_->setText(TrayMenuSupport::currentServerActionText(trayMenu_, currentServerName_));
         currentServerAction_->setToolTip(TrayMenuSupport::currentServerActionToolTip(trayMenu_, currentServerName_));
+    }
+
+    if (proxyToggleAction_ != nullptr) {
+        proxyToggleAction_->setText(TrayMenuSupport::proxyToggleActionText(proxyUiState_));
+        proxyToggleAction_->setEnabled(TrayMenuSupport::proxyToggleActionEnabled(proxyUiState_));
     }
 
     if (serversMenu_ != nullptr) {

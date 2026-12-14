@@ -654,6 +654,18 @@ Restart SongBird now and apply the update automatically?</source>
         <translation>更新失败</translation>
     </message>
     <message>
+        <source>Automatic update check failed: %1</source>
+        <translation>自动检查更新失败：%1</translation>
+    </message>
+    <message>
+        <source>The update to SongBird %1 failed: %2</source>
+        <translation>更新到 SongBird %1 失败：%2</translation>
+    </message>
+    <message>
+        <source>The update to SongBird %1 did not complete. See updates/update-songbird.log for details.</source>
+        <translation>更新到 SongBird %1 未完成。详情见 updates/update-songbird.log。</translation>
+    </message>
+    <message>
         <source>Check for Updates</source>
         <translation>检查更新</translation>
     </message>
@@ -1018,6 +1030,14 @@ Open the package now? It will mount in Finder — drag SongBird to Applications 
     <message>
         <source>Starting the check...</source>
         <translation>正在开始检查……</translation>
+    </message>
+    <message>
+        <source>Cancelling the subscription update to start the proxy.</source>
+        <translation>正在取消订阅更新以启动代理。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled.</source>
+        <translation>订阅导入已取消。</translation>
     </message>
 </context>
 <context>
@@ -2451,6 +2471,30 @@ The running core will be stopped before installation if needed.</source>
     <message>
         <source>Network Check</source>
         <translation>网络检查</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Cancel the current task</source>
+        <translation>取消当前任务</translation>
+    </message>
+    <message>
+        <source>Unavailable while another background task is running.</source>
+        <translation>另一个后台任务运行期间不可用。</translation>
+    </message>
+    <message>
+        <source>Unavailable while %1 is running.</source>
+        <translation>%1 运行期间不可用。</translation>
+    </message>
+    <message>
+        <source>Unavailable while the proxy is starting.</source>
+        <translation>代理启动期间不可用。</translation>
+    </message>
+    <message>
+        <source>Unavailable while the proxy state is inconsistent.</source>
+        <translation>代理状态不一致期间不可用。</translation>
     </message>
 </context>
 <context>
@@ -4040,6 +4084,46 @@ This setting still controls the fallback when the whole group fails.</source>
         <source>No supported share URL or subscription payload was detected.</source>
         <translation>未检测到受支持的分享链接或订阅内容。</translation>
     </message>
+    <message>
+        <source>%1 update cancelled by user.</source>
+        <translation>%1 更新已由用户取消。</translation>
+    </message>
+    <message>
+        <source>%1 update cancelled to start the proxy.</source>
+        <translation>%1 更新已取消，以启动代理。</translation>
+    </message>
+    <message>
+        <source>%1 update cancelled by shutdown.</source>
+        <translation>%1 更新已因退出而取消。</translation>
+    </message>
+    <message>
+        <source>Subscription download cancelled by user.</source>
+        <translation>订阅下载已由用户取消。</translation>
+    </message>
+    <message>
+        <source>Subscription download cancelled to start the proxy.</source>
+        <translation>订阅下载已取消，以启动代理。</translation>
+    </message>
+    <message>
+        <source>Subscription download cancelled by shutdown.</source>
+        <translation>订阅下载已因退出而取消。</translation>
+    </message>
+    <message>
+        <source>Subscription update cancelled by user.</source>
+        <translation>订阅更新已由用户取消。</translation>
+    </message>
+    <message>
+        <source>Subscription update cancelled to start the proxy.</source>
+        <translation>订阅更新已取消，以启动代理。</translation>
+    </message>
+    <message>
+        <source>Subscription update cancelled by shutdown.</source>
+        <translation>订阅更新已因退出而取消。</translation>
+    </message>
+    <message>
+        <source>Subscription update cancelled.</source>
+        <translation>订阅更新已取消。</translation>
+    </message>
 </context>
 <context>
     <name>SubscriptionUpdateTime</name>
@@ -4152,6 +4236,18 @@ This setting still controls the fallback when the whole group fails.</source>
     <message>
         <source>Quit</source>
         <translation>退出</translation>
+    </message>
+    <message>
+        <source>Start Proxy</source>
+        <translation>启动代理</translation>
+    </message>
+    <message>
+        <source>Stop Proxy</source>
+        <translation>停止代理</translation>
+    </message>
+    <message>
+        <source>Starting...</source>
+        <translation>启动中...</translation>
     </message>
     <message>
         <source>No servers</source>
@@ -4468,6 +4564,25 @@ Fix the reason above, then import again. The log panel below has the full report
     </message>
 </context>
 <context>
+    <name>ServerActionsController</name>
+    <message>
+        <source>Select a server first.</source>
+        <translation>请先选择服务器。</translation>
+    </message>
+    <message>
+        <source>Select exactly one server.</source>
+        <translation>请选择恰好一台服务器。</translation>
+    </message>
+    <message>
+        <source>The selected servers have no shareable form.</source>
+        <translation>所选服务器没有可分享的形式。</translation>
+    </message>
+    <message>
+        <source>Add another server to reorder.</source>
+        <translation>再添加一台服务器后才能排序。</translation>
+    </message>
+</context>
+<context>
     <name>ShortcutsCheatSheetDialog</name>
     <message>
         <source>Action</source>
@@ -4476,6 +4591,10 @@ Fix the reason above, then import again. The log panel below has the full report
     <message>
         <source>Alt+1 .. Alt+9</source>
         <translation>Alt+1 .. Alt+9</translation>
+    </message>
+    <message>
+        <source>Alt+P</source>
+        <translation>Alt+P</translation>
     </message>
     <message>
         <source>Alt+T</source>
@@ -4508,6 +4627,10 @@ Fix the reason above, then import again. The log panel below has the full report
     <message>
         <source>Ctrl+R</source>
         <translation>Ctrl+R</translation>
+    </message>
+    <message>
+        <source>Ctrl+Shift+T</source>
+        <translation>Ctrl+Shift+T</translation>
     </message>
     <message>
         <source>Ctrl+Shift+R</source>
@@ -4582,8 +4705,16 @@ Fix the reason above, then import again. The log panel below has the full report
         <translation>主窗口中可用的快捷键。</translation>
     </message>
     <message>
+        <source>Start or stop the proxy</source>
+        <translation>启动或停止代理</translation>
+    </message>
+    <message>
         <source>Speed test the selected servers</source>
         <translation>对所选服务器测速</translation>
+    </message>
+    <message>
+        <source>Toggle TUN mode</source>
+        <translation>切换 TUN 模式</translation>
     </message>
     <message>
         <source>Switch to subscription tab 1-9</source>

@@ -113,6 +113,12 @@ void AppUpdateCheckCoordinator::checkAppUpdates(bool manual)
             if (!result.success) {
                 if (manual) {
                     self->deps_.feedback->showOperationMessage(title, result, messageParent);
+                } else {
+                    // No dialog or tray noise for a check nobody asked for -- but not
+                    // silence either: the log line is how a user who never sees an
+                    // update prompt finds out the checks have been failing.
+                    self->deps_.feedback->appendLog(QCoreApplication::translate(
+                        "AppBootstrap", "Automatic update check failed: %1").arg(result.message));
                 }
                 return;
             }
@@ -192,7 +198,8 @@ void AppUpdateCheckCoordinator::downloadAppUpdate(const AppUpdateCheckResult& up
 
     QPointer<QObject> uiContext(deps_.feedback->uiContext());
     QPointer<AppUpdateCheckCoordinator> self(this);
-    runInBackground([self, downloadResult, updateDirectory, title, dialogParent, token, uiContext]() {
+    const QString latestVersion = updateResult.latestVersion;
+    runInBackground([self, downloadResult, updateDirectory, title, dialogParent, token, uiContext, latestVersion]() {
         OperationResult result;
         QString savedPath;
         if (self.isNull()) {
@@ -209,7 +216,7 @@ void AppUpdateCheckCoordinator::downloadAppUpdate(const AppUpdateCheckResult& up
         QObject* target = uiContext.isNull()
             ? static_cast<QObject*>(QCoreApplication::instance())
             : uiContext.data();
-        self->invokeOnUiThread(target, [self, result, savedPath, title, dialogParent, token]() {
+        self->invokeOnUiThread(target, [self, result, savedPath, title, dialogParent, token, latestVersion]() {
             if (self.isNull() || self->deps_.backgroundTasks == nullptr) {
                 return;
             }
@@ -230,7 +237,8 @@ void AppUpdateCheckCoordinator::downloadAppUpdate(const AppUpdateCheckResult& up
             }
 
             if (savedPath.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive)) {
-                self->deps_.feedback->promptRestartForDownloadedAppUpdate(savedPath, messageParent);
+                self->deps_.feedback->promptRestartForDownloadedAppUpdate(
+                    savedPath, latestVersion, messageParent);
                 return;
             }
 

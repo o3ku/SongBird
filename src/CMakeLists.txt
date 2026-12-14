@@ -399,6 +399,8 @@ set(SONGBIRD_SOURCES
     app/AppUpdateCheckPresentation.cpp
     app/AppUpdateInstallService.h
     app/AppUpdateInstallService.cpp
+    app/AppUpdateInstallOutcome.h
+    app/AppUpdateInstallOutcome.cpp
     app/ApplicationRestartCoordinator.h
     app/ApplicationRestartCoordinator.cpp
     app/ConfigPathResolver.h

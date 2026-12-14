@@ -158,6 +158,7 @@ QString BackgroundTaskCoordinator::describe(Kind kind) const
 
 void BackgroundTaskCoordinator::emitCurrent()
 {
+    emit activeKindChanged(activeKind_);
     emit runningChanged(activeKind_ != Kind::None);
     emit descriptionChanged(describe(activeKind_));
 }
