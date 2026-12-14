@@ -16,6 +16,10 @@ constexpr int kStunHeaderBytes = 20;
 // Short enough that the silent branches finish inside a test, long enough that a loopback answer
 // is never mistaken for a timeout on a loaded CI box.
 constexpr int kTestEndpointTimeoutMs = 400;
+// What the silence assertion allows the measured wait to fall short of the budget by: the probe's
+// timer is a precise one, so this covers the timer's millisecond rounding and the elapsed clock's
+// own truncation, not a coarse timer's 5% window (which on macOS was enough to fail a 1 ms slack).
+constexpr int kTimerSlackMs = 20;
 
 QByteArray stunBindingResponse(const QByteArray& request)
 {
@@ -239,7 +243,12 @@ void UdpRelayDiagnosisTests::probeReportsSilenceWhenNothingAnswers()
 
     QVERIFY(!result.answered);
     QVERIFY(!result.error.isEmpty());
-    QVERIFY(result.latencyMs >= kTestEndpointTimeoutMs - 1);
+    // The whole budget was spent before the verdict, give or take the timer's own granularity and
+    // the elapsed clock's rounding -- never the budget less a visible slice, which would mean the
+    // probe gave up early and called it a timeout.
+    QVERIFY2(result.latencyMs >= kTestEndpointTimeoutMs - kTimerSlackMs,
+        qPrintable(QStringLiteral("%1 ms against a %2 ms budget")
+                       .arg(result.latencyMs).arg(kTestEndpointTimeoutMs)));
 }
 
 void UdpRelayDiagnosisTests::coordinatorWarnsOnlyOnceEvenAfterANewSession()

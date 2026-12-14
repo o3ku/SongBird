@@ -23,11 +23,18 @@ Probes systemProbes()
     probes.connect = [](quint16 port, int timeoutMs) {
         QTcpSocket socket;
         socket.connectToHost(QHostAddress::LocalHost, port);
-        if (socket.waitForConnected(timeoutMs)) {
-            socket.disconnectFromHost();
-            return true;
+        if (!socket.waitForConnected(timeoutMs)) {
+            return false;
         }
-        return false;
+        // "Connected" is not the whole answer on the BSD stack. For a loopback connect that the
+        // kernel refused, Qt's waitForConnected() on macOS still returns true -- the refused
+        // socket comes back writable, the engine takes that for a connection, and the error only
+        // shows on the first write -- but getpeername() fails, so the peer address stays null. A
+        // real listener always yields a peer. Windows reports a refusal as a plain timeout inside
+        // waitForConnected(), so the check costs nothing there.
+        const bool hasPeer = !socket.peerAddress().isNull();
+        socket.disconnectFromHost();
+        return hasPeer;
     };
     probes.sleep = [](int ms) { QThread::msleep(static_cast<unsigned long>(ms)); };
     probes.elapsedMs = [timer]() { return timer->elapsed(); };

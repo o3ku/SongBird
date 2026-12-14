@@ -2,6 +2,7 @@
 
 #include <QHostAddress>
 #include <QTcpServer>
+#include <QTcpSocket>
 
 #include "appcore/CoreListenReadiness.h"
 #include "common/LocalPortConflictCheck.h"
@@ -115,6 +116,20 @@ void LocalPortConflictCheckTests::readinessSeesARealListenerQuickly()
     QVERIFY(CoreListenReadiness::waitUntilListening(server.serverPort(), 5000));
     QVERIFY2(timer.elapsed() < 1000, qPrintable(QString::number(timer.elapsed())));
 
+    // The positive control for the probe's connect half: a real listener has a peer. The BSD
+    // stack's answer to a refused loopback connect is a socket Qt reports as connected, with no
+    // peer and the refusal surfacing only on the first write -- so "connected" alone cannot be
+    // the verdict, on macOS or anywhere that behaves like it.
+    {
+        QTcpSocket toListener;
+        toListener.connectToHost(QHostAddress::LocalHost, server.serverPort());
+        QVERIFY(toListener.waitForConnected(1000));
+        QVERIFY(!toListener.peerAddress().isNull());
+    }
+
+    // And the refusal itself: the same port, once the listener is gone. Before the peer check
+    // this read as "listening" on macOS within the 300 ms, which made the startup readiness
+    // wait unable to tell a dead core from a live one wherever no listener table exists.
     const quint16 closedPort = server.serverPort();
     server.close();
     QVERIFY(!CoreListenReadiness::waitUntilListening(closedPort, 300));
