@@ -25,4 +25,11 @@ OperationResult writeJsonObject(const QString& path, const QJsonObject& root);
 void mergeStateIntoPrimary(QJsonObject& primaryRoot, const QJsonObject& stateRoot);
 QJsonObject extractStateFromMergedRoot(QJsonObject& primaryRoot);
 
+// Carries this machine's live-session state -- the captured system proxy snapshot and the
+// session ui keys -- from the current state document into the one a restore is about to
+// write. Backups never carry those fields (see the lists in the .cpp), and restore replaces
+// the state file wholesale, so without this a restore would destroy the snapshot teardown
+// needs and silently end the current session's resume state.
+void preserveMachineLocalState(QJsonObject& restoredStateRoot, const QJsonObject& currentStateRoot);
+
 } // namespace ConfigBackupStateDocument

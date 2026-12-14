@@ -95,6 +95,29 @@ bool primaryConfigLogicallyUnchanged(
     return storedRoot == plaintextRoot;
 }
 
+// Whether a backup file at least parses as a JSON object. restoreFromPath re-checks this
+// itself; the repository checks first so the corrupt primary is only preserved once a
+// backup is actually going to be attempted.
+bool backupFileParsesAsObject(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return false;
+    }
+    return QJsonDocument::fromJson(file.readAll()).isObject();
+}
+
+// Copies the corrupt primary aside before an automatic restore overwrites it, matching the
+// state file's ".corrupt-<uuid>" preservation in saveStateConfig. Returns the copy's path,
+// or empty when the copy could not be made -- in which case the caller must not overwrite
+// the primary at all: corrupt or not, it is still the only copy of whatever the user had.
+QString preserveCorruptPrimaryConfig(const QString& configPath)
+{
+    const QString preservedPath = configPath + QStringLiteral(".corrupt-")
+        + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    return QFile::copy(configPath, preservedPath) ? preservedPath : QString();
+}
+
 } // namespace
 
 JsonConfigRepository::JsonConfigRepository(QString configPath, QString stateDirectory)
@@ -121,6 +144,7 @@ Config JsonConfigRepository::load()
     secretMigrationPending_ = false;
     schemaTooNew_ = false;
     loadedSchemaVersion_ = -1;
+    preservedCorruptPrimaryPath_.clear();
     Config config = loadPrimaryConfig();
     if (!lastLoadError_.isEmpty()) {
         // The primary file is unreadable or unparseable: try the backups newest-first
@@ -139,10 +163,16 @@ Config JsonConfigRepository::load()
             // on disk, so it is kept instead of the primary's.
             return {};
         }
-        const QString restoreNote = QCoreApplication::translate(
-            "JsonConfigRepository",
-            "Configuration file was corrupt; restored from backup %1.")
-            .arg(QDir::toNativeSeparators(restoredBackup));
+        const QString restoreNote = preservedCorruptPrimaryPath_.isEmpty()
+            ? QCoreApplication::translate(
+                  "JsonConfigRepository",
+                  "Configuration file was corrupt; restored from backup %1.")
+                  .arg(QDir::toNativeSeparators(restoredBackup))
+            : QCoreApplication::translate(
+                  "JsonConfigRepository",
+                  "Configuration file was corrupt; restored from backup %1. The corrupt file was preserved as %2.")
+                  .arg(QDir::toNativeSeparators(restoredBackup),
+                       QDir::toNativeSeparators(preservedCorruptPrimaryPath_));
         lastLoadWarning_ = lastLoadWarning_.isEmpty()
             ? restoreNote
             : restoreNote + QLatin1Char(' ') + lastLoadWarning_;
@@ -349,6 +379,19 @@ QString JsonConfigRepository::restoreNewestUsableBackup()
 
     ConfigBackupService backupService(configPath_, stateDirectory_);
     for (const QFileInfo& backupFile : backupFiles) {
+        if (!backupFileParsesAsObject(backupFile.absoluteFilePath())) {
+            continue;
+        }
+        // Preserve the corrupt primary exactly once, just before the first restore attempt:
+        // preserving before knowing any backup is usable would leave a fresh copy on every
+        // start for as long as the primary stays corrupt with no usable backup. When the
+        // copy cannot be made the restore is abandoned instead of destroying the only copy.
+        if (preservedCorruptPrimaryPath_.isEmpty()) {
+            preservedCorruptPrimaryPath_ = preserveCorruptPrimaryConfig(configPath_);
+            if (preservedCorruptPrimaryPath_.isEmpty()) {
+                return {};
+            }
+        }
         if (backupService.restoreFromPath(backupFile.absoluteFilePath()).success) {
             return backupFile.absoluteFilePath();
         }
