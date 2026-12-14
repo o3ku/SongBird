@@ -135,6 +135,10 @@ UdpRelayProbe::UdpRelayProbe(QList<Endpoint> endpoints, QObject* parent)
     socket_ = new QUdpSocket(this);
     timeout_ = new QTimer(this);
     timeout_->setSingleShot(true);
+    // The deadline is reported as a measurement ("failed after N ms"), and the test reads it back
+    // against the budget. Qt's default coarse timer may fire up to 5% early, which on a 3 s budget
+    // is 150 ms the user is told the probe waited when it did not.
+    timeout_->setTimerType(Qt::PreciseTimer);
     connect(timeout_, &QTimer::timeout, this, [this]() {
         // One endpoint did not answer. Walk the list rather than declaring the node broken: the
         // next server might be the one on a network the previous one is blocked from.

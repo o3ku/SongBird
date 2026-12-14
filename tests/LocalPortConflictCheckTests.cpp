@@ -2,6 +2,7 @@
 
 #include <QHostAddress>
 #include <QTcpServer>
+#include <QTcpSocket>
 
 #include "appcore/CoreListenReadiness.h"
 #include "common/LocalPortConflictCheck.h"
@@ -115,9 +116,28 @@ void LocalPortConflictCheckTests::readinessSeesARealListenerQuickly()
     QVERIFY(CoreListenReadiness::waitUntilListening(server.serverPort(), 5000));
     QVERIFY2(timer.elapsed() < 1000, qPrintable(QString::number(timer.elapsed())));
 
-    const quint16 closedPort = server.serverPort();
-    server.close();
-    QVERIFY(!CoreListenReadiness::waitUntilListening(closedPort, 300));
+    // A closed port answers the connect probe with "refused" -- but not on every platform, and
+    // not at once. Right after QTcpServer::close() the BSD stack (macOS) can still complete a
+    // loopback connect to the port for a moment, so the port that *was* listening is the wrong
+    // A closed port answers the connect probe with "refused" -- but not on every platform, and
+    // not at once. Right after QTcpServer::close() the BSD stack (macOS) can still complete a
+    // loopback connect to the port for a moment, so the port that *was* listening is the wrong
+    // witness for "not listening". A port this process never listened on is the honest one: an
+    // outbound loopback connection gets its local port from the kernel's ephemeral range, nothing
+    // is listening there, and closing the socket leaves no listener behind to half-accept.
+    int neverListenedPort = 0;
+    {
+        QTcpServer sink;
+        QVERIFY(sink.listen(QHostAddress::LocalHost, 0));
+        QTcpSocket outbound;
+        outbound.connectToHost(QHostAddress::LocalHost, sink.serverPort());
+        QVERIFY(outbound.waitForConnected(1000));
+        neverListenedPort = outbound.localPort();
+        outbound.disconnectFromHost();
+        sink.close();
+    }
+    QVERIFY(neverListenedPort > 0);
+    QVERIFY(!CoreListenReadiness::waitUntilListening(neverListenedPort, 300));
 }
 
 void LocalPortConflictCheckTests::reportsFirstOccupiedPortInOrder()

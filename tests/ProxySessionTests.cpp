@@ -2310,6 +2310,16 @@ ProxySession::StartRequest crashLoopRequest(const ProxySessionHarness& harness)
 }
 
 // One round: the core starts, answers, and exits unprompted.
+//
+// The round is over before the activation cascade gets to act on "the core is up". triggerStarted
+// launches the readiness probe on a worker; its queued result reaches handleCoreStarted, which
+// answers `!mainCore.isRunning()` by returning -- so the gate and the proxy write behind it never
+// run. The flag is cleared here, right after triggerStarted and before the event loop is pumped,
+// which makes that ordering a fact on every platform instead of a race: on a fast box the whole
+// cascade (readiness, gate, ApplySystemProxy) used to fit inside the 20 ms below, re-arming the
+// ownership flag the crash rounds assert about; on a slow one it did not. Every count in the
+// crash-loop cases below is written against the cascade *not* having run -- the core went away
+// while the session was still waiting for it, which is what a crash during startup looks like.
 void crashOnce(ProxySessionHarness& harness, bool firstRound)
 {
     if (firstRound) {
@@ -2318,6 +2328,7 @@ void crashOnce(ProxySessionHarness& harness, bool firstRound)
         harness.session->startInternalForTest(false, false, false);
     }
     harness.mainCore.triggerStarted(QStringLiteral("core is up"));
+    harness.mainCore.running = false;
     QTest::qWait(20);
     harness.mainCore.triggerExited(false);
 }
