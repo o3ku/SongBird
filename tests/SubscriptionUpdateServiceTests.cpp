@@ -9,6 +9,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QTimer>
 
 #include "domain/models/Config.h"
@@ -201,6 +202,8 @@ private slots:
     void rawBackupIsOverwrittenOnSecondUpdate();
     void rawBackupNotWrittenWhenNotModified();
     void orphanedRawBackupsArePruned();
+    void cancellationReasonNamesStartupInsteadOfShutdown();
+    void cancellationReasonNamesTheUser();
 };
 
 // ---- helpers shared across slots ----------------------------------------
@@ -844,6 +847,50 @@ void SubscriptionUpdateServiceTests::orphanedRawBackupsArePruned()
         QStringList{QStringLiteral("*.raw")}, QDir::Files | QDir::NoDotAndDotDot);
     QCOMPARE(afterRename.size(), 1);
     QVERIFY(afterRename.first().startsWith(QStringLiteral("renamed_")));
+}
+
+namespace {
+
+OperationResult runInterruptedUpdate(
+    SubscriptionUpdateService::CancellationReason reason)
+{
+    Harness harness;
+    harness.updateService.setCancellationReasonProvider([reason]() { return reason; });
+    OperationResult result;
+    QThread* thread = QThread::create([&harness, &result]() {
+        // Request interruption before the update starts so the first batch
+        // boundary observes it deterministically, without a network round trip.
+        QThread::currentThread()->requestInterruption();
+        result = harness.update();
+    });
+    thread->start();
+    const bool finished = thread->wait(5000);
+    delete thread;
+    if (!finished) {
+        return OperationResult::fail(QStringLiteral("interrupted update did not finish"));
+    }
+    return result;
+}
+
+} // namespace
+
+void SubscriptionUpdateServiceTests::cancellationReasonNamesStartupInsteadOfShutdown()
+{
+    const OperationResult result = runInterruptedUpdate(
+        SubscriptionUpdateService::CancellationReason::Startup);
+    QVERIFY(result.cancelled);
+    QVERIFY2(result.message.contains(QStringLiteral("cancelled to start the proxy")),
+             qPrintable(result.message));
+    QVERIFY(!result.message.contains(QStringLiteral("shutdown")));
+}
+
+void SubscriptionUpdateServiceTests::cancellationReasonNamesTheUser()
+{
+    const OperationResult result = runInterruptedUpdate(
+        SubscriptionUpdateService::CancellationReason::User);
+    QVERIFY(result.cancelled);
+    QVERIFY2(result.message.contains(QStringLiteral("cancelled by user")),
+             qPrintable(result.message));
 }
 
 QTEST_MAIN(SubscriptionUpdateServiceTests)

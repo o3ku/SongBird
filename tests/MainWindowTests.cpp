@@ -154,6 +154,7 @@ private slots:
     void runtimeStatusLabelsRemainVisibleInStatusBar();
     void serverSelectionDoesNotShowTransientStatusMessage();
     void longBackgroundTaskStatusUsesThreeDotsAndTooltip();
+    void backgroundTaskCancelButtonOnlyShowsForCancellableTasks();
     void requestExitShowsConfirmationEvenWhenHideToTrayIsEnabled();
     void requestExitConfirmationUsesMainWindowAsParentWhenHidden();
     void statusLabelsUseThemePropertiesInsteadOfInlineStyleSheets();
@@ -3607,6 +3608,35 @@ void MainWindowTests::longBackgroundTaskStatusUsesThreeDotsAndTooltip()
     QVERIFY(backgroundTaskStatusLabel->text().endsWith(QStringLiteral("...")));
     QVERIFY(backgroundTaskStatusLabel->text().size() < expectedFullText.size());
     QCOMPARE(backgroundTaskStatusLabel->toolTip(), expectedFullText);
+}
+
+void MainWindowTests::backgroundTaskCancelButtonOnlyShowsForCancellableTasks()
+{
+    MainWindow window;
+    window.setConfig(Config());
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* cancelButton = window.findChild<QToolButton*>(QStringLiteral("backgroundTaskCancelButton"));
+    QVERIFY(cancelButton != nullptr);
+    QVERIFY(!cancelButton->isVisible());
+
+    QSignalSpy cancelSpy(&window, &MainWindow::cancelBackgroundTaskRequested);
+    window.setBackgroundTaskRunning(true);
+    window.setBackgroundTaskDescription(QStringLiteral("Updating core"));
+    QCoreApplication::processEvents();
+    QVERIFY(!cancelButton->isVisible());
+
+    window.setBackgroundTaskCancellable(true);
+    window.setBackgroundTaskDescription(QStringLiteral("Updating subscriptions"));
+    QCoreApplication::processEvents();
+    QVERIFY(cancelButton->isVisible());
+    cancelButton->click();
+    QCOMPARE(cancelSpy.count(), 1);
+
+    window.setBackgroundTaskRunning(false);
+    QCoreApplication::processEvents();
+    QVERIFY(!cancelButton->isVisible());
 }
 
 void MainWindowTests::requestExitShowsConfirmationEvenWhenHideToTrayIsEnabled()

@@ -455,8 +455,18 @@ void AppBootstrap::wireRuntimeStateSignals()
 
 void AppBootstrap::wireBackgroundTaskSignals()
 {
+    QObject::connect(objects_->backgroundTasks.get(), &BackgroundTaskCoordinator::activeKindChanged,
+                     objects_->mainWindow.get(), [this](BackgroundTaskCoordinator::Kind kind) {
+                         if (objects_->mainWindow != nullptr) {
+                             objects_->mainWindow->setBackgroundTaskCancellable(
+                                 kind == BackgroundTaskCoordinator::Kind::SpeedTest
+                                 || kind == BackgroundTaskCoordinator::Kind::SubscriptionUpdate);
+                         }
+                     });
     QObject::connect(objects_->backgroundTasks.get(), &BackgroundTaskCoordinator::runningChanged,
                      objects_->mainWindow.get(), &MainWindow::setBackgroundTaskRunning);
+    QObject::connect(objects_->mainWindow.get(), &MainWindow::cancelBackgroundTaskRequested,
+                     objects_->mainWindow.get(), [this]() { cancelActiveBackgroundTask(); });
     QObject::connect(objects_->backgroundTasks.get(), &BackgroundTaskCoordinator::descriptionChanged,
                      objects_->mainWindow.get(), &MainWindow::setBackgroundTaskDescription);
     QObject::connect(objects_->backgroundTasks.get(), &BackgroundTaskCoordinator::runningChanged,

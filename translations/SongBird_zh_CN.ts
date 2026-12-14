@@ -1019,6 +1019,14 @@ Open the package now? It will mount in Finder — drag SongBird to Applications 
         <source>Starting the check...</source>
         <translation>正在开始检查……</translation>
     </message>
+    <message>
+        <source>Cancelling the subscription update to start the proxy.</source>
+        <translation>正在取消订阅更新以启动代理。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled.</source>
+        <translation>订阅导入已取消。</translation>
+    </message>
 </context>
 <context>
     <name>AppPlatform</name>
@@ -2451,6 +2459,14 @@ The running core will be stopped before installation if needed.</source>
     <message>
         <source>Network Check</source>
         <translation>网络检查</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Cancel the current task</source>
+        <translation>取消当前任务</translation>
     </message>
 </context>
 <context>
@@ -4039,6 +4055,46 @@ This setting still controls the fallback when the whole group fails.</source>
     <message>
         <source>No supported share URL or subscription payload was detected.</source>
         <translation>未检测到受支持的分享链接或订阅内容。</translation>
+    </message>
+    <message>
+        <source>%1 update cancelled by user.</source>
+        <translation>%1 更新已由用户取消。</translation>
+    </message>
+    <message>
+        <source>%1 update cancelled to start the proxy.</source>
+        <translation>%1 更新已取消，以启动代理。</translation>
+    </message>
+    <message>
+        <source>%1 update cancelled by shutdown.</source>
+        <translation>%1 更新已因退出而取消。</translation>
+    </message>
+    <message>
+        <source>Subscription download cancelled by user.</source>
+        <translation>订阅下载已由用户取消。</translation>
+    </message>
+    <message>
+        <source>Subscription download cancelled to start the proxy.</source>
+        <translation>订阅下载已取消，以启动代理。</translation>
+    </message>
+    <message>
+        <source>Subscription download cancelled by shutdown.</source>
+        <translation>订阅下载已因退出而取消。</translation>
+    </message>
+    <message>
+        <source>Subscription update cancelled by user.</source>
+        <translation>订阅更新已由用户取消。</translation>
+    </message>
+    <message>
+        <source>Subscription update cancelled to start the proxy.</source>
+        <translation>订阅更新已取消，以启动代理。</translation>
+    </message>
+    <message>
+        <source>Subscription update cancelled by shutdown.</source>
+        <translation>订阅更新已因退出而取消。</translation>
+    </message>
+    <message>
+        <source>Subscription update cancelled.</source>
+        <translation>订阅更新已取消。</translation>
     </message>
 </context>
 <context>

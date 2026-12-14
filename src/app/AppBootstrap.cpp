@@ -209,6 +209,10 @@ AppBootstrap::AppBootstrap(
 AppBootstrap::~AppBootstrap()
 {
     shuttingDown_.store(true);
+    if (objects_->subscriptionWorkflowCoordinator != nullptr) {
+        objects_->subscriptionWorkflowCoordinator->cancelActiveUpdate(
+            SubscriptionUpdateService::CancellationReason::Shutdown);
+    }
     lifetimeGuard_.reset();
     if (objects_->backgroundThreadTracker != nullptr
         && !objects_->backgroundThreadTracker->waitForAll()) {
@@ -993,6 +997,30 @@ void AppBootstrap::cleanupCoreProcessesUsingConfiguredPorts()
     }
 }
 
+void AppBootstrap::cancelActiveBackgroundTask()
+{
+    if (objects_->backgroundTasks == nullptr) {
+        return;
+    }
+    switch (objects_->backgroundTasks->active()) {
+    case BackgroundTaskCoordinator::Kind::SpeedTest:
+        if (objects_->speedTestCoordinator != nullptr) {
+            objects_->speedTestCoordinator->cancelActiveSpeedTest();
+        }
+        break;
+    case BackgroundTaskCoordinator::Kind::SubscriptionUpdate:
+        if (objects_->subscriptionWorkflowCoordinator != nullptr) {
+            objects_->subscriptionWorkflowCoordinator->cancelActiveUpdate();
+        }
+        break;
+    case BackgroundTaskCoordinator::Kind::None:
+    case BackgroundTaskCoordinator::Kind::AppUpdate:
+    case BackgroundTaskCoordinator::Kind::CoreUpdate:
+    case BackgroundTaskCoordinator::Kind::GeoUpdate:
+        break;
+    }
+}
+
 void AppBootstrap::cancelBackgroundTasksForProxyStartup()
 {
     const BackgroundTaskCoordinator::Kind activeKind = objects_->backgroundTasks == nullptr
@@ -1004,9 +1032,20 @@ void AppBootstrap::cancelBackgroundTasksForProxyStartup()
         objects_->speedTestCoordinator->cancelActiveSpeedTest();
     }
 
-    if (activeKind == BackgroundTaskCoordinator::Kind::SubscriptionUpdate
-        && objects_->mainWindow != nullptr) {
-        objects_->mainWindow->setSubscriptionUpdateRunning(false);
+    if (activeKind == BackgroundTaskCoordinator::Kind::SubscriptionUpdate) {
+        // Start is the user's explicit intent, so the update yields without a
+        // confirmation -- but not silently: this line is the record of why
+        // the update stopped, and the worker's own result names the same
+        // reason if it is ever surfaced.
+        appendResult(OperationResult::cancel(QCoreApplication::translate(
+            "AppBootstrap", "Cancelling the subscription update to start the proxy.")));
+        if (objects_->subscriptionWorkflowCoordinator != nullptr) {
+            objects_->subscriptionWorkflowCoordinator->cancelActiveUpdate(
+                SubscriptionUpdateService::CancellationReason::Startup);
+        }
+        if (objects_->mainWindow != nullptr) {
+            objects_->mainWindow->setSubscriptionUpdateRunning(false);
+        }
     }
 
     if (objects_->backgroundThreadTracker != nullptr) {

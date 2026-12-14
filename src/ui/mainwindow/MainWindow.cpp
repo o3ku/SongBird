@@ -481,6 +481,15 @@ void MainWindow::setBackgroundTaskRunning(bool running)
     applyBackgroundTaskRunningState(running);
 }
 
+void MainWindow::setBackgroundTaskCancellable(bool cancellable)
+{
+    if (backgroundTaskCancellable_ == cancellable) {
+        return;
+    }
+    backgroundTaskCancellable_ = cancellable;
+    updateStatusPresentation();
+}
+
 void MainWindow::setBackgroundTaskDescription(const QString& description)
 {
     backgroundTaskDescription_ = description.trimmed();
@@ -1321,7 +1330,8 @@ void MainWindow::setupStatusBarController()
         statusBar(),
         [this]() { emit settingsRequested(); },
         [this]() { showCurrentServerInTable(); },
-        [this]() { emit downloadAppUpdateRequested(); });
+        [this]() { emit downloadAppUpdateRequested(); },
+        [this]() { emit cancelBackgroundTaskRequested(); });
 }
 
 void MainWindow::setupServerSelectionController()
@@ -1946,6 +1956,7 @@ void MainWindow::syncStatusBarController()
         composedWarning,
         listenSummary_,
         backgroundTaskRunning_,
+        backgroundTaskCancellable_,
         backgroundTaskDescription_,
         appVersionStatusText_,
         appUpdateStatusText_,

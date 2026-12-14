@@ -156,6 +156,7 @@ private:
     void persistUiState();
     bool isProxyActivationInProgress() const;
     void cancelBackgroundTasksForProxyStartup();
+    void cancelActiveBackgroundTask();
     void startManagedProxyCoreInternal(
         bool skipTunCleanup,
         bool showStartupOverlay = false);

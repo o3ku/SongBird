@@ -105,6 +105,7 @@ public:
     void setCoreStartupChecklist(const QStringList& items);
     void clearCoreStartupChecklist();
     void setBackgroundTaskRunning(bool running);
+    void setBackgroundTaskCancellable(bool cancellable);
     void setBackgroundTaskDescription(const QString& description);
     void setAvailableAppUpdateVersion(const QString& version);
     void clearAvailableAppUpdateVersion();
@@ -122,6 +123,7 @@ signals:
     void editServerRequested(const QString& indexId);
     void importFromClipboardRequested();
     void updateSubscriptionsRequested();
+    void cancelBackgroundTaskRequested();
     void updateCurrentSubscriptionRequested(const QString& subscriptionId);
     void updateCurrentSubscriptionViaProxyRequested(const QString& subscriptionId);
     void hideSubscriptionRequested(const QString& subscriptionId);
@@ -342,6 +344,7 @@ private:
     QString currentServerWarning_;
     QString systemProxyUndoWarning_;
     bool backgroundTaskRunning_ = false;
+    bool backgroundTaskCancellable_ = false;
     bool coreStartupChecklistVisible_ = false;
     bool coreStartupChecklistFailed_ = false;
     QString backgroundTaskDescription_;
