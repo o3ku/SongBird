@@ -120,6 +120,15 @@ struct UiConfigState {
     // fresh look. State-only: written to the .state.json companion, never to the primary config,
     // so copying a config to another machine starts that machine with the notice unspent.
     bool udpRelayNoticeShown = false;
+    // A downloaded app update whose install script has been launched but whose outcome
+    // this process has not seen yet: the version being installed and when the script was
+    // launched (epoch milliseconds). Written just before quitting for the update and
+    // consumed on the next start, which compares the running version and the install
+    // log against it so a failed install is reported once instead of vanishing into
+    // updates/update-songbird.log. Machine-local like the session keys: it never rides
+    // a config backup to another machine.
+    QString pendingAppUpdateVersion;
+    qint64 pendingAppUpdateStartedAtMs = 0;
 };
 
 struct RootConfigState {

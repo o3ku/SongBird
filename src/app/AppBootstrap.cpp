@@ -3,6 +3,7 @@
 #include "app/UiThreadInvocation.h"
 #include "appcore/FunctionRuntimeAdapters.h"
 #include "app/AutoSwitchCoordinator.h"
+#include "app/AppUpdateInstallOutcome.h"
 #include "app/AppUpdateInstallService.h"
 #include "app/AppUpdateCheckCoordinator.h"
 #include "app/ApplicationRestartCoordinator.h"
@@ -48,6 +49,7 @@
 
 #include "appcore/LocationCatalog.h"
 #include <QDesktopServices>
+#include <QFile>
 #include <QFileInfo>
 #include <QDir>
 #include <QGuiApplication>
@@ -262,6 +264,7 @@ bool AppBootstrap::run()
     sequencer.addStep(QStringLiteral("backup-config"), [this]() { autoBackupCurrentConfig(); });
     sequencer.addStep(QStringLiteral("adopt-managed-system-proxy"), [this]() { adoptManagedSystemProxyOnStartup(); });
     sequencer.addStep(QStringLiteral("present-main-window"), [this]() { presentMainWindowOnStartup(); });
+    sequencer.addStep(QStringLiteral("report-pending-app-update"), [this]() { reportPendingAppUpdateOutcome(); });
     sequencer.addStep(QStringLiteral("offer-core-download-on-startup"), [this]() { offerCoreDownloadOnStartup(); });
     sequencer.addStep(QStringLiteral("schedule-app-update-checks"), [this]() { scheduleAppUpdateChecks(); });
     sequencer.addStep(QStringLiteral("schedule-subscription-auto-update"), [this]() { scheduleSubscriptionAutoUpdate(); });
@@ -340,6 +343,68 @@ void AppBootstrap::presentMainWindowOnStartup()
     }
 
     uiReady_ = true;
+}
+
+void AppBootstrap::reportPendingAppUpdateOutcome()
+{
+    const QString pendingVersion = config_.ui().pendingAppUpdateVersion;
+    if (pendingVersion.trimmed().isEmpty() || shuttingDown_.load()) {
+        return;
+    }
+
+    const QString logPath = QDir(AppPaths::applicationDirectory())
+                                .filePath(QStringLiteral("updates/update-songbird.log"));
+    QString installLogText;
+    QFile logFile(logPath);
+    if (logFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        installLogText = QString::fromUtf8(logFile.readAll());
+    }
+
+    const AppUpdateInstallOutcome::Result outcome = AppUpdateInstallOutcome::evaluate(
+        QCoreApplication::applicationVersion(),
+        pendingVersion,
+        config_.ui().pendingAppUpdateStartedAtMs,
+        installLogText,
+        QDateTime::currentMSecsSinceEpoch());
+
+    switch (outcome.status) {
+    case AppUpdateInstallOutcome::Status::None:
+        return;
+    case AppUpdateInstallOutcome::Status::Pending:
+        // The install script may still be working (it waits for the old process, and
+        // this start may be the user relaunching the old executable by hand). Ask again
+        // shortly instead of announcing a failure that may not have happened.
+        QTimer::singleShot(30000, objects_->mainWindow.get(), [this]() {
+            reportPendingAppUpdateOutcome();
+        });
+        return;
+    case AppUpdateInstallOutcome::Status::Applied:
+    case AppUpdateInstallOutcome::Status::Failed:
+        break;
+    }
+
+    // Clear and persist before reporting: the report is once-only even if the tray is
+    // unavailable, and a crash after this point must not re-report on the next start.
+    config_.ui().pendingAppUpdateVersion.clear();
+    config_.ui().pendingAppUpdateStartedAtMs = 0;
+    persistUiState();
+
+    if (outcome.status != AppUpdateInstallOutcome::Status::Failed) {
+        return;
+    }
+
+    const QString message = outcome.failureDetail.isEmpty()
+        ? QCoreApplication::translate(
+              "AppBootstrap",
+              "The update to SongBird %1 did not complete. See updates/update-songbird.log for details.")
+              .arg(pendingVersion)
+        : QCoreApplication::translate("AppBootstrap", "The update to SongBird %1 failed: %2")
+              .arg(pendingVersion, outcome.failureDetail);
+    appendResult(OperationResult::fail(message));
+    if (objects_->userFeedback != nullptr) {
+        objects_->userFeedback->showTrayMessage(
+            QCoreApplication::translate("AppBootstrap", "Update Failed"), message, true, 15000);
+    }
 }
 
 void AppBootstrap::scheduleAppUpdateChecks()
@@ -1374,10 +1439,12 @@ void AppBootstrap::promptRestartForLanguageChange()
     }
 }
 
-bool AppBootstrap::promptRestartForDownloadedAppUpdate(const QString& newExecutablePath, QWidget* parent)
+bool AppBootstrap::promptRestartForDownloadedAppUpdate(
+    const QString& newExecutablePath, const QString& version, QWidget* parent)
 {
     return objects_->applicationRestartCoordinator != nullptr
-        && objects_->applicationRestartCoordinator->promptRestartForDownloadedAppUpdate(newExecutablePath, parent);
+        && objects_->applicationRestartCoordinator->promptRestartForDownloadedAppUpdate(
+               newExecutablePath, version, parent);
 }
 
 bool AppBootstrap::promptOpenDownloadedAppUpdatePackage(const QString& packagePath, QWidget* parent)

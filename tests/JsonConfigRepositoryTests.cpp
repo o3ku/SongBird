@@ -1325,6 +1325,8 @@ void JsonConfigRepositoryTests::udpRelayNoticeRoundTripsThroughTheStateFile()
     Config config;
     config.collection().servers = {makeServer()};
     config.ui().udpRelayNoticeShown = true;
+    config.ui().pendingAppUpdateVersion = QStringLiteral("v9.9.9");
+    config.ui().pendingAppUpdateStartedAtMs = 1765684800000;
 
     JsonConfigRepository repository(makeConfigPath(tempDir), stateDir.path());
     QVERIFY(repository.save(config));
@@ -1340,17 +1342,28 @@ void JsonConfigRepositoryTests::udpRelayNoticeRoundTripsThroughTheStateFile()
 
     const Config reloaded = repository.load();
     QVERIFY(reloaded.ui().udpRelayNoticeShown);
+    // The pending-update marker is machine-local state too: it round-trips through the
+    // state file and never appears in the primary config.
+    QCOMPARE(reloaded.ui().pendingAppUpdateVersion, QStringLiteral("v9.9.9"));
+    QCOMPARE(reloaded.ui().pendingAppUpdateStartedAtMs, qint64{1765684800000});
+    QVERIFY(!QJsonDocument(readJsonFile(makeConfigPath(tempDir)))
+                 .toJson()
+                 .contains("pendingAppUpdateVersion"));
 
     // Unspent writes no key at all, so a profile that never saw the failure keeps a state file
     // without this field and reads back false.
     Config cleared = reloaded;
     cleared.ui().udpRelayNoticeShown = false;
+    cleared.ui().pendingAppUpdateVersion.clear();
+    cleared.ui().pendingAppUpdateStartedAtMs = 0;
     QVERIFY(repository.save(cleared));
     QVERIFY(!readJsonFile(makeStatePath(stateDir))
                  .value(QStringLiteral("ui"))
                  .toObject()
                  .contains(QStringLiteral("udpRelayNoticeShown")));
     QVERIFY(!repository.load().ui().udpRelayNoticeShown);
+    QVERIFY(repository.load().ui().pendingAppUpdateVersion.isEmpty());
+    QCOMPARE(repository.load().ui().pendingAppUpdateStartedAtMs, qint64{0});
 }
 
 void JsonConfigRepositoryTests::locationStateRoundTripsThroughTheStateFile()

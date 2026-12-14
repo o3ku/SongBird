@@ -654,6 +654,18 @@ Restart SongBird now and apply the update automatically?</source>
         <translation>更新失败</translation>
     </message>
     <message>
+        <source>Automatic update check failed: %1</source>
+        <translation>自动检查更新失败：%1</translation>
+    </message>
+    <message>
+        <source>The update to SongBird %1 failed: %2</source>
+        <translation>更新到 SongBird %1 失败：%2</translation>
+    </message>
+    <message>
+        <source>The update to SongBird %1 did not complete. See updates/update-songbird.log for details.</source>
+        <translation>更新到 SongBird %1 未完成。详情见 updates/update-songbird.log。</translation>
+    </message>
+    <message>
         <source>Check for Updates</source>
         <translation>检查更新</translation>
     </message>

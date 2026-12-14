@@ -1,6 +1,9 @@
 #include <QtTest>
 
+#include <QDateTime>
+
 #include "app/AppUpdateCheckCoordinator.h"
+#include "app/AppUpdateInstallOutcome.h"
 #include "appcore/BackgroundTaskCoordinator.h"
 #include "appcore/IUserFeedback.h"
 
@@ -30,9 +33,11 @@ public:
         trayMessages.append(title + QStringLiteral("\n") + message);
     }
     void openExternalUrl(const QString& url) override { openedUrls.append(url); }
-    bool promptRestartForDownloadedAppUpdate(const QString& newExecutablePath, QWidget*) override
+    bool promptRestartForDownloadedAppUpdate(
+        const QString& newExecutablePath, const QString& version, QWidget*) override
     {
         restartPrompts.append(newExecutablePath);
+        restartVersions.append(version);
         return true;
     }
     bool promptOpenDownloadedAppUpdatePackage(const QString& packagePath, QWidget*) override
@@ -50,6 +55,7 @@ public:
     QStringList trayMessages;
     QStringList openedUrls;
     QStringList restartPrompts;
+    QStringList restartVersions;
     QStringList openedPackages;
     bool yesNoAnswer = true;
 };
@@ -63,6 +69,11 @@ private slots:
     void downloadClaimsAndFinishesAppUpdateTask();
     void dmgDownloadOpensPackageInsteadOfReportingOnly();
     void prereleaseBuildChecksPrereleasesEvenWhenTheSettingIsOff();
+    void automaticCheckFailureLogsWithoutTrayOrDialog();
+    void installOutcomeAppliedClearsSilently();
+    void installOutcomeFailureLineAfterMarkerReportsDetail();
+    void installOutcomeIgnoresFailureFromEarlierAttempt();
+    void installOutcomePendingInsideGraceThenFailedAfter();
 };
 
 void AppUpdateCheckCoordinatorTests::checkDoesNotClaimBackgroundTask()
@@ -140,6 +151,8 @@ void AppUpdateCheckCoordinatorTests::manualCheckDownloadsWhenUserAccepts()
     QCOMPARE(downloadedName, QStringLiteral("SongBird.new.exe"));
     QCOMPARE(downloadedDirectory, QStringLiteral("C:/SongBird/updates"));
     QCOMPARE(feedback.restartPrompts, QStringList{QStringLiteral("C:/SongBird/updates/SongBird.new.exe")});
+    // The version rides to the restart prompt so the pending-update marker can name it.
+    QCOMPARE(feedback.restartVersions, QStringList{QStringLiteral("v1.1.0")});
     QVERIFY(feedback.openedPackages.isEmpty());
     QVERIFY(!backgroundTasks.isActive());
 }
@@ -284,6 +297,94 @@ void AppUpdateCheckCoordinatorTests::prereleaseBuildChecksPrereleasesEvenWhenThe
     QCOMPARE(observedVersions,
              QList<QString>({QStringLiteral("2.5.0-beta1"), QStringLiteral("2.4.5")}));
     QCOMPARE(observedAllowPrerelease, QList<bool>({true, false}));
+}
+
+void AppUpdateCheckCoordinatorTests::automaticCheckFailureLogsWithoutTrayOrDialog()
+{
+    BackgroundTaskCoordinator backgroundTasks;
+    RecordingFeedback feedback;
+
+    AppUpdateCheckCoordinator coordinator({
+        &backgroundTasks,
+        &feedback,
+        []() { return QStringLiteral("1.0.0"); },
+        []() { return false; },
+        []() { return QStringLiteral("C:/SongBird"); },
+        []() { return false; },
+        {},
+        [](const QString&, bool, const CoreAssetPlatform&, AppUpdateCheckResult*) {
+            return OperationResult::fail(QStringLiteral("network unreachable"));
+        },
+        {},
+        [](std::function<void()> task) { task(); },
+        [](QObject*, std::function<void()> callback) { callback(); }
+    });
+
+    coordinator.checkAppUpdates(false);
+
+    // Log line only: no dialog, no tray message for a check nobody asked for.
+    QCOMPARE(feedback.logs.size(), 1);
+    QVERIFY(feedback.logs.first().contains(QStringLiteral("Automatic update check failed")));
+    QVERIFY(feedback.logs.first().contains(QStringLiteral("network unreachable")));
+    QVERIFY(feedback.operationMessages.isEmpty());
+    QVERIFY(feedback.trayMessages.isEmpty());
+    QVERIFY(!backgroundTasks.isActive());
+}
+
+namespace {
+
+qint64 outcomeTestStartMs()
+{
+    return QDateTime::fromString(QStringLiteral("2026-12-14T15:00:00.000+08:00"), Qt::ISODateWithMs)
+        .toMSecsSinceEpoch();
+}
+
+} // namespace
+
+void AppUpdateCheckCoordinatorTests::installOutcomeAppliedClearsSilently()
+{
+    using namespace AppUpdateInstallOutcome;
+    QCOMPARE(evaluate(QStringLiteral("1.1.0"), QStringLiteral("v1.1.0"), outcomeTestStartMs(),
+                      QString(), outcomeTestStartMs()).status,
+             Status::Applied);
+    QCOMPARE(evaluate(QStringLiteral("1.0.0"), QString(), 0, QString(), 0).status, Status::None);
+}
+
+void AppUpdateCheckCoordinatorTests::installOutcomeFailureLineAfterMarkerReportsDetail()
+{
+    using namespace AppUpdateInstallOutcome;
+    // PowerShell Get-Date -Format o shape: seven fractional digits and an offset.
+    const QString log = QStringLiteral(
+        "2026-12-14T15:00:01.1234567+08:00 Waiting for SongBird to exit.\n"
+        "2026-12-14T15:00:32.7654321+08:00 Update failed: Access to the path is denied.\n");
+    const Result result = evaluate(QStringLiteral("1.0.0"), QStringLiteral("v1.1.0"),
+                                   outcomeTestStartMs(), log, outcomeTestStartMs() + 40000);
+    QCOMPARE(result.status, Status::Failed);
+    QCOMPARE(result.failureDetail, QStringLiteral("Access to the path is denied."));
+}
+
+void AppUpdateCheckCoordinatorTests::installOutcomeIgnoresFailureFromEarlierAttempt()
+{
+    using namespace AppUpdateInstallOutcome;
+    const QString log = QStringLiteral(
+        "2026-12-13T15:00:32.7654321+08:00 Update failed: Access to the path is denied.\n");
+    const Result result = evaluate(QStringLiteral("1.0.0"), QStringLiteral("v1.1.0"),
+                                   outcomeTestStartMs(), log,
+                                   outcomeTestStartMs() + kInstallGraceMs + 1);
+    QCOMPARE(result.status, Status::Failed);
+    QVERIFY(result.failureDetail.isEmpty());
+}
+
+void AppUpdateCheckCoordinatorTests::installOutcomePendingInsideGraceThenFailedAfter()
+{
+    using namespace AppUpdateInstallOutcome;
+    const qint64 start = outcomeTestStartMs();
+    QCOMPARE(evaluate(QStringLiteral("1.0.0"), QStringLiteral("v1.1.0"), start, QString(),
+                      start + 30000).status,
+             Status::Pending);
+    QCOMPARE(evaluate(QStringLiteral("1.0.0"), QStringLiteral("v1.1.0"), start, QString(),
+                      start + kInstallGraceMs + 1).status,
+             Status::Failed);
 }
 
 QTEST_MAIN(AppUpdateCheckCoordinatorTests)

@@ -3,6 +3,7 @@
 #include <utility>
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QMessageBox>
 #include <QProcess>
@@ -90,6 +91,7 @@ void ApplicationRestartCoordinator::promptRestartForLanguageChange()
 
 bool ApplicationRestartCoordinator::promptRestartForDownloadedAppUpdate(
     const QString& newExecutablePath,
+    const QString& version,
     QWidget* parent)
 {
     if (newExecutablePath.trimmed().isEmpty()) {
@@ -109,6 +111,9 @@ bool ApplicationRestartCoordinator::promptRestartForDownloadedAppUpdate(
         return false;
     }
 
+    // Captured before the script launches so every line it writes is at or after this
+    // instant; persisted only once the launch succeeded, below.
+    const qint64 installStartedAtMs = QDateTime::currentMSecsSinceEpoch();
     if (deps_.appUpdateInstallService == nullptr
         || !deps_.appUpdateInstallService->launchUpdateScript(newExecutablePath)) {
         appendResult(OperationResult::fail(
@@ -120,6 +125,9 @@ bool ApplicationRestartCoordinator::promptRestartForDownloadedAppUpdate(
         return false;
     }
 
+    if (callbacks_.recordPendingAppUpdate) {
+        callbacks_.recordPendingAppUpdate(version, installStartedAtMs);
+    }
     setShutdownUiStatePersisted(true);
     cleanupRuntimeForExit(false);
     SingleInstanceBootstrap::releaseCurrentInstance();

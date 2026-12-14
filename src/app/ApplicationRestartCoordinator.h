@@ -24,6 +24,10 @@ public:
         std::function<void(bool)> cleanupRuntimeForExit;
         std::function<void(bool)> setMainWindowAllowClose;
         std::function<void(bool)> setShutdownUiStatePersisted;
+        // Records the pending update (version + script launch time) in persisted state,
+        // after the install script launched and before quitting, so the next start can
+        // report whether the install actually happened.
+        std::function<void(const QString&, qint64)> recordPendingAppUpdate;
     };
 
     ApplicationRestartCoordinator(Dependencies deps, Callbacks callbacks);
@@ -31,7 +35,8 @@ public:
     bool askRestartAsAdministratorForTun() const;
     bool promptRestartAsAdministratorForTun();
     void promptRestartForLanguageChange();
-    bool promptRestartForDownloadedAppUpdate(const QString& newExecutablePath, QWidget* parent);
+    bool promptRestartForDownloadedAppUpdate(
+        const QString& newExecutablePath, const QString& version, QWidget* parent);
     bool restartApplication(bool requireAdministrator);
 
 private:

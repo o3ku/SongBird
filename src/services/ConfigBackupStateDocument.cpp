@@ -23,11 +23,12 @@ namespace {
 // same change that adds it to the state file. Deliberately absent:
 // - healthStrip: nothing collects health history in normal runtime yet, so there is nothing
 //   to carry.
-// - systemProxySnapshot and the session ui keys below: they describe this machine's live
-//   session, not the user's configuration. A backup is portable, and restoring one must not
-//   import another machine's captured system proxy settings or resume its proxy/group
-//   session, so they are neither written into a backup nor read back out of one that
-//   already contains them. Restore keeps this machine's current values instead
+// - systemProxySnapshot and the machine-local ui keys below: they describe this machine's
+//   live session (or an update install this machine launched), not the user's
+//   configuration. A backup is portable, and restoring one must not import another
+//   machine's captured system proxy settings, resume its proxy/group session, or report
+//   its update outcome, so they are neither written into a backup nor read back out of
+//   one that already contains them. Restore keeps this machine's current values instead
 //   (preserveMachineLocalState).
 const QStringList& stateUiKeys()
 {
@@ -53,14 +54,18 @@ const QStringList& stateUiKeys()
     return keys;
 }
 
-// The ui keys that encode a live session: mainProxyEnabled re-activates proxying at startup
-// and activeLocationGroupId resumes the location-group session. Everything else in the state
+// The ui keys that belong to this machine rather than to the configuration:
+// mainProxyEnabled re-activates proxying at startup, activeLocationGroupId resumes the
+// location-group session, and the pendingAppUpdate pair records an update install this
+// machine launched whose outcome the next start must report. Everything else in the state
 // ui is a preference (autoSwitchInGroup included -- it is a toggle, not a session).
-const QStringList& sessionUiKeys()
+const QStringList& machineLocalUiKeys()
 {
     static const QStringList keys = {
         QStringLiteral("activeLocationGroupId"),
-        QStringLiteral("mainProxyEnabled")
+        QStringLiteral("mainProxyEnabled"),
+        QStringLiteral("pendingAppUpdateVersion"),
+        QStringLiteral("pendingAppUpdateStartedAtMs")
     };
     return keys;
 }
@@ -145,14 +150,14 @@ void ConfigBackupStateDocument::mergeStateIntoPrimary(QJsonObject& primaryRoot, 
 {
     // Every portable state ui key rides into the backup, known or not: extraction decides
     // what comes back out, and a key this build does not know is still recoverable from the
-    // backup file instead of being dropped at backup time. The session keys are the
+    // backup file instead of being dropped at backup time. The machine-local keys are the
     // exception -- they never enter a backup at all, and neither does the system proxy
     // snapshot, so a backup file carries nothing machine-specific to leak into a restore.
     if (stateRoot.contains(QStringLiteral("ui")) && stateRoot.value(QStringLiteral("ui")).isObject()) {
         QJsonObject ui = primaryRoot.value(QStringLiteral("ui")).toObject();
         const QJsonObject stateUi = stateRoot.value(QStringLiteral("ui")).toObject();
         for (auto it = stateUi.constBegin(); it != stateUi.constEnd(); ++it) {
-            if (!sessionUiKeys().contains(it.key())) {
+            if (!machineLocalUiKeys().contains(it.key())) {
                 ui.insert(it.key(), it.value());
             }
         }
@@ -215,11 +220,11 @@ QJsonObject ConfigBackupStateDocument::extractStateFromMergedRoot(QJsonObject& p
                 stateUi.insert(key, ui.take(key));
             }
         }
-        // Session keys a backup already contains (written before they were excluded, or by
-        // hand) are stripped, not restored: left in the primary ui they would still be read
-        // back -- JsonConfigUiSerialization reads mainProxyEnabled from there -- and the
-        // restored session would resume after all.
-        for (const QString& key : sessionUiKeys()) {
+        // Machine-local keys a backup already contains (written before they were excluded,
+        // or by hand) are stripped, not restored: left in the primary ui they would still
+        // be read back -- JsonConfigUiSerialization reads mainProxyEnabled from there --
+        // and the restored session would resume after all.
+        for (const QString& key : machineLocalUiKeys()) {
             ui.remove(key);
         }
         if (!stateUi.isEmpty()) {
@@ -276,8 +281,9 @@ void ConfigBackupStateDocument::preserveMachineLocalState(QJsonObject& restoredS
 {
     // Restore replaces the state file wholesale, so without this the current machine's
     // snapshot -- the only record of the system proxy settings teardown must put back --
-    // would be destroyed by restoring an unrelated backup. The session keys ride along for
-    // the same reason: restore changes the configuration, not this machine's live session.
+    // would be destroyed by restoring an unrelated backup. The machine-local keys ride
+    // along for the same reason: restore changes the configuration, not this machine's
+    // live session or its pending update outcome.
     if (currentStateRoot.value(QStringLiteral("systemProxySnapshot")).isObject()) {
         restoredStateRoot.insert(QStringLiteral("systemProxySnapshot"),
                                  currentStateRoot.value(QStringLiteral("systemProxySnapshot")));
@@ -285,7 +291,7 @@ void ConfigBackupStateDocument::preserveMachineLocalState(QJsonObject& restoredS
 
     const QJsonObject currentUi = currentStateRoot.value(QStringLiteral("ui")).toObject();
     QJsonObject restoredUi = restoredStateRoot.value(QStringLiteral("ui")).toObject();
-    for (const QString& key : sessionUiKeys()) {
+    for (const QString& key : machineLocalUiKeys()) {
         if (currentUi.contains(key)) {
             restoredUi.insert(key, currentUi.value(key));
         }

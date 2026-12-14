@@ -1646,6 +1646,9 @@ set(SONGBIRD_APP_UPDATE_CHECK_COORDINATOR_TEST_SOURCES
     ../src/app/AppUpdateCheckCoordinator.cpp
     ../src/app/AppUpdateCheckPresentation.h
     ../src/app/AppUpdateCheckPresentation.cpp
+    ../src/app/AppUpdateInstallOutcome.h
+    ../src/app/AppUpdateInstallOutcome.cpp
+    ../src/services/CoreUpdateVersion.h
     ../src/services/AppUpdateService.h
     ../src/services/AppUpdateService.cpp
     ../src/services/AppUpdateReleaseMetadata.h
