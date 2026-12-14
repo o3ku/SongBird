@@ -59,19 +59,33 @@ AppUpdateInstallOutcome::Result AppUpdateInstallOutcome::evaluate(
     }
 
     // Only lines from this attempt count: the log is append-only across updates, so an
-    // old failure must not be attributed to the pending one.
+    // old failure or an old success must not be attributed to the pending one.
     const QString failureMarker = QStringLiteral("Update failed:");
+    const QString appliedMarker = QStringLiteral("Starting updated SongBird.");
     for (const QString& rawLine : installLogText.split(QLatin1Char('\n'))) {
         const QString line = rawLine.trimmed();
-        const int markerIndex = line.indexOf(failureMarker);
-        if (markerIndex < 0) {
+        const int failureIndex = line.indexOf(failureMarker);
+        const int appliedIndex = line.indexOf(appliedMarker);
+        if (failureIndex < 0 && appliedIndex < 0) {
             continue;
         }
         if (logLineTimestampMs(line) < pendingStartedAtMs) {
             continue;
         }
-        result.status = Status::Failed;
-        result.failureDetail = line.mid(markerIndex + failureMarker.size()).trimmed();
+        if (failureIndex >= 0) {
+            result.status = Status::Failed;
+            result.failureDetail = line.mid(failureIndex + failureMarker.size()).trimmed();
+            return result;
+        }
+        // The first verdict line of the attempt is the verdict. The script writes this one
+        // only after the new executable has been moved into place, so the install landed even
+        // if the process reading this is still the old version: the user relaunched the old
+        // executable by hand inside the grace window (the single-instance guard is released
+        // before quitting for the update, so that is possible), and the script then swapped
+        // the file underneath it. A failure line after this one can only be Start-Process
+        // failing to launch the new executable -- the files are already swapped -- which is
+        // not an install failure, so it is not looked for.
+        result.status = Status::Applied;
         return result;
     }
 

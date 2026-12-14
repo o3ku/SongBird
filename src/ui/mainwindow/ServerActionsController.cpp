@@ -48,6 +48,10 @@ void showPopupMenu(QMenu* menu, const QPoint& globalPosition)
         return;
     }
 
+    // QMenu hides action tooltips by default, and the disabled-reason tooltips set in
+    // applyEnabledState() are the only way a greyed-out entry here can say why. The menu is
+    // built per right-click, so the switch has to be flipped per menu.
+    menu->setToolTipsVisible(true);
     QObject::connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
     menu->popup(globalPosition);
 }

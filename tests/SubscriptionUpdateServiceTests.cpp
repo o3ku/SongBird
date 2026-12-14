@@ -12,6 +12,8 @@
 #include <QThread>
 #include <QTimer>
 
+#include <functional>
+
 #include "domain/models/Config.h"
 #include "persistence/IConfigRepository.h"
 #include "services/SubscriptionService.h"
@@ -51,8 +53,23 @@ public:
     void setNextResponse(const QByteArray& response)
     {
         nextResponse_ = response;
+        nextResponse_ = response;
     }
 
+    // Runs after a request is counted and before its response is written. The tests use it to
+    // intervene while a download is in flight -- the response is what ends the download, so
+    // requestReceived is already too late to act inside one.
+    void setBeforeResponse(std::function<void()> hook)
+    {
+        beforeResponse_ = std::move(hook);
+    }
+
+    // While set, a request is counted but never answered: the socket stays open with nothing
+    // written, which is what a download "in flight" looks like to the service.
+    void setHoldResponse(bool hold)
+    {
+        holdResponse_ = hold;
+    }
     // Returns the raw bytes of the last request received (headers + body up to \r\n\r\n).
     QByteArray lastRequestHeaders() const
     {
@@ -99,6 +116,12 @@ private slots:
                 }
                 lastRequestHeaders_ = buffers_.take(socket);
                 ++requestCount_;
+                if (beforeResponse_) {
+                    beforeResponse_();
+                }
+                if (holdResponse_) {
+                    return;
+                }
                 socket->write(nextResponse_);
                 socket->disconnectFromHost();
                 emit requestReceived();
@@ -114,6 +137,8 @@ private:
     QHash<QTcpSocket*, QByteArray> buffers_;
     int requestCount_ = 0;
     int lastWaitedCount_ = 0;
+    std::function<void()> beforeResponse_;
+    bool holdResponse_ = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -204,6 +229,7 @@ private slots:
     void orphanedRawBackupsArePruned();
     void cancellationReasonNamesStartupInsteadOfShutdown();
     void cancellationReasonNamesTheUser();
+    void cancellingDuringTheLastAttemptDoesNotCountAsAFailure();
 };
 
 // ---- helpers shared across slots ----------------------------------------
@@ -893,5 +919,67 @@ void SubscriptionUpdateServiceTests::cancellationReasonNamesTheUser()
              qPrintable(result.message));
 }
 
+
+// The retry loop's last attempt has no back-off sleep after it, so a cancellation that lands
+// during the third download used to fall into the last-attempt bookkeeping and be recorded as
+// the third failure -- while the same cancellation during the first or second attempt was not.
+// Both the first two attempts and the third have to agree that a cancel is not a failure.
+//
+// The whole harness lives on the worker: the service drives the network access manager it was
+// given, and a manager may only be used from the thread it lives in. The stub server therefore
+// also runs there, and the interruption is requested by the stub itself -- from the worker, on
+// the worker, which is the one thread Qt lets requestInterruption() act on.
+void SubscriptionUpdateServiceTests::cancellingDuringTheLastAttemptDoesNotCountAsAFailure()
+{
+    struct Outcome {
+        OperationResult result;
+        int requestCount = 0;
+        int failStreak = -1;
+    };
+    Outcome outcome;
+    QThread* worker = QThread::create([&outcome]() {
+        Harness h;
+        h.updateService.setCancellationReasonProvider([]() {
+            return SubscriptionUpdateService::CancellationReason::User;
+        });
+        for (SubItem& s : h.repo.config_.collection().subscriptions) {
+            if (s.id == h.subId) {
+                s.failStreak = 0;
+            }
+        }
+
+        // 503 on the first two attempts. The third request is counted but never answered: the
+        // hook asks this thread to interrupt itself, and the service's 100 ms cancellation poll
+        // then aborts the in-flight reply. That aborted reply is exactly what the last-attempt
+        // bookkeeping used to catch and record as the third failure.
+        h.server.setNextResponse(makeHttpResponse(503, "down"));
+        h.server.setBeforeResponse([&h]() {
+            if (h.server.requestCount() == 3) {
+                h.server.setHoldResponse(true);
+                QThread::currentThread()->requestInterruption();
+            }
+        });
+
+        outcome.result = h.update();
+        outcome.requestCount = h.server.requestCount();
+        for (const SubItem& s : h.repo.config_.collection().subscriptions) {
+            if (s.id == h.subId) {
+                outcome.failStreak = s.failStreak;
+            }
+        }
+    });
+    worker->start();
+    const bool finished = worker->wait(20000);
+    delete worker;
+    QVERIFY2(finished, "cancelled update did not finish");
+
+    QVERIFY2(outcome.result.cancelled, qPrintable(outcome.result.message));
+    QVERIFY2(outcome.result.message.contains(QStringLiteral("cancelled by user")),
+             qPrintable(outcome.result.message));
+    QCOMPARE(outcome.requestCount, 3);
+
+    // The streak is what the bug was about: a cancel is not evidence the URL is unreachable.
+    QCOMPARE(outcome.failStreak, 0);
+}
 QTEST_MAIN(SubscriptionUpdateServiceTests)
 #include "SubscriptionUpdateServiceTests.moc"

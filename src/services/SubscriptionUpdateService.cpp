@@ -573,6 +573,13 @@ OperationResult SubscriptionUpdateService::updateSingle(Config& config, const Su
         if (downloadResult.success) {
             break;
         }
+        // A cancelled download is not a failed attempt. On the first two tries the back-off
+        // sleep below notices the interruption and returns here without touching the streak;
+        // on the last try there is no sleep, and the last-attempt bookkeeping used to record
+        // the cancellation as the third failure. Checked here so every attempt agrees.
+        if (downloadResult.cancelled) {
+            return cancelledResult(displayName);
+        }
 
         // Transient failure: update fail-streak now so it persists even if we
         // eventually give up. Persist after last attempt to avoid redundant saves.

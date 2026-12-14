@@ -74,6 +74,9 @@ private slots:
     void installOutcomeFailureLineAfterMarkerReportsDetail();
     void installOutcomeIgnoresFailureFromEarlierAttempt();
     void installOutcomePendingInsideGraceThenFailedAfter();
+    void installOutcomeAppliedWhenTheScriptSwappedTheFileUnderARelaunchedOldExe();
+    void installOutcomeIgnoresAppliedLineFromEarlierAttempt();
+    void installOutcomeAppliedLineWinsOverAFailureThatFollowsIt();
 };
 
 void AppUpdateCheckCoordinatorTests::checkDoesNotClaimBackgroundTask()
@@ -385,6 +388,52 @@ void AppUpdateCheckCoordinatorTests::installOutcomePendingInsideGraceThenFailedA
     QCOMPARE(evaluate(QStringLiteral("1.0.0"), QStringLiteral("v1.1.0"), start, QString(),
                       start + kInstallGraceMs + 1).status,
              Status::Failed);
+}
+
+void AppUpdateCheckCoordinatorTests::installOutcomeAppliedWhenTheScriptSwappedTheFileUnderARelaunchedOldExe()
+{
+    using namespace AppUpdateInstallOutcome;
+    // The single-instance guard is released before quitting for the update, so the user can
+    // relaunch the old executable while the script waits. The script then swaps the file and
+    // writes "Starting updated SongBird." -- after the grace window expires this process is still
+    // the old version, and the version comparison alone would call the install failed.
+    const QString log = QStringLiteral(
+        "2026-12-14T15:00:01.1234567+08:00 Waiting for SongBird to exit.\n"
+        "2026-12-14T15:00:32.7654321+08:00 Starting updated SongBird.\n");
+    const Result result = evaluate(QStringLiteral("1.0.0"), QStringLiteral("v1.1.0"),
+                                   outcomeTestStartMs(), log,
+                                   outcomeTestStartMs() + kInstallGraceMs + 1);
+    QCOMPARE(result.status, Status::Applied);
+    QVERIFY(result.failureDetail.isEmpty());
+}
+
+void AppUpdateCheckCoordinatorTests::installOutcomeIgnoresAppliedLineFromEarlierAttempt()
+{
+    using namespace AppUpdateInstallOutcome;
+    // The log is append-only: yesterday's success must not settle today's attempt, which has
+    // no verdict of its own yet and is inside its grace window.
+    const QString log = QStringLiteral(
+        "2026-12-13T15:00:32.7654321+08:00 Starting updated SongBird.\n");
+    QCOMPARE(evaluate(QStringLiteral("1.0.0"), QStringLiteral("v1.1.0"), outcomeTestStartMs(), log,
+                      outcomeTestStartMs() + 30000).status,
+             Status::Pending);
+}
+
+void AppUpdateCheckCoordinatorTests::installOutcomeAppliedLineWinsOverAFailureThatFollowsIt()
+{
+    using namespace AppUpdateInstallOutcome;
+    // The script writes "Starting updated SongBird." after the files are swapped and before
+    // Start-Process; the only failure that can follow is the launch of the new executable
+    // failing. The files are already in place, so that is not an install failure: the first
+    // verdict line of the attempt is the verdict.
+    const QString log = QStringLiteral(
+        "2026-12-14T15:00:32.7654321+08:00 Starting updated SongBird.\n"
+        "2026-12-14T15:00:33.0000000+08:00 Update failed: This command cannot be run due to error: Access is denied.\n");
+    const Result result = evaluate(QStringLiteral("1.0.0"), QStringLiteral("v1.1.0"),
+                                   outcomeTestStartMs(), log,
+                                   outcomeTestStartMs() + 40000);
+    QCOMPARE(result.status, Status::Applied);
+    QVERIFY(result.failureDetail.isEmpty());
 }
 
 QTEST_MAIN(AppUpdateCheckCoordinatorTests)

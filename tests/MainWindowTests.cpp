@@ -157,6 +157,7 @@ private slots:
     void backgroundTaskCancelButtonOnlyShowsForCancellableTasks();
     void trayProxyToggleTextAndEnablementFollowProxyState();
     void disabledActionsNameTheirBlockerInTooltips();
+    void menusThatCarryDisabledReasonsShowActionTooltips();
     void requestExitShowsConfirmationEvenWhenHideToTrayIsEnabled();
     void requestExitConfirmationUsesMainWindowAsParentWhenHidden();
     void statusLabelsUseThemePropertiesInsteadOfInlineStyleSheets();
@@ -3715,6 +3716,65 @@ void MainWindowTests::disabledActionsNameTheirBlockerInTooltips()
     QCOMPARE(emptyTestAction->toolTip(), QStringLiteral("Select a server first."));
     QCOMPARE(emptyMoveAction->toolTip(), QStringLiteral("Select a server first."));
     QCOMPARE(emptyTunAction->toolTip(), QStringLiteral("Select exactly one server."));
+}
+
+// A tooltip on a menu action is not shown unless the menu says so: QMenu hides action tooltips by
+// default, so the disabled-reason tooltips above were set correctly and then never rendered in
+// the two places most of those actions live -- the server table's context menu and the Help menu.
+// The toolbar needs no switch (a disabled QToolButton still gets the tooltip event).
+void MainWindowTests::menusThatCarryDisabledReasonsShowActionTooltips()
+{
+    MainWindow window;
+    window.setConfig(createServerSelectionConfig());
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* helpMenu = window.findChild<QMenu*>(QStringLiteral("helpMenu"));
+    QVERIFY(helpMenu != nullptr);
+    // The Help menu holds the update entries BackgroundTaskActionsController manages.
+    QVERIFY(helpMenu->toolTipsVisible());
+    bool helpMenuCarriesManagedAction = false;
+    for (QAction* action : helpMenu->actions()) {
+        if (action != nullptr && action->objectName() == QStringLiteral("updateSubscriptionsAction")) {
+            helpMenuCarriesManagedAction = true;
+        }
+    }
+    QVERIFY(helpMenuCarriesManagedAction);
+
+    auto* serverView = window.findChild<QTableView*>(QStringLiteral("serverTableView"));
+    QVERIFY(serverView != nullptr);
+    const QModelIndex blank = serverView->model()->index(0, 0);
+    QVERIFY(blank.isValid());
+    selectServerRow(serverView, blank.row());
+    QCoreApplication::processEvents();
+    const QPoint menuPoint = serverView->visualRect(blank).center();
+
+    QMetaObject::invokeMethod(
+        &window,
+        "showServerContextMenu",
+        Qt::DirectConnection,
+        Q_ARG(QPoint, menuPoint));
+
+    // Identify the server context menu by an action only it carries, not by "a QMenu that is
+    // not the Help menu": earlier cases leave other popups (the location submenu, a tray menu)
+    // among the top-level widgets, and those carry no disabled-reason action.
+    QMenu* contextMenu = nullptr;
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+        auto* menu = qobject_cast<QMenu*>(widget);
+        if (menu == nullptr) {
+            continue;
+        }
+        for (QAction* action : menu->actions()) {
+            if (action != nullptr && action->objectName() == QStringLiteral("toggleServerFavoriteAction")) {
+                contextMenu = menu;
+            }
+        }
+    }
+    QVERIFY2(contextMenu != nullptr, "the server context menu did not open");
+    QVERIFY(contextMenu->toolTipsVisible());
+
+    contextMenu->close();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
 
 void MainWindowTests::requestExitShowsConfirmationEvenWhenHideToTrayIsEnabled()

@@ -10,8 +10,11 @@ namespace AppUpdateInstallOutcome {
 enum class Status {
     // No pending marker: nothing to report.
     None,
-    // The running version is the pending one (or newer): the install landed, or the
-    // user installed it by hand. Clear the marker silently.
+    // The install landed: the running version is the pending one (or newer), or the log
+    // carries this attempt's "Starting updated SongBird." line, which the script writes only
+    // after the new executable is in place -- the process reading it may still be the old
+    // version if the user relaunched the old executable by hand while the script waited.
+    // Clear the marker silently.
     Applied,
     // The version is still the old one and the install is known not to have landed:
     // either the log carries an "Update failed:" line from this attempt, or the attempt

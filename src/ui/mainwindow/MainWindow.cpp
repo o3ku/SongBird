@@ -1059,6 +1059,9 @@ void MainWindow::createToolbarMenus(QToolBar* toolBar, QMenu*& helpMenu)
 
     helpMenu = new QMenu(tr("Help"), toolBar);
     helpMenu->setObjectName(QStringLiteral("helpMenu"));
+    // QMenu hides action tooltips by default; the update entries below carry their blocker as
+    // the tooltip while disabled (BackgroundTaskActionsController), so the menu has to show it.
+    helpMenu->setToolTipsVisible(true);
     helpMenu->addAction(aboutAction_);
     helpMenu->addAction(shortcutsAction_);
     helpMenu->addAction(networkCheckAction_);
