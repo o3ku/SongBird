@@ -116,28 +116,23 @@ void LocalPortConflictCheckTests::readinessSeesARealListenerQuickly()
     QVERIFY(CoreListenReadiness::waitUntilListening(server.serverPort(), 5000));
     QVERIFY2(timer.elapsed() < 1000, qPrintable(QString::number(timer.elapsed())));
 
-    // A closed port answers the connect probe with "refused" -- but not on every platform, and
-    // not at once. Right after QTcpServer::close() the BSD stack (macOS) can still complete a
-    // loopback connect to the port for a moment, so the port that *was* listening is the wrong
-    // A closed port answers the connect probe with "refused" -- but not on every platform, and
-    // not at once. Right after QTcpServer::close() the BSD stack (macOS) can still complete a
-    // loopback connect to the port for a moment, so the port that *was* listening is the wrong
-    // witness for "not listening". A port this process never listened on is the honest one: an
-    // outbound loopback connection gets its local port from the kernel's ephemeral range, nothing
-    // is listening there, and closing the socket leaves no listener behind to half-accept.
-    int neverListenedPort = 0;
+    // The positive control for the probe's connect half: a real listener has a peer. The BSD
+    // stack's answer to a refused loopback connect is a socket Qt reports as connected, with no
+    // peer and the refusal surfacing only on the first write -- so "connected" alone cannot be
+    // the verdict, on macOS or anywhere that behaves like it.
     {
-        QTcpServer sink;
-        QVERIFY(sink.listen(QHostAddress::LocalHost, 0));
-        QTcpSocket outbound;
-        outbound.connectToHost(QHostAddress::LocalHost, sink.serverPort());
-        QVERIFY(outbound.waitForConnected(1000));
-        neverListenedPort = outbound.localPort();
-        outbound.disconnectFromHost();
-        sink.close();
+        QTcpSocket toListener;
+        toListener.connectToHost(QHostAddress::LocalHost, server.serverPort());
+        QVERIFY(toListener.waitForConnected(1000));
+        QVERIFY(!toListener.peerAddress().isNull());
     }
-    QVERIFY(neverListenedPort > 0);
-    QVERIFY(!CoreListenReadiness::waitUntilListening(neverListenedPort, 300));
+
+    // And the refusal itself: the same port, once the listener is gone. Before the peer check
+    // this read as "listening" on macOS within the 300 ms, which made the startup readiness
+    // wait unable to tell a dead core from a live one wherever no listener table exists.
+    const quint16 closedPort = server.serverPort();
+    server.close();
+    QVERIFY(!CoreListenReadiness::waitUntilListening(closedPort, 300));
 }
 
 void LocalPortConflictCheckTests::reportsFirstOccupiedPortInOrder()
