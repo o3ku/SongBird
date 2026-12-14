@@ -126,6 +126,8 @@ QThreadStorage<QNetworkAccessManager*>& probeManagers()
     return storage;
 }
 
+// With no application object there is no thread pool running probes either, so that case is
+// treated as the GUI thread and gets the per-call manager: the safe default, never a leak.
 bool isGuiThread()
 {
     const QCoreApplication* application = QCoreApplication::instance();
