@@ -25,6 +25,7 @@ void MainWindowShortcutController::setup()
     setupExitShortcut();
     setupSubscriptionTabShortcuts();
     setupShortcutsCheatSheetShortcut();
+    setupProxyToggleShortcuts();
 }
 
 void MainWindowShortcutController::setupFilterShortcut()
@@ -73,6 +74,28 @@ void MainWindowShortcutController::setupUpdateShortcuts()
             }
         });
         context_.owner->addAction(context_.updateCurrentSubscriptionAction);
+    }
+}
+
+void MainWindowShortcutController::setupProxyToggleShortcuts()
+{
+    if (context_.owner == nullptr) {
+        return;
+    }
+
+    // The checkable toolbar actions themselves carry the chords, so a shortcut
+    // press is indistinguishable from a toolbar click -- checked state, enablement
+    // and the toggle decision all come from the same path.
+    if (context_.proxyToggleAction != nullptr) {
+        context_.proxyToggleAction->setShortcut(QKeySequence(Qt::ALT | Qt::Key_P));
+        context_.proxyToggleAction->setShortcutContext(Qt::WindowShortcut);
+        context_.owner->addAction(context_.proxyToggleAction);
+    }
+
+    if (context_.tunToggleAction != nullptr) {
+        context_.tunToggleAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T));
+        context_.tunToggleAction->setShortcutContext(Qt::WindowShortcut);
+        context_.owner->addAction(context_.tunToggleAction);
     }
 }
 

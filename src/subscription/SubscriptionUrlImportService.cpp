@@ -120,7 +120,10 @@ OperationResult SubscriptionUrlImportService::importAndUpdate(
         lines.append(updateResult.message);
     }
 
-    return updateResult.success
-        ? OperationResult::ok(lines.join(QStringLiteral("\n")))
+    if (updateResult.success) {
+        return OperationResult::ok(lines.join(QStringLiteral("\n")));
+    }
+    return updateResult.cancelled
+        ? OperationResult::cancel(lines.join(QStringLiteral("\n")))
         : OperationResult::fail(lines.join(QStringLiteral("\n")));
 }

@@ -156,6 +156,7 @@ private:
     void persistUiState();
     bool isProxyActivationInProgress() const;
     void cancelBackgroundTasksForProxyStartup();
+    void cancelActiveBackgroundTask();
     void startManagedProxyCoreInternal(
         bool skipTunCleanup,
         bool showStartupOverlay = false);
@@ -199,6 +200,10 @@ private:
     void autoBackupCurrentConfig();
     void restoreConfigFromBackup();
     void checkAppUpdates(bool manual);
+    // Consumes the pending-update marker recorded before quitting for an update: if the
+    // install did not land, reports it once (tray + log) instead of leaving the failure
+    // buried in updates/update-songbird.log.
+    void reportPendingAppUpdateOutcome();
     void openSettingsDialog(int initialTab = 0);
     void applySettingsDialogResult(const Config& updatedConfig);
     void openAboutDialog();
@@ -218,7 +223,8 @@ private:
     bool askRestartAsAdministratorForTun() const;
     bool promptRestartAsAdministratorForTun();
     void promptRestartForLanguageChange();
-    bool promptRestartForDownloadedAppUpdate(const QString& newExecutablePath, QWidget* parent);
+    bool promptRestartForDownloadedAppUpdate(
+        const QString& newExecutablePath, const QString& version, QWidget* parent);
     bool promptOpenDownloadedAppUpdatePackage(const QString& packagePath, QWidget* parent);
     bool restartApplication(bool requireAdministrator);
     bool isCoreRunning() const;

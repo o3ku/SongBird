@@ -121,6 +121,25 @@ QString trayRoutingSummaryText(const QString& routingSummary)
 
 } // namespace
 
+QString TrayMenuSupport::proxyToggleActionText(ProxyUiState proxyUiState)
+{
+    switch (proxyUiState) {
+    case ProxyUiState::Active:
+    case ProxyUiState::Inconsistent:
+        return trayText("Stop Proxy");
+    case ProxyUiState::Transitioning:
+        return trayText("Starting...");
+    case ProxyUiState::Idle:
+        break;
+    }
+    return trayText("Start Proxy");
+}
+
+bool TrayMenuSupport::proxyToggleActionEnabled(ProxyUiState proxyUiState)
+{
+    return proxyUiState != ProxyUiState::Transitioning;
+}
+
 QString TrayMenuSupport::formatTestResult(const QString& value)
 {
     const QString normalized = value.trimmed();

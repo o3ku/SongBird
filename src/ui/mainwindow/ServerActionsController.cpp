@@ -1,6 +1,7 @@
 #include "ui/mainwindow/ServerActionsController.h"
 
 #include <QAction>
+#include <QCoreApplication>
 #include <QApplication>
 #include <QClipboard>
 #include <QKeySequence>
@@ -47,6 +48,10 @@ void showPopupMenu(QMenu* menu, const QPoint& globalPosition)
         return;
     }
 
+    // QMenu hides action tooltips by default, and the disabled-reason tooltips set in
+    // applyEnabledState() are the only way a greyed-out entry here can say why. The menu is
+    // built per right-click, so the switch has to be flipped per menu.
+    menu->setToolTipsVisible(true);
     QObject::connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
     menu->popup(globalPosition);
 }
@@ -108,6 +113,27 @@ ServerActionsController::ServerActionsController(
     , appendLog_(std::move(appendLog))
     , selectedShareLinks_(std::move(selectedShareLinks))
 {
+    const QList<QAction*> actions = {
+        context_.editServerAction,
+        context_.copyUrlAction,
+        context_.copyShareLinkAction,
+        context_.exportShareLinksAction,
+        context_.exportClashYamlAction,
+        context_.removeServerAction,
+        context_.moveServerTopAction,
+        context_.moveServerUpAction,
+        context_.moveServerDownAction,
+        context_.moveServerBottomAction,
+        context_.testAction,
+        context_.setDefaultServerAction,
+        context_.setDefaultServerWithTunAction,
+        context_.connectSoloServerAction,
+    };
+    for (QAction* action : actions) {
+        if (action != nullptr) {
+            defaultToolTips_.insert(action, action->toolTip());
+        }
+    }
 }
 
 void ServerActionsController::setup()
@@ -249,8 +275,7 @@ void ServerActionsController::setup()
     }
 }
 
-ServerActionsController::ActionState
-ServerActionsController::buildActionState(const SelectionSnapshot& snapshot) const
+ServerActionsController::ActionState ServerActionsController::buildActionState(const SelectionSnapshot& snapshot) const
 {
     const bool hasSelection = !snapshot.selectedItems.isEmpty();
     const bool hasSingleSelection = snapshot.selectedItems.size() == 1;
@@ -258,73 +283,62 @@ ServerActionsController::buildActionState(const SelectionSnapshot& snapshot) con
     const bool canReorder = hasSelection && snapshot.hasServers;
     const bool canSpeedTest = hasSelection && snapshot.canStartTask;
 
-    return {
-        hasSelection,
-        hasSingleSelection,
-        hasShareExports,
-        canReorder,
-        canSpeedTest
-    };
+    ActionState state;
+    state.hasSelection = hasSelection;
+    state.hasSingleSelection = hasSingleSelection;
+    state.hasShareExports = hasShareExports;
+    state.canReorder = canReorder;
+    state.canSpeedTest = canSpeedTest;
+    state.hasMultipleServers = snapshot.hasServers;
+    state.speedTestBlockReason = snapshot.backgroundTaskBlockReason;
+    return state;
 }
 
 void ServerActionsController::syncActionState(const ActionState& state)
 {
-    if (context_.editServerAction != nullptr) {
-        context_.editServerAction->setEnabled(state.hasSelection);
-    }
+    // Every disabled action names its blocker as its tooltip; enabling restores the
+    // action's own default tooltip. A greyed-out entry that says nothing reads as
+    // broken, and the selection-dependent ones are exactly where a new user looks.
+    const auto apply = [this](QAction* action, bool enabled, const QString& disabledReason) {
+        if (action == nullptr) {
+            return;
+        }
+        action->setEnabled(enabled);
+        action->setToolTip(enabled ? defaultToolTips_.value(action) : disabledReason);
+    };
+    const QString selectServer = QCoreApplication::translate(
+        "ServerActionsController", "Select a server first.");
+    const QString selectOneServer = QCoreApplication::translate(
+        "ServerActionsController", "Select exactly one server.");
+    const QString noShareableSelection = state.hasSelection
+        ? QCoreApplication::translate(
+              "ServerActionsController", "The selected servers have no shareable form.")
+        : selectServer;
+    const QString reorderReason = state.hasSelection
+        ? QCoreApplication::translate(
+              "ServerActionsController", "Add another server to reorder.")
+        : selectServer;
+    const QString speedTestReason = !state.hasSelection
+        ? selectServer
+        : state.speedTestBlockReason;
 
-    if (context_.copyUrlAction != nullptr) {
-        context_.copyUrlAction->setEnabled(state.hasShareExports);
-    }
-
-    if (context_.copyShareLinkAction != nullptr) {
-        context_.copyShareLinkAction->setEnabled(state.hasShareExports);
-    }
-
+    apply(context_.editServerAction, state.hasSelection, selectServer);
+    apply(context_.copyUrlAction, state.hasShareExports, noShareableSelection);
+    apply(context_.copyShareLinkAction, state.hasShareExports, noShareableSelection);
     // The two export actions share copyShareLinkAction's condition: a node that cannot produce a
     // share link cannot be exported as one, and the YAML writer skips exactly the same node types
     // (Custom, Unknown), so one flag covers both.
-    if (context_.exportShareLinksAction != nullptr) {
-        context_.exportShareLinksAction->setEnabled(state.hasShareExports);
-    }
-
-    if (context_.exportClashYamlAction != nullptr) {
-        context_.exportClashYamlAction->setEnabled(state.hasShareExports);
-    }
-
-    if (context_.removeServerAction != nullptr) {
-        context_.removeServerAction->setEnabled(state.hasSelection);
-    }
-
-    if (context_.moveServerTopAction != nullptr) {
-        context_.moveServerTopAction->setEnabled(state.canReorder);
-    }
-
-    if (context_.moveServerUpAction != nullptr) {
-        context_.moveServerUpAction->setEnabled(state.canReorder);
-    }
-
-    if (context_.moveServerDownAction != nullptr) {
-        context_.moveServerDownAction->setEnabled(state.canReorder);
-    }
-
-    if (context_.moveServerBottomAction != nullptr) {
-        context_.moveServerBottomAction->setEnabled(state.canReorder);
-    }
-
-    if (context_.setDefaultServerAction != nullptr) {
-        context_.setDefaultServerAction->setEnabled(state.hasSelection);
-    }
-    if (context_.setDefaultServerWithTunAction != nullptr) {
-        context_.setDefaultServerWithTunAction->setEnabled(state.hasSingleSelection);
-    }
-    if (context_.connectSoloServerAction != nullptr) {
-        context_.connectSoloServerAction->setEnabled(state.hasSingleSelection);
-    }
-
-    if (context_.testAction != nullptr) {
-        context_.testAction->setEnabled(state.canSpeedTest);
-    }
+    apply(context_.exportShareLinksAction, state.hasShareExports, noShareableSelection);
+    apply(context_.exportClashYamlAction, state.hasShareExports, noShareableSelection);
+    apply(context_.removeServerAction, state.hasSelection, selectServer);
+    apply(context_.moveServerTopAction, state.canReorder, reorderReason);
+    apply(context_.moveServerUpAction, state.canReorder, reorderReason);
+    apply(context_.moveServerDownAction, state.canReorder, reorderReason);
+    apply(context_.moveServerBottomAction, state.canReorder, reorderReason);
+    apply(context_.setDefaultServerAction, state.hasSelection, selectServer);
+    apply(context_.setDefaultServerWithTunAction, state.hasSingleSelection, selectOneServer);
+    apply(context_.connectSoloServerAction, state.hasSingleSelection, selectOneServer);
+    apply(context_.testAction, state.canSpeedTest, speedTestReason);
 }
 
 void ServerActionsController::showContextMenu(const QPoint& position)

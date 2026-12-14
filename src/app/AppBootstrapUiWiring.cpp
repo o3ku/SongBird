@@ -166,9 +166,10 @@ void AppBootstrap::wireUiObjects()
     userFeedback->openExternalUrlFn = [this](const QString& url) {
         openExternalUrl(url);
     };
-    userFeedback->promptRestartForDownloadedAppUpdateFn = [this](const QString& path, QWidget* parent) {
-        return promptRestartForDownloadedAppUpdate(path, parent);
-    };
+    userFeedback->promptRestartForDownloadedAppUpdateFn =
+        [this](const QString& path, const QString& version, QWidget* parent) {
+            return promptRestartForDownloadedAppUpdate(path, version, parent);
+        };
     userFeedback->promptOpenDownloadedAppUpdatePackageFn = [this](const QString& path, QWidget* parent) {
         return promptOpenDownloadedAppUpdatePackage(path, parent);
     };
