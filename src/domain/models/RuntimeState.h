@@ -31,8 +31,21 @@ struct RuntimeStateSnapshot {
     QString routingSummary;
     QString listenSummary;
     ProxyUiState proxyUiState = ProxyUiState::Idle;
+    // True while the session is up on a waived outbound check (the gate and the direct
+    // cross-check both failed, so the exit was never verified). The tray and the window
+    // title qualify their running text with it; the status bar already carries the full
+    // warning sentence in currentServerWarning. Only meaningful while proxyUiState is
+    // Active -- the flag can outlive the session until the next activation supersedes it.
+    bool exitUnverified = false;
     SystemProxyMode systemProxyMode = SystemProxyMode::ForcedClear;
     bool systemProxyApplied = false;
+    // The decision inputs behind proxyUiState, carried so the toolbar can name
+    // the unmet condition and offer the right action instead of a generic
+    // "inconsistent" label. They are display inputs only: RuntimeState's
+    // change signals still compare the fields they always compared.
+    bool coreRunning = false;
+    bool coreReady = false;
+    bool outboundReachable = false;
     bool autoRunEnabled = false;
 };
 
@@ -49,6 +62,7 @@ signals:
     void snapshotApplied(const RuntimeStateSnapshot& snapshot);
     void currentServerSegmentChanged(const QString& name, const QString& location, const QString& warning);
     void proxyUiStateChanged(ProxyUiState state);
+    void exitUnverifiedChanged(bool exitUnverified);
     void systemProxyStateChanged(int mode, bool enabled);
     void autoRunChanged(bool enabled);
     void routingStatusChanged(const QString& routingText, const QString& listenText);

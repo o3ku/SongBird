@@ -181,6 +181,12 @@ public:
     // really up, so a node that answers nothing can never be reported as active just because its geo
     // lookup happened to succeed.
     bool outboundReachable() const;
+    // True while the session is up on a waived outbound check: the gate failed, direct
+    // connectivity failed too, and the warning sentence is still up. The tray and the window
+    // title qualify their "running" text with it, because plain "Running" / "Proxy ON" read
+    // as "the exit was verified" when nothing was verified at all. The flag itself is the
+    // health watchdog's (it owns the retraction); this is only the read the UI sync needs.
+    bool exitUnverified() const;
     void setServerWarning(QString warning);
     bool isManagedProxyActive() const;
     void adoptManagedSystemProxy(bool active);

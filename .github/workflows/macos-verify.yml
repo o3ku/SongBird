@@ -52,7 +52,19 @@ jobs:
         run: |
           # qt@5 is deprecated but not disabled; the alternative is compiling Qt5 from
           # source on every run. See release.yml for the full note.
-          brew install qt@5
+          #
+          # On macos-15-intel Homebrew publishes no bottles any more (Intel support
+          # ended in September 2026), so the whole qt@5 tree builds from source and
+          # its python@3.15 link step trips over a stale /usr/local/bin/idle3.15
+          # the runner image ships -- a file Homebrew does not own, so nothing
+          # unlinks it first. The install aborts at that first collision, so link
+          # python@3.15 with --overwrite (the remedy brew itself prints) and
+          # resume the install; anything that still fails after that is a real
+          # error, not this collision.
+          brew install qt@5 || {
+            brew link --overwrite python@3.15
+            brew install qt@5
+          }
           command -v ninja >/dev/null || brew install ninja
           echo "QT_PREFIX=$(brew --prefix qt@5)" >> "$GITHUB_ENV"
 

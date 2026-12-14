@@ -48,8 +48,12 @@ RuntimeStateSnapshot RuntimeStateSnapshotBuilder::buildSnapshot(const Inputs& in
         snapshot.listenSummary = buildListenSummaryText(*inputs.config);
     }
     snapshot.proxyUiState = computeProxyUiState(inputs);
+    snapshot.exitUnverified = inputs.exitUnverified;
     snapshot.systemProxyMode = inputs.systemProxyMode;
     snapshot.systemProxyApplied = inputs.systemProxyApplied;
+    snapshot.coreRunning = inputs.coreRunning;
+    snapshot.coreReady = inputs.coreReady;
+    snapshot.outboundReachable = inputs.outboundReachable;
     snapshot.autoRunEnabled = inputs.autoRunEnabled;
     logProxySyncDiagnostic(inputs, snapshot);
     return snapshot;
@@ -125,7 +129,8 @@ void RuntimeStateSnapshotBuilder::logProxySyncDiagnostic(const Inputs& inputs, c
         return;
     }
 
-    const QString diagnostic = QStringLiteral(
+    const QString diagnostic = QCoreApplication::translate(
+        "AppBootstrap",
         "Proxy UI state inconsistent: phase=%1 coreProcessRunning=%2 coreReady=%3 "
         "systemProxyApplied=%4 outboundReachable=%5 currentServerLocation=\"%6\" systemProxyMode=%7")
         .arg(inputs.proxyPhaseName)
@@ -139,5 +144,14 @@ void RuntimeStateSnapshotBuilder::logProxySyncDiagnostic(const Inputs& inputs, c
     lastProxyUiStateLogged_ = ProxyUiState::Inconsistent;
     if (callbacks_.appendLog) {
         callbacks_.appendLog(diagnostic);
+        // Name the cause in plain language when it is the known one: the core
+        // is still running but the system proxy is off, so somebody turned it
+        // off outside the app while the session was active. The other
+        // Inconsistent shapes keep only the diagnostic above.
+        if (inputs.coreRunning && !snapshot.systemProxyApplied) {
+            callbacks_.appendLog(QCoreApplication::translate(
+                "AppBootstrap",
+                "The system proxy was turned off outside the app while the session is running."));
+        }
     }
 }

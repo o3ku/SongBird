@@ -14,6 +14,12 @@ public:
     struct Snapshot {
         ProxyUiState uiState = ProxyUiState::Idle;
         bool tunEnabled = false;
+        // The decision inputs behind uiState, so the Inconsistent tooltip can
+        // name the unmet condition instead of a generic "check logs".
+        bool coreRunning = false;
+        bool coreReady = false;
+        bool systemProxyApplied = false;
+        bool outboundReachable = false;
         QList<CoreType> existingCoreTypes;
         QList<CoreTypeItem> coreTypeItems;
     };

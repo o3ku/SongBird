@@ -184,14 +184,23 @@ void AppBootstrap::wireProxySessionSignals()
                              reason, spentGroupTargetId);
                      });
     // UDP relay diagnosis. TUN mode plus UDP Routing = "rule" is a promise that UDP leaves
-    // through the node; this asks that promise once per session and says something once when the
-    // node cannot keep it. It never changes the setting: falling back to "direct" would trade a
-    // visible failure for an invisible address leak, which is the exact trade this exists to
-    // refuse.
+    // through the node; this asks that promise once per session and says something exactly once
+    // when the node cannot keep it. The prompt is global because the alternative -- a notice per
+    // activation, or per node -- is the repetition that made it noise; the log line still records
+    // every session, and Help -> Network check is there for a fresh look. It never changes the
+    // setting: falling back to "direct" would trade a visible failure for an invisible address
+    // leak, which is the exact trade this exists to refuse.
     objects_->udpRelayDiagnosisCoordinator = std::make_unique<UdpRelayDiagnosisCoordinator>(
         UdpRelayDiagnosisCoordinator::Dependencies{
             [this]() { return config_.tun().tunModeItem.enableTun; },
             [this]() { return config_.tun().tunModeItem.udpRouting; },
+            [this]() { return config_.ui().udpRelayNoticeShown; },
+            [this]() {
+                // In-memory only here: the flag is UI state, and persistUiState() is what writes
+                // it to the .state.json like every other UI field. What matters is that the next
+                // activation reads it back as spent, not when the file is flushed.
+                config_.ui().udpRelayNoticeShown = true;
+            },
             [this](const QString& title, const QString& message) {
                 if (objects_->userFeedback != nullptr) {
                     objects_->userFeedback->showTrayMessage(title, message, false, 15000);
@@ -420,6 +429,12 @@ void AppBootstrap::wireRuntimeStateSignals()
                              return;
                          }
                          objects_->trayController->setProxyUiState(state);
+                     });
+    QObject::connect(objects_->runtimeState.get(), &RuntimeState::exitUnverifiedChanged,
+                     objects_->trayController.get(), [this](bool exitUnverified) {
+                         if (objects_->trayController != nullptr) {
+                             objects_->trayController->setExitUnverified(exitUnverified);
+                         }
                      });
     QObject::connect(objects_->runtimeState.get(), &RuntimeState::systemProxyStateChanged,
                      objects_->trayController.get(), [this](int mode, bool enabled) {

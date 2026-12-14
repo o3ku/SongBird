@@ -82,6 +82,9 @@ QJsonObject toUiStateObject(const Config& config)
     writeIfTrue(ui, QStringLiteral("mainQrPreviewVisible"), config.ui().mainQrPreviewVisible);
     writeIfTrue(ui, QStringLiteral("mainProxyEnabled"), config.ui().mainProxyEnabled);
     writeIfTrue(ui, QStringLiteral("coreSetupPromptShown"), config.ui().coreSetupPromptShown);
+    // Spent notice: written only once shown, so a state file from before the prompt existed reads
+    // back as unspent. Same one-shot shape as coreSetupPromptShown above.
+    writeIfTrue(ui, QStringLiteral("udpRelayNoticeShown"), config.ui().udpRelayNoticeShown);
 
     QJsonObject mainColumnWidths;
     for (auto it = config.ui().mainColumnWidths.constBegin(); it != config.ui().mainColumnWidths.constEnd(); ++it) {
@@ -177,6 +180,8 @@ void read(const QJsonObject& root, Config& config)
             readBool(ui, QStringLiteral("mainProxyEnabled"), config.ui().mainProxyEnabled);
         config.ui().coreSetupPromptShown =
             readBool(ui, QStringLiteral("coreSetupPromptShown"), config.ui().coreSetupPromptShown);
+        config.ui().udpRelayNoticeShown =
+            readBool(ui, QStringLiteral("udpRelayNoticeShown"), config.ui().udpRelayNoticeShown);
 
         const QJsonObject mainColumnWidths = readObject(ui, QStringLiteral("mainColumnWidths"));
         for (auto it = mainColumnWidths.constBegin(); it != mainColumnWidths.constEnd(); ++it) {

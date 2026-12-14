@@ -618,6 +618,14 @@ Restart SongBird as administrator now to apply the saved TUN setting?</source>
         <translation>代理正在启动。</translation>
     </message>
     <message>
+        <source>Proxy UI state inconsistent: phase=%1 coreProcessRunning=%2 coreReady=%3 systemProxyApplied=%4 outboundReachable=%5 currentServerLocation="%6" systemProxyMode=%7</source>
+        <translation>代理 UI 状态不一致：phase=%1 coreProcessRunning=%2 coreReady=%3 systemProxyApplied=%4 outboundReachable=%5 currentServerLocation="%6" systemProxyMode=%7</translation>
+    </message>
+    <message>
+        <source>The system proxy was turned off outside the app while the session is running.</source>
+        <translation>系统代理在会话运行期间被应用外关闭。</translation>
+    </message>
+    <message>
         <source>%1 is already running. Please wait for it to finish.</source>
         <translation>%1 正在进行，请等待其完成。</translation>
     </message>
@@ -930,6 +938,10 @@ Open the package now? It will mount in Finder — drag SongBird to Applications 
     <message>
         <source>Stopping the active core because system proxy was cleared.</source>
         <translation>由于已清除系统代理，正在停止活动核心。</translation>
+    </message>
+    <message>
+        <source>System proxy was turned off outside the app while the session is running. Traffic is no longer going through the proxy. Stop the session, then start it again to restore the proxy.</source>
+        <translation>系统代理在会话运行期间被应用外关闭，流量已不再经过代理。请先停止会话，再重新启动以恢复代理。</translation>
     </message>
     <message>
         <source>System proxy mode set to %1.</source>
@@ -2101,6 +2113,14 @@ The running core will be stopped before installation if needed.</source>
         <source>Warning: GitHub was unreachable, so this file was verified against a checksum from a download mirror only.</source>
         <translation>警告：无法访问 GitHub，因此此文件仅通过下载镜像提供的校验和进行了验证。</translation>
     </message>
+    <message>
+        <source>Warning: no SHA-256 checksum is published for %1, so the downloaded file could not be verified. Saving it anyway because the release publishes no checksum for this file; keep it only if you trust the source it was downloaded from.</source>
+        <translation>警告：没有为 %1 发布 SHA-256 校验和，因此无法验证下载的文件。仍会保存，因为该版本没有为此文件发布校验和；只有在你信任下载来源时才保留此文件。</translation>
+    </message>
+    <message>
+        <source>Warning: no SHA-256 checksum is published for this file, so it could not be verified.</source>
+        <translation>警告：没有为此文件发布 SHA-256 校验和，因此无法验证。</translation>
+    </message>
 </context>
 <context>
     <name>JsonConfigRepository</name>
@@ -2155,6 +2175,10 @@ The running core will be stopped before installation if needed.</source>
     <message>
         <source>Configuration file was corrupt; restored from backup %1.</source>
         <translation>配置文件已损坏，已从备份 %1 恢复。</translation>
+    </message>
+    <message>
+        <source>Configuration file was corrupt; restored from backup %1. The corrupt file was preserved as %2.</source>
+        <translation>配置文件已损坏，已从备份 %1 恢复。损坏的文件已保留为 %2。</translation>
     </message>
     <message>
         <source>Configuration file was written by a newer version of SongBird (schema version %1); it will not be overwritten.</source>
@@ -2916,6 +2940,14 @@ Switch this protocol to %3?</source>
         <translation>辅助核心退出（代码=%1）。</translation>
     </message>
     <message>
+        <source>Warning: the auxiliary core (sing-box) has stopped, so TUN traffic is down. Its automatic restart cannot run while the main core is still running; restart the proxy to bring it back.</source>
+        <translation>警告：辅助核心（sing-box）已停止，因此 TUN 流量已中断。主核心仍在运行时无法执行自动重启；请重启代理以恢复辅助核心。</translation>
+    </message>
+    <message>
+        <source>Auxiliary core stopped; TUN traffic is down.</source>
+        <translation>辅助核心已停止；TUN 流量已中断。</translation>
+    </message>
+    <message>
         <source>%1 Auto-restart disabled after %2 consecutive failures.</source>
         <translation>%1 连续失败 %2 次后已禁用自动重启。</translation>
     </message>
@@ -3023,6 +3055,10 @@ Switch this protocol to %3?</source>
         <translation>代理开</translation>
     </message>
     <message>
+        <source>Proxy ON (exit unverified)</source>
+        <translation>代理开（出口未验证）</translation>
+    </message>
+    <message>
         <source>Proxy OFF</source>
         <translation>代理关</translation>
     </message>
@@ -3053,6 +3089,22 @@ Switch this protocol to %3?</source>
     <message>
         <source>Proxy state is inconsistent. Check logs.</source>
         <translation>代理状态不一致。请检查日志。</translation>
+    </message>
+    <message>
+        <source>System proxy is off while the core is running. Stop the session, then start it again to restore the proxy.</source>
+        <translation>系统代理已关闭，但核心仍在运行。请先停止会话，再重新启动以恢复代理。</translation>
+    </message>
+    <message>
+        <source>Outbound is unreachable. Check the server and network, then stop and restart the session.</source>
+        <translation>出站连接不可达。请检查服务器和网络，然后停止并重新启动会话。</translation>
+    </message>
+    <message>
+        <source>Core is not running. Stop the session, then start it again.</source>
+        <translation>核心未运行。请先停止会话，再重新启动。</translation>
+    </message>
+    <message>
+        <source>Core is running but not ready yet. If it stays like this, stop the session and check the logs.</source>
+        <translation>核心正在运行但尚未就绪。如果长时间保持此状态，请停止会话并检查日志。</translation>
     </message>
     <message>
         <source>Stop the running core and clear system proxy.</source>
@@ -4038,8 +4090,16 @@ This setting still controls the fallback when the whole group fails.</source>
         <translation>运行中</translation>
     </message>
     <message>
+        <source>Running (exit unverified)</source>
+        <translation>运行中（出口未验证）</translation>
+    </message>
+    <message>
         <source>Starting</source>
         <translation>启动中</translation>
+    </message>
+    <message>
+        <source>Inconsistent</source>
+        <translation>不一致</translation>
     </message>
     <message>
         <source>Stopped</source>

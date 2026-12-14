@@ -61,6 +61,7 @@ private slots:
     void startFailsWhenTheOutboundNeverAnswers();
     void skipOutboundCheckAppliesTheProxyWithoutProbing();
     void gateFailureWithNoLocalConnectivityAppliesTheProxyAnyway();
+    void waivedWarningRetractionClearsExitUnverified();
     void theGateResultAndTheActivationIdReachTheLog();
     void anUnresolvableLocationDoesNotFailTheStartup();
     void stopDuringHeldOutboundCheckIgnoresLateResult();
@@ -83,6 +84,7 @@ private slots:
     void stopCancelsPendingRestartResume();
     void stopCancelsARestartScheduledAfterTheCoreExited();
     void stopDuringTunCleanupCancelsStartupResume();
+    void startDuringTunCleanupRecoversInsteadOfSticking();
     void stopClearsAdoptedManagedSystemProxy();
     void stopForCoreUpdateKeepsManagedProxyFlagWhenTheClearFails();
     void stopRestoresThroughTheCapturedSnapshotWhenWired();
@@ -97,6 +99,8 @@ private slots:
     void aSpentRestartBudgetOnTheMainCoreAnnouncesOneEvent();
     void aSpentRestartBudgetOnTheAuxiliaryCoreAnnouncesOneEvent();
     void aSpentRestartBudgetOnTheAuxiliaryCoreForgetsOwnershipOnce();
+    void aSpentMainCoreRestartBudgetStopsTheTunSidecar();
+    void auxiliaryCrashWarnsThatTunTrafficIsDown();
     void theDeadCoreForgetNeverWritesToADestroyedSession();
 
     void healthWatchWarnsAfterTwoConsecutiveFailedProbes();
@@ -1322,8 +1326,20 @@ void ProxySessionTests::gateFailureWithNoLocalConnectivityAppliesTheProxyAnyway(
     QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
     QSignalSpy activatedSpy(harness.session.get(), SIGNAL(activated(QString)));
     QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+    QSignalSpy checklistSpy(harness.session.get(), SIGNAL(checklistUpdated(QStringList)));
+    // Every UI sync, with the two facts the tray and title qualify on. The sync runs
+    // synchronously inside setServerWarning, so this also pins the publication order: a
+    // sync that can already see the waiver sentence must already see the flag, or the
+    // tray/title publish one snapshot claiming a verified exit.
+    QList<QPair<QString, bool>> syncs;
+    QObject::connect(harness.session.get(), &ProxySession::statusSyncRequested,
+                     harness.session.get(), [&harness, &syncs]() {
+                         syncs.append({harness.session->serverWarning(),
+                                       harness.session->exitUnverified()});
+                     });
 
     ProxySession::StartRequest request = harness.launchableRequest();
+    request.showOverlay = true;
     // A distinctive value, so the assertion below proves the *effective* resolver is logged rather
     // than whatever the defaults happen to be.
     request.config.dns().proxyServerDns = QStringLiteral("9.9.9.9");
@@ -1355,6 +1371,35 @@ void ProxySessionTests::gateFailureWithNoLocalConnectivityAppliesTheProxyAnyway(
     QVERIFY2(!findLogLine(lines, QStringLiteral("waived")).isEmpty(),
         qPrintable(lines.join(QStringLiteral("\n"))));
 
+    // The checklist must not claim the check passed either: the waived step carries the
+    // Warning mark, so the overlay cannot be read as "the exit was verified" while
+    // nothing was verified at all.
+    QString connectionItem;
+    for (const QList<QVariant>& emission : checklistSpy) {
+        for (const QString& item : emission.at(0).toStringList()) {
+            if (item.contains(QStringLiteral("Check outbound connection"))) {
+                connectionItem = item;
+            }
+        }
+    }
+    QVERIFY2(connectionItem.startsWith(
+                 coreStartupChecklistMark(CoreStartupCheckpointStatus::Warning)),
+        qPrintable(connectionItem));
+
+    // The tray and title qualify their running text from this flag, so a waived session
+    // must report it -- and every sync that could see the waiver sentence must already
+    // have seen it set, never one sync behind.
+    QVERIFY(harness.session->exitUnverified());
+    bool sawWaiverSync = false;
+    for (const QPair<QString, bool>& sync : syncs) {
+        if (sync.first.contains(QStringLiteral("could not be completed"))) {
+            sawWaiverSync = true;
+            QVERIFY2(sync.second,
+                "a UI sync saw the waiver warning before exitUnverified was armed");
+        }
+    }
+    QVERIFY(sawWaiverSync);
+
     // The one piece of evidence a "it must be DNS" explanation cannot be argued without. Asserted
     // on content rather than on the keys alone: a line that prints the keys with the wrong resolver
     // in them would answer the report with a confident lie.
@@ -1366,6 +1411,55 @@ void ProxySessionTests::gateFailureWithNoLocalConnectivityAppliesTheProxyAnyway(
         qPrintable(dns));
     QVERIFY2(dns.contains(QStringLiteral("proxyServerDns=9.9.9.9")), qPrintable(dns));
     QVERIFY2(dns.contains(QStringLiteral("fakeIp=")), qPrintable(dns));
+
+    harness.session->stop(true);
+}
+
+// The other half of the waiver: once this machine can reach the probe hosts directly
+// again, the warning is retracted and the exit-unverified flag the tray/title qualify on
+// must clear with it -- driven by a status sync, not left for some later incidental one.
+void ProxySessionTests::waivedWarningRetractionClearsExitUnverified()
+{
+    ProxySessionHarness harness(QByteArrayLiteral(""), FakeProxyAnswer::DropConnection);
+    QVERIFY(harness.tempDir.isValid());
+    QVERIFY(harness.proxyServer.listen());
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("singbox.exe"));
+    harness.activeServer = harness.launchableServer();
+    harness.currentServerIndexId = harness.activeServer->indexId;
+    harness.mainCore.emitExitOnStop = true;
+    harness.directConnectivityAvailable = false;
+    // The availability probe always answers, so the health watch never raises a warning
+    // of its own; its only job here is the short cadence the direct recheck shares.
+    auto script = std::make_shared<ScriptedAvailability>();
+    harness.session->setAvailabilityCheck(makeScriptedCheck(script), 10);
+
+    QVERIFY(!harness.session->exitUnverified());
+
+    QList<bool> syncFlags;
+    QObject::connect(harness.session.get(), &ProxySession::statusSyncRequested,
+                     harness.session.get(), [&harness, &syncFlags]() {
+                         syncFlags.append(harness.session->exitUnverified());
+                     });
+
+    harness.session->start(harness.launchableRequest());
+    harness.mainCore.triggerStarted(QStringLiteral("core is up"));
+
+    QTRY_COMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+    QTRY_VERIFY_WITH_TIMEOUT(harness.session->exitUnverified(), 5000);
+    QVERIFY(harness.session->serverWarning().contains(QStringLiteral("could not be completed")));
+
+    // The local network comes back. The recheck retracts the warning, the flag clears,
+    // and a sync carries the cleared flag to the tray and title.
+    const int syncsBeforeRecovery = syncFlags.size();
+    harness.directConnectivityAvailable = true;
+    QTRY_VERIFY_WITH_TIMEOUT(!harness.session->exitUnverified(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !harness.session->serverWarning().contains(QStringLiteral("could not be completed")), 5000);
+    QVERIFY2(syncFlags.size() > syncsBeforeRecovery,
+        "retraction must request a status sync, not wait for an incidental one");
+    QVERIFY(!syncFlags.last());
 
     harness.session->stop(true);
 }
@@ -1924,6 +2018,45 @@ void ProxySessionTests::stopDuringTunCleanupCancelsStartupResume()
     QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
 }
 
+// A start that arrives while a TUN cleanup is still running is rejected, but
+// the rejection must not strand the session: before this fix the phase stayed
+// at EnvironmentCleanup with nothing ever moving it out, which disabled
+// Start/Stop, the TUN switch, subscription updates and speed tests until the
+// program restarted. The assertions are synchronous, on purpose: the first
+// start resumes once its cleanup finishes (the CleaningThenResume machinery),
+// so a later phase read would describe that start, not the rejected one.
+void ProxySessionTests::startDuringTunCleanupRecoversInsteadOfSticking()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+
+    harness.tunCleanupDelayMs = 500;
+    harness.tunCleanupResult = OperationResult::ok(QStringLiteral("tun cleanup completed"));
+
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
+    QSignalSpy statusSpy(harness.session.get(), &ProxySession::statusSyncRequested);
+
+    ProxySession::StartRequest request;
+    request.config = Config{};
+    request.config.tun().tunModeItem.enableTun = true;
+    harness.session->start(request);
+
+    QTRY_COMPARE(harness.tunCleanupCount.load(), 1);
+    harness.session->start(request);
+
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
+    QVERIFY(!harness.session->isActivationInProgress());
+    QVERIFY(statusSpy.count() > 0);
+    QCOMPARE(failedSpy.count(), 0);
+    QCOMPARE(harness.mainCore.startCount, 0);
+
+    // The first start still resumes once its cleanup finishes, and terminates
+    // cleanly for this bare config -- the fix abandons only the rejected
+    // attempt, it does not cancel the one that was already running.
+    QTRY_COMPARE(failedSpy.count(), 1);
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
+}
+
 void ProxySessionTests::stopClearsAdoptedManagedSystemProxy()
 {
     ProxySessionHarness harness;
@@ -2442,6 +2575,63 @@ void ProxySessionTests::aSpentRestartBudgetOnTheAuxiliaryCoreForgetsOwnershipOnc
     }
     QCOMPARE(undoLines + undoFailedSpy.count(), 1);
     QVERIFY(!harness.session->isManagedProxyActive());
+}
+
+// When the main core burns its restart budget, the session is over -- but the
+// TUN sidecar it launched is not part of that exit, so without an explicit
+// stop it keeps intercepting traffic for a core that will never come back.
+// The sidecar is modelled as live here (running = true) rather than started
+// through a full Xray+TUN startup: the exit path under test does not consult
+// how the sidecar got there, only that it must be stopped.
+void ProxySessionTests::aSpentMainCoreRestartBudgetStopsTheTunSidecar()
+{
+    ProxySessionHarness harness;
+    harness.auxiliaryCore.running = true;
+    QSignalSpy stoppedSpy(harness.session.get(), &ProxySession::stopped);
+    QSignalSpy failedSpy(harness.session.get(), &ProxySession::failed);
+
+    for (int round = 1; round <= 5; ++round) {
+        harness.session->handleCoreExitedForTest(0, QProcess::CrashExit, false, false);
+    }
+
+    QCOMPARE(harness.auxiliaryCore.stopCount, 0);
+    QCOMPARE(failedSpy.count(), 0);
+
+    harness.session->handleCoreExitedForTest(0, QProcess::CrashExit, false, false);
+
+    QCOMPARE(harness.auxiliaryCore.stopCount, 1);
+    QVERIFY(!harness.auxiliaryCore.lastImmediate);
+    QCOMPARE(failedSpy.count(), 1);
+    QCOMPARE(stoppedSpy.count(), 0);
+}
+
+// The auxiliary core dies while the main core keeps running. The scheduled
+// restart is a full startInternal, which rejectOverlappingStart refuses
+// while the main core is up -- so without this fix the only trace is the
+// misleading "Restarting in Ns..." line and the UI keeps reporting connected
+// with a green health check. The fix says so in the log and in the server
+// warning instead. Asserted synchronously: the restart timer fires 3 s
+// later and its rejection is the same no-op, already warned about.
+void ProxySessionTests::auxiliaryCrashWarnsThatTunTrafficIsDown()
+{
+    ProxySessionHarness harness;
+    QVERIFY2(driveToProxying(harness), "session did not reach Proxying");
+
+    QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+    QSignalSpy failedSpy(harness.session.get(), &ProxySession::failed);
+    QSignalSpy stoppedSpy(harness.session.get(), &ProxySession::stopped);
+
+    harness.session->handleCoreExitedForTest(0, QProcess::CrashExit, false, true);
+
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+    QVERIFY(harness.mainCore.isRunning());
+    QVERIFY(!harness.session->serverWarning().isEmpty());
+    QVERIFY(harness.session->serverWarning().contains(QStringLiteral("Auxiliary core stopped")));
+    QVERIFY(!findLogLine(logLines(logSpy),
+        QStringLiteral("auxiliary core (sing-box) has stopped")).isEmpty());
+    QCOMPARE(failedSpy.count(), 0);
+    QCOMPARE(stoppedSpy.count(), 0);
+    QCOMPARE(harness.mainCore.stopCount, 0);
 }
 
 void ProxySessionTests::theDeadCoreForgetNeverWritesToADestroyedSession()

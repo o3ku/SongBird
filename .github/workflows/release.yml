@@ -349,7 +349,17 @@ jobs:
           # qt@5 is deprecated (2026-05-19) but not disabled, which happens a year later, so
           # it still installs and still prints a warning. It is used anyway because the
           # alternative is compiling Qt5 from source on every run.
-          brew install qt@5
+          #
+          # Same stale-link retry as macos-verify.yml: on macos-15-intel Homebrew
+          # publishes no bottles any more, so the qt@5 tree builds from source and
+          # its python@3.15 link step trips over a stale /usr/local/bin/idle3.15
+          # the runner image ships. Link it with --overwrite (the remedy brew
+          # itself prints) and resume the install; anything that still fails
+          # after that is a real error, not this collision.
+          brew install qt@5 || {
+            brew link --overwrite python@3.15
+            brew install qt@5
+          }
           command -v ninja >/dev/null || brew install ninja
           echo "QT_PREFIX=$(brew --prefix qt@5)" >> "$GITHUB_ENV"
 

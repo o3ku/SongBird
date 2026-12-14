@@ -152,6 +152,8 @@ private slots:
     void statusBarSupportFormatsLabelsAndTransientState();
     void windowTitleSupportFormatsAndElidesRuntimeState();
     void coreStatusRemainsStartingUntilStrictActivation();
+    void inconsistentToggleNamesTheUnmetCondition();
+    void trayTooltipNamesInconsistentInsteadOfStarting();
     void runtimeStatusLabelsRemainVisibleInStatusBar();
     void serverSelectionDoesNotShowTransientStatusMessage();
     void longBackgroundTaskStatusUsesThreeDotsAndTooltip();
@@ -1346,16 +1348,28 @@ void MainWindowTests::proxyToggleButtonUsesCheckedStateAndEmitsSignals()
 
     // Runtime state arrives as one snapshot, so the test keeps a snapshot and mutates the fields
     // it cares about: applyRuntimeState() replaces every field rather than merging one in.
+    // Inconsistent here is the external proxy-off shape: the core still runs but
+    // the system proxy is off, so the toggle stays enabled and acts as Stop.
     RuntimeStateSnapshot snapshot;
     snapshot.proxyUiState = ProxyUiState::Inconsistent;
+    snapshot.coreRunning = true;
+    snapshot.coreReady = true;
+    snapshot.systemProxyApplied = false;
+    snapshot.outboundReachable = true;
     window.applyRuntimeState(snapshot);
     QCoreApplication::processEvents();
-    QCOMPARE(proxyButton->text(), QStringLiteral("START"));
+    QCOMPARE(proxyButton->text(), QStringLiteral("STOP"));
     QVERIFY(!proxyButton->isChecked());
-    QVERIFY(!proxyButton->isEnabled());
+    QVERIFY(proxyButton->isEnabled());
+    QCOMPARE(proxyButton->toolTip(), QStringLiteral("System proxy is off while the core is running. Stop the session, then start it again to restore the proxy."));
+
+    proxyButton->click();
+    QCoreApplication::processEvents();
+    QCOMPARE(disableSpy.count(), 1);
 
     snapshot.currentServerLocation = QStringLiteral("United States, Los Angeles");
     snapshot.proxyUiState = ProxyUiState::Active;
+    snapshot.systemProxyApplied = true;
     window.applyRuntimeState(snapshot);
     QCoreApplication::processEvents();
     QCOMPARE(proxyButton->text(), QStringLiteral("STOP"));
@@ -1364,14 +1378,21 @@ void MainWindowTests::proxyToggleButtonUsesCheckedStateAndEmitsSignals()
 
     proxyButton->click();
     QCoreApplication::processEvents();
-    QCOMPARE(disableSpy.count(), 1);
+    QCOMPARE(disableSpy.count(), 2);
 
+    // Back to Inconsistent with the proxy off: Stop stays usable, it does not
+    // go back to a disabled START.
     snapshot.proxyUiState = ProxyUiState::Inconsistent;
+    snapshot.systemProxyApplied = false;
     window.applyRuntimeState(snapshot);
     QCoreApplication::processEvents();
-    QCOMPARE(proxyButton->text(), QStringLiteral("START"));
+    QCOMPARE(proxyButton->text(), QStringLiteral("STOP"));
     QVERIFY(!proxyButton->isChecked());
-    QVERIFY(!proxyButton->isEnabled());
+    QVERIFY(proxyButton->isEnabled());
+
+    proxyButton->click();
+    QCoreApplication::processEvents();
+    QCOMPARE(disableSpy.count(), 3);
 }
 
 void MainWindowTests::proxyToggleButtonRemainsEnabledToDisableActiveProxyWithoutServers()
@@ -1720,6 +1741,7 @@ void MainWindowTests::trayMenuSupportBuildsServerAndRoutingEntries()
         QStringLiteral("2.2.1"),
         QStringLiteral("First"),
         ProxyUiState::Active,
+        false,
         true,
         false,
         true,
@@ -1729,11 +1751,42 @@ void MainWindowTests::trayMenuSupportBuildsServerAndRoutingEntries()
         QStringLiteral("SongBird 2.2.1\nCurrent: First\nAuto Run: OFF\nRouting: Direct\nCore Running | Proxy ON | Tun ON"));
     QVERIFY(!tooltip.contains(QStringLiteral("Advanced")));
 
+    // Up on a waived outbound check, the tray must not claim a verified exit.
+    const QString unverifiedTooltip = TrayMenuSupport::buildToolTip(
+        nullptr,
+        QStringLiteral("2.2.1"),
+        QStringLiteral("First"),
+        ProxyUiState::Active,
+        true,
+        true,
+        false,
+        true,
+        QStringLiteral("Direct"));
+    QVERIFY2(unverifiedTooltip.contains(
+                 QStringLiteral("Core Running (exit unverified) | Proxy ON | Tun ON")),
+        qPrintable(unverifiedTooltip));
+
+    // The flag can outlive the session; a stopped core is just stopped.
+    const QString stoppedTooltip = TrayMenuSupport::buildToolTip(
+        nullptr,
+        QStringLiteral("2.2.1"),
+        QStringLiteral("First"),
+        ProxyUiState::Idle,
+        true,
+        false,
+        false,
+        false,
+        QStringLiteral("Direct"));
+    QVERIFY2(stoppedTooltip.contains(QStringLiteral("Core Stopped | Proxy OFF | Tun OFF")),
+        qPrintable(stoppedTooltip));
+    QVERIFY(!stoppedTooltip.contains(QStringLiteral("unverified")));
+
     const QString advancedOnlyTooltip = TrayMenuSupport::buildToolTip(
         nullptr,
         QStringLiteral("2.2.1"),
         QStringLiteral("First"),
         ProxyUiState::Active,
+        false,
         true,
         false,
         false,
@@ -3477,6 +3530,7 @@ void MainWindowTests::windowTitleSupportFormatsAndElidesRuntimeState()
         QString(),
         ProxyUiState::Idle,
         false,
+        false,
         widget.fontMetrics(),
         300);
     QCOMPARE(defaultTitle, QStringLiteral("SongBird [Unknown] [None] [Proxy OFF] [TUN OFF]"));
@@ -3486,12 +3540,36 @@ void MainWindowTests::windowTitleSupportFormatsAndElidesRuntimeState()
         QStringLiteral("sing-box"),
         longServerName,
         ProxyUiState::Active,
+        false,
         true,
         widget.fontMetrics(),
         90);
     QVERIFY(activeTitle.startsWith(QStringLiteral("SongBird [sing-box] [")));
     QVERIFY(activeTitle.contains(QStringLiteral("[Proxy ON] [TUN ON]")));
     QVERIFY(!activeTitle.contains(longServerName));
+
+    // Up on a waived outbound check, the title must not claim a verified exit.
+    const QString unverifiedTitle = MainWindowTitleSupport::formatWindowTitle(
+        QStringLiteral("sing-box"),
+        QStringLiteral("First"),
+        ProxyUiState::Active,
+        true,
+        true,
+        widget.fontMetrics(),
+        300);
+    QCOMPARE(unverifiedTitle,
+        QStringLiteral("SongBird [sing-box] [First] [Proxy ON (exit unverified)] [TUN ON]"));
+
+    // The flag can outlive the session; a stopped proxy is just off.
+    const QString stoppedTitle = MainWindowTitleSupport::formatWindowTitle(
+        QStringLiteral("sing-box"),
+        QStringLiteral("First"),
+        ProxyUiState::Idle,
+        true,
+        false,
+        widget.fontMetrics(),
+        300);
+    QCOMPARE(stoppedTitle, QStringLiteral("SongBird [sing-box] [First] [Proxy OFF] [TUN OFF]"));
 }
 
 void MainWindowTests::coreStatusRemainsStartingUntilStrictActivation()
@@ -3506,12 +3584,67 @@ void MainWindowTests::coreStatusRemainsStartingUntilStrictActivation()
 
     RuntimeStateSnapshot snapshot;
     snapshot.proxyUiState = ProxyUiState::Inconsistent;
+    snapshot.coreRunning = true;
+    snapshot.coreReady = true;
+    snapshot.systemProxyApplied = false;
+    snapshot.outboundReachable = true;
     window.applyRuntimeState(snapshot);
     QCoreApplication::processEvents();
 
-    QCOMPARE(proxyButton->toolTip(), QStringLiteral("Proxy state is inconsistent. Check logs."));
+    QCOMPARE(proxyButton->toolTip(), QStringLiteral("System proxy is off while the core is running. Stop the session, then start it again to restore the proxy."));
+    QCOMPARE(proxyButton->text(), QStringLiteral("STOP"));
     QVERIFY(!proxyButton->isChecked());
-    QVERIFY(!proxyButton->isEnabled());
+    QVERIFY(proxyButton->isEnabled());
+}
+
+void MainWindowTests::inconsistentToggleNamesTheUnmetCondition()
+{
+    MainWindow window;
+    Config config = createServerSelectionConfig();
+    window.setConfig(config);
+    window.setExistingCoreTypes({CoreType::SingBox});
+
+    auto* proxyButton = window.findChild<QToolButton*>(QStringLiteral("proxyToggleButton"));
+    QVERIFY(proxyButton != nullptr);
+
+    // Ready core, proxy applied, outbound silent: the problem is reachability,
+    // not the proxy, so the tooltip says so instead of the proxy-off line.
+    RuntimeStateSnapshot snapshot;
+    snapshot.proxyUiState = ProxyUiState::Inconsistent;
+    snapshot.coreRunning = true;
+    snapshot.coreReady = true;
+    snapshot.systemProxyApplied = true;
+    snapshot.outboundReachable = false;
+    window.applyRuntimeState(snapshot);
+    QCoreApplication::processEvents();
+    QCOMPARE(proxyButton->toolTip(), QStringLiteral("Outbound is unreachable. Check the server and network, then stop and restart the session."));
+    QVERIFY(proxyButton->isEnabled());
+
+    // Core gone while the ready flag is stale: the tooltip names the core.
+    snapshot.coreRunning = false;
+    snapshot.coreReady = true;
+    snapshot.systemProxyApplied = false;
+    snapshot.outboundReachable = false;
+    window.applyRuntimeState(snapshot);
+    QCoreApplication::processEvents();
+    QCOMPARE(proxyButton->toolTip(), QStringLiteral("Core is not running. Stop the session, then start it again."));
+    QVERIFY(proxyButton->isEnabled());
+}
+
+void MainWindowTests::trayTooltipNamesInconsistentInsteadOfStarting()
+{
+    const QString tooltip = TrayMenuSupport::buildToolTip(
+        nullptr,
+        QStringLiteral("2.2.1"),
+        QStringLiteral("First"),
+        ProxyUiState::Inconsistent,
+        false,
+        false,
+        false,
+        true,
+        QStringLiteral("Direct (Advanced)"));
+    QVERIFY(tooltip.contains(QStringLiteral("Core Inconsistent | Proxy OFF | Tun ON")));
+    QVERIFY(!tooltip.contains(QStringLiteral("Core Starting")));
 }
 
 void MainWindowTests::runtimeStatusLabelsRemainVisibleInStatusBar()

@@ -117,7 +117,14 @@ OperationResult ConfigBackupService::restoreFromPath(const QString& backupPath) 
     }
 
     QJsonObject primaryRoot = document.object();
-    const QJsonObject stateRoot = ConfigBackupStateDocument::extractStateFromMergedRoot(primaryRoot);
+    QJsonObject stateRoot = ConfigBackupStateDocument::extractStateFromMergedRoot(primaryRoot);
+    // The backup carries no snapshot or session state, and the state file is replaced
+    // wholesale below: keep this machine's current values so the restore does not destroy
+    // the captured system proxy settings or end the live session's resume state.
+    ConfigBackupStateDocument::preserveMachineLocalState(
+        stateRoot,
+        ConfigBackupStateDocument::readJsonObject(
+            ConfigBackupStateDocument::stateConfigPathFor(configPath_, stateDirectory_)));
 
     const QFileInfo targetFileInfo(configPath_);
     if (!targetFileInfo.dir().exists() && !QDir().mkpath(targetFileInfo.dir().absolutePath())) {

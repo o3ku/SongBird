@@ -503,6 +503,11 @@ bool ProxySession::outboundReachable() const
     return outboundReachable_;
 }
 
+bool ProxySession::exitUnverified() const
+{
+    return healthWatch_->waivedOutboundWarningActive();
+}
+
 bool ProxySession::isManagedProxyActive() const
 {
     return managedSystemProxyActive_;
@@ -875,6 +880,14 @@ bool ProxySession::ensureTunCleanupCompleted(const StartupContext& context)
         if (tunCleanupState_ != TunCleanupState::Idle) {
             keepChecklistForUserDismissal(context.steps.environment,
                 QCoreApplication::translate("ProxySession", "TUN adapter cleanup is already in progress."));
+            // The attempt started nothing -- no core, no proxy, no config -- so there
+            // is nothing to fail, only an attempt to abandon. Leaving the phase at
+            // EnvironmentCleanup would keep Start/Stop, the TUN switch, subscription
+            // updates and speed tests disabled until the program restarts: nothing else
+            // ever moves the phase out of it. Cancel the attempt and sync, so the user
+            // can start again once the cleanup finishes.
+            cancelActivation();
+            emit statusSyncRequested();
             return false;
         }
 
@@ -1431,24 +1444,30 @@ void ProxySession::queryOutboundConnection(const QString& serverIndexId)
                     // the probe hosts even with the core out of the picture. Failing closed here
                     // would take away a proxy the user may need precisely *because* the local
                     // network is in trouble, so the check is waived and the session comes up --
-                    // with a warning that outlives the checklist in the status bar.
+                    // with a warning that outlives the checklist in the status bar. The step is
+                    // marked Warning, not Passed: a green check here reads as "the exit was
+                    // verified" when nothing was verified at all.
                     emit logMessage(tr("Outbound check waived: direct connectivity failed as well")
                         + QStringLiteral(" | ")
                         + outboundGateFacts(activationId_, httpPort, attemptedHosts, elapsedMs));
                     const QString warning = tr(
                         "The outbound check could not be completed: this machine cannot reach the probe hosts directly either.");
                     outboundReachable_ = true;
-                    setCheckpointStatus(CoreStartupCheckpointStatus::Passed, connectionStep, warning);
+                    setCheckpointStatus(CoreStartupCheckpointStatus::Warning, connectionStep, warning);
                     if (applySystemProxyAfterOutboundCheck()) {
+                        // Only this branch's warning describes the local network rather than the
+                        // node, so only this branch arms the retraction. Nothing else in the session
+                        // can retract it: the health watch speaks for the node, and its own clear is
+                        // never reached now that the node is known to be fine. Armed before the
+                        // warning is published: setServerWarning syncs the UI synchronously, and
+                        // that sync reads exitUnverified() to qualify the tray and title -- arming
+                        // afterwards would publish one snapshot that still claims a verified exit,
+                        // with no later sync guaranteed to correct it.
+                        healthWatch_->notifyWaivedOutboundWarningShown();
                         // Set after the phase change, never before: setPhase(Proxying) clears the
                         // warning, because one left over from a previous core must not describe the
                         // core now running. Setting it first is how this line was lost.
                         setServerWarning(warning);
-                        // Only this branch's warning describes the local network rather than the
-                        // node, so only this branch arms the retraction. Nothing else in the session
-                        // can retract it: the health watch speaks for the node, and its own clear is
-                        // never reached now that the node is known to be fine.
-                        healthWatch_->notifyWaivedOutboundWarningShown();
                         clearChecklistAfterStableRun(CoreStartupCompletionOverlayDelayMs);
                         queryServerLocation(activeServerId);
                     }
@@ -1780,9 +1799,33 @@ void ProxySession::handleCoreExited(int exitCode, int status, bool stopRequested
         // around to retry a write that failed.
         managedSystemProxyActive_ = false;
         clearProxyStateAfterStopped();
+        // The main core will never come back, so a TUN sidecar left running would
+        // keep intercepting traffic for a core that is gone. Only Xray declares a
+        // sidecar, so this is a no-op for the other cores -- and a no-op for the
+        // auxiliary's own budget, whose core already exited.
+        stopAuxiliaryCore(false);
         emit statusSyncRequested();
         emit failed(restartDecision.message, QString());
         return;
+    }
+
+    if (restartDecision.action == ProxyCrashRestartPolicy::Action::ScheduleRestart
+        && auxiliary
+        && deps_.mainCore.isRunning()) {
+        // The scheduled restart is a full startInternal, and rejectOverlappingStart
+        // refuses it while the main core is running -- so this restart will never
+        // run, and without this the only trace would be the "Restarting in Ns..."
+        // line above. Say so plainly instead: the auxiliary core is down, TUN
+        // traffic is down with it, and the session still reports connected
+        // because the health check only probes the main core's HTTP inbound.
+        // A real auxiliary-only restart is a later change; this step only makes
+        // the no-op visible.
+        const QString message = tr("Warning: the auxiliary core (sing-box) has stopped, so TUN traffic is down. Its automatic restart cannot run while the main core is still running; restart the proxy to bring it back.");
+        emit logMessage(message);
+        // A sidecar warning must not replace a stronger health-watch warning.
+        if (currentServerWarning_.isEmpty()) {
+            setServerWarning(tr("Auxiliary core stopped; TUN traffic is down."));
+        }
     }
 
     scheduleCoreRestart(restartDecision.message, restartDecision.auxiliary, restartDecision.delayMs);
