@@ -247,6 +247,26 @@ bool JsonConfigRepository::save(const Config& config)
     return failures.isEmpty();
 }
 
+bool JsonConfigRepository::saveState(const Config& config)
+{
+    lastSaveError_.clear();
+
+    // Deliberately not gated on schemaTooNew_: that refusal protects unknown
+    // primary fields from being dropped, and this write never touches the
+    // primary. The state file is machine-local session data, and the pending
+    // app update marker in it must stay writable (and clearable) even when
+    // the primary was written by a newer build.
+    const JsonFile::WriteResult stateResult = saveStateConfig(config);
+    if (!stateResult.ok) {
+        lastSaveError_ = describeWriteFailure(
+            QCoreApplication::translate("JsonConfigRepository", "configuration state file"),
+            stateConfigPath(),
+            stateResult.stage);
+        return false;
+    }
+    return true;
+}
+
 QString JsonConfigRepository::configPath() const
 {
     return configPath_;

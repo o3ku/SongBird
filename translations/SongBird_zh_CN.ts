@@ -654,6 +654,10 @@ Restart SongBird now and apply the update automatically?</source>
         <translation>启动更新脚本失败。</translation>
     </message>
     <message>
+        <source>Could not record the pending update; if the install fails, the next start may not report it.</source>
+        <translation>无法记录待完成的更新；如果安装失败，下次启动可能不会报告。</translation>
+    </message>
+    <message>
         <source>Update Failed</source>
         <translation>更新失败</translation>
     </message>
@@ -3709,6 +3713,10 @@ Switch this protocol to %3?</source>
     <message>
         <source>Failed to save the configuration file.</source>
         <translation>保存配置文件失败。</translation>
+    </message>
+    <message>
+        <source>Failed to save the configuration state file.</source>
+        <translation>保存配置状态文件失败。</translation>
     </message>
 </context>
 <context>

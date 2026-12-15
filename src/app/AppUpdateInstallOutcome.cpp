@@ -89,6 +89,15 @@ AppUpdateInstallOutcome::Result AppUpdateInstallOutcome::evaluate(
         return result;
     }
 
+    // A marker stamped in the future means the clock moved backwards after it was
+    // recorded. No verdict line was found above, and waiting out the grace window
+    // would keep it Pending until the clock catches up -- days, for a big rollback --
+    // so resolve it as failed now and let the caller clear it.
+    if (pendingStartedAtMs > nowMs) {
+        result.status = Status::Failed;
+        return result;
+    }
+
     result.status = nowMs - pendingStartedAtMs < kInstallGraceMs ? Status::Pending
                                                                   : Status::Failed;
     return result;

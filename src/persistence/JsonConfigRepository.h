@@ -24,6 +24,7 @@ public:
 
     Config load() override;
     bool save(const Config& config) override;
+    bool saveState(const Config& config) override;
 
     QString configPath() const;
     QString lastLoadError() const override;

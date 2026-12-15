@@ -74,6 +74,7 @@ private slots:
     void installOutcomeFailureLineAfterMarkerReportsDetail();
     void installOutcomeIgnoresFailureFromEarlierAttempt();
     void installOutcomePendingInsideGraceThenFailedAfter();
+    void installOutcomeFutureMarkerFailsInsteadOfPendingForever();
     void installOutcomeAppliedWhenTheScriptSwappedTheFileUnderARelaunchedOldExe();
     void installOutcomeIgnoresAppliedLineFromEarlierAttempt();
     void installOutcomeAppliedLineWinsOverAFailureThatFollowsIt();
@@ -388,6 +389,27 @@ void AppUpdateCheckCoordinatorTests::installOutcomePendingInsideGraceThenFailedA
     QCOMPARE(evaluate(QStringLiteral("1.0.0"), QStringLiteral("v1.1.0"), start, QString(),
                       start + kInstallGraceMs + 1).status,
              Status::Failed);
+}
+
+void AppUpdateCheckCoordinatorTests::installOutcomeFutureMarkerFailsInsteadOfPendingForever()
+{
+    using namespace AppUpdateInstallOutcome;
+    // Clock rollback: the marker was recorded, then the clock moved back a day.
+    // Waiting out the grace window would keep it Pending until the clock catches
+    // up, so with no verdict line it resolves as Failed immediately...
+    const qint64 start = outcomeTestStartMs();
+    const qint64 dayMs = 24 * 60 * 60 * 1000;
+    QCOMPARE(evaluate(QStringLiteral("1.0.0"), QStringLiteral("v1.1.0"), start + dayMs,
+                      QString(), start).status,
+             Status::Failed);
+    // ...but a verdict line written before the rollback still carries its detail:
+    // its timestamp is consistent with the marker, not with the rolled-back clock.
+    const QString log = QStringLiteral(
+        "2026-12-15T15:00:32.7654321+08:00 Update failed: Access to the path is denied.\n");
+    const Result result = evaluate(QStringLiteral("1.0.0"), QStringLiteral("v1.1.0"),
+                                   start + dayMs, log, start);
+    QCOMPARE(result.status, Status::Failed);
+    QCOMPARE(result.failureDetail, QStringLiteral("Access to the path is denied."));
 }
 
 void AppUpdateCheckCoordinatorTests::installOutcomeAppliedWhenTheScriptSwappedTheFileUnderARelaunchedOldExe()

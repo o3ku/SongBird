@@ -315,6 +315,16 @@ OperationResult ServerService::save(Config& config)
         QCoreApplication::translate("ServerService", "Failed to save the configuration file."));
 }
 
+OperationResult ServerService::saveState(Config& config)
+{
+    if (repository_.saveState(config)) {
+        return OperationResult::ok();
+    }
+
+    return repository_.saveFailureResult(
+        QCoreApplication::translate("ServerService", "Failed to save the configuration state file."));
+}
+
 QString ServerService::resolveCustomConfigPath(const QString& address) const
 {
     return customConfigStore_.resolveConfigPath(address);

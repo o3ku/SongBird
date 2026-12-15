@@ -112,10 +112,25 @@ bool ApplicationRestartCoordinator::promptRestartForDownloadedAppUpdate(
     }
 
     // Captured before the script launches so every line it writes is at or after this
-    // instant; persisted only once the launch succeeded, below.
+    // instant. The marker is recorded before launching, not after: between a
+    // successful launch and a later persist there is a quit, and a crash or a failed
+    // save in that window used to lose the marker -- and with it any report that the
+    // install failed. If recording fails, the update still proceeds (the user asked
+    // for it; the marker is reporting, not gating), but the failure is logged.
     const qint64 installStartedAtMs = QDateTime::currentMSecsSinceEpoch();
+    if (callbacks_.recordPendingAppUpdate
+        && !callbacks_.recordPendingAppUpdate(version, installStartedAtMs)) {
+        appendResult(OperationResult::fail(QCoreApplication::translate(
+            "AppBootstrap",
+            "Could not record the pending update; if the install fails, the next start may not report it.")));
+    }
     if (deps_.appUpdateInstallService == nullptr
         || !deps_.appUpdateInstallService->launchUpdateScript(newExecutablePath)) {
+        // The script never ran, so the marker must not survive to be read as a
+        // failed install on the next start.
+        if (callbacks_.recordPendingAppUpdate) {
+            callbacks_.recordPendingAppUpdate(QString(), 0);
+        }
         appendResult(OperationResult::fail(
             QCoreApplication::translate("AppBootstrap", "Failed to start the update script.")));
         DialogUtils::showWarning(
@@ -123,10 +138,6 @@ bool ApplicationRestartCoordinator::promptRestartForDownloadedAppUpdate(
             QCoreApplication::translate("AppBootstrap", "Update Failed"),
             QCoreApplication::translate("AppBootstrap", "Failed to start the update script."));
         return false;
-    }
-
-    if (callbacks_.recordPendingAppUpdate) {
-        callbacks_.recordPendingAppUpdate(version, installStartedAtMs);
     }
     setShutdownUiStatePersisted(true);
     cleanupRuntimeForExit(false);

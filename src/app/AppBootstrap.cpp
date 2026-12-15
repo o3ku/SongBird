@@ -358,6 +358,14 @@ void AppBootstrap::reportPendingAppUpdateOutcome()
     QString installLogText;
     QFile logFile(logPath);
     if (logFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        // The log is append-only across updates and nothing rotates it, so read
+        // only the tail: the verdict line for the pending attempt is at the end
+        // by construction. A first line cut in half simply fails to parse as a
+        // timestamped verdict in evaluate() and is skipped.
+        constexpr qint64 kInstallLogTailBytes = 64 * 1024;
+        if (logFile.size() > kInstallLogTailBytes) {
+            logFile.seek(logFile.size() - kInstallLogTailBytes);
+        }
         installLogText = QString::fromUtf8(logFile.readAll());
     }
 
@@ -386,9 +394,11 @@ void AppBootstrap::reportPendingAppUpdateOutcome()
 
     // Clear and persist before reporting: the report is once-only even if the tray is
     // unavailable, and a crash after this point must not re-report on the next start.
-    config_.ui().pendingAppUpdateVersion.clear();
-    config_.ui().pendingAppUpdateStartedAtMs = 0;
-    persistUiState();
+    // State-file-only, so a primary config that cannot be saved (read-only folder, a
+    // newer build's schema) does not resurrect the marker -- and the report -- on
+    // every start. If even the state write fails, writePendingAppUpdateMarker has
+    // already logged it; reporting now is still better than staying silent.
+    writePendingAppUpdateMarker(QString(), 0);
 
     if (outcome.status != AppUpdateInstallOutcome::Status::Failed) {
         return;
@@ -854,6 +864,27 @@ void AppBootstrap::persistUiState()
             QCoreApplication::translate("AppBootstrap", "Failed to save settings."),
             saveResult.message)));
     }
+}
+
+bool AppBootstrap::writePendingAppUpdateMarker(const QString& version, qint64 startedAtMs)
+{
+    config_.ui().pendingAppUpdateVersion = version;
+    config_.ui().pendingAppUpdateStartedAtMs = startedAtMs;
+    if (objects_->serverService == nullptr) {
+        return false;
+    }
+    // No captureUiState() first: the window-owned fields in config_ may lag
+    // the window, but writing them back unchanged cannot regress what is on
+    // disk, and the next full persist captures them fresh. What matters here
+    // is that the marker lands even when the primary config cannot be saved.
+    const OperationResult saveResult = objects_->serverService->saveState(config_);
+    if (!saveResult.success) {
+        appendResult(OperationResult::fail(QStringLiteral("%1 %2").arg(
+            QCoreApplication::translate("AppBootstrap", "Failed to save settings."),
+            saveResult.message)));
+        return false;
+    }
+    return true;
 }
 
 void AppBootstrap::appendStartupResourceCheckResults()

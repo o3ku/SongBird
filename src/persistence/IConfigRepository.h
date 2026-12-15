@@ -23,6 +23,14 @@ public:
     // failed so callers can report a specific reason instead of a generic one.
     virtual bool save(const Config& config) = 0;
 
+    // Persists only the companion state file, leaving the primary config
+    // untouched. For machine-local session markers (the pending app update)
+    // whose write must not fail just because the primary cannot be written --
+    // a read-only portable folder, or a primary written by a newer build that
+    // save() refuses to overwrite. The default falls back to save() so test
+    // doubles keep working; the real repository overrides it.
+    virtual bool saveState(const Config& config) { return save(config); }
+
     virtual QString lastLoadError() const = 0;
     virtual QString lastSaveError() const = 0;
     virtual QString lastLoadWarning() const { return {}; }
