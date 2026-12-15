@@ -94,6 +94,14 @@ cmake --build build
 
 Add `-DBUILD_TEST=ON` to build the test suite, and run it with `ctest --test-dir build`.
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- Authors, reviewers and approvers: [o3ku](https://github.com/o3ku) (single maintainer; every signing request is approved by the maintainer).
+- Only `songbird.exe` is signed. The sing-box core and rule-set databases in the offline zip are unsigned upstream binaries, included as published by their project.
+- Privacy policy: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. In practice SongBird connects only to the proxy nodes and subscription URLs the user configures, downloads cores and geodata from GitHub, and checks GitHub for application updates; it collects no telemetry.
+
 ## License
 
 SongBird is licensed under the GNU General Public License v3.0, the same license terms as the upstream v2rayN project. See [LICENSE](LICENSE) for the full text.
