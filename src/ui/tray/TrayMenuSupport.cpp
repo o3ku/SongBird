@@ -119,6 +119,16 @@ QString trayRoutingSummaryText(const QString& routingSummary)
     return routing.trimmed();
 }
 
+// QMenu::clear() deletes the menu's actions but not the QActionGroup each rebuild parents to the
+// menu, so without this every rebuild (every window sync, every speed-test batch) left one more
+// empty group behind for the life of the process.
+void clearMenuForRebuild(QMenu* menu)
+{
+    const QList<QActionGroup*> groups = menu->findChildren<QActionGroup*>(QString(), Qt::FindDirectChildrenOnly);
+    qDeleteAll(groups);
+    menu->clear();
+}
+
 } // namespace
 
 QString TrayMenuSupport::proxyToggleActionText(ProxyUiState proxyUiState)
@@ -418,7 +428,7 @@ void TrayMenuSupport::rebuildServerMenu(
         return;
     }
 
-    menu->clear();
+    clearMenuForRebuild(menu);
     if (servers.isEmpty()) {
         QAction* placeholder = menu->addAction(trayText("No servers"));
         placeholder->setEnabled(false);
@@ -456,7 +466,7 @@ void TrayMenuSupport::rebuildRoutingMenu(
         return;
     }
 
-    menu->clear();
+    clearMenuForRebuild(menu);
     if (routings.isEmpty()) {
         QAction* placeholder = menu->addAction(trayText("No routing entries"));
         placeholder->setEnabled(false);
