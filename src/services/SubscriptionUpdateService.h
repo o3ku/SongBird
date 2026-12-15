@@ -50,8 +50,14 @@ public:
     void setCancellationReasonProvider(CancellationReasonProvider provider);
 private:
     CancellationReason cancellationReason() const;
+    // True once cancellation was requested through the coordinator (reason set)
+    // or directly on the worker thread (shutdown backstop). Import paths check
+    // this before their save/commit point: parsing is discardable, a saved
+    // import the user already cancelled is not.
+    bool cancellationRequested() const;
     OperationResult cancelledResult(const QString& displayName) const;
     OperationResult downloadCancelledResult() const;
+    OperationResult importCancelledResult() const;
     QString batchCancelledLine() const;
     OperationResult updateInternal(Config& config, const QList<SubItem>& items, bool useProxy, const ProgressCallback& progressCallback = {});
     OperationResult updateSingle(Config& config, const SubItem& item, int* importedCount, bool useProxy);

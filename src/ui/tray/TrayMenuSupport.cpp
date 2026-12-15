@@ -58,7 +58,9 @@ QString coreStatusText(ProxyUiState state, bool exitUnverified)
         // flag can outlive the session, and a stopped core is just stopped.
         return exitUnverified ? trayText("Running (exit unverified)") : trayText("Running");
     case ProxyUiState::Transitioning:
-        return trayText("Starting");
+        // Transitioning covers stopping as well as starting -- the state does
+        // not carry a direction -- so the text must not promise either.
+        return trayText("Working");
     case ProxyUiState::Inconsistent:
         return trayText("Inconsistent");
     case ProxyUiState::Idle:
@@ -138,7 +140,10 @@ QString TrayMenuSupport::proxyToggleActionText(ProxyUiState proxyUiState)
     case ProxyUiState::Inconsistent:
         return trayText("Stop Proxy");
     case ProxyUiState::Transitioning:
-        return trayText("Starting...");
+        // Neutral for the same reason as the status text: a transition can be
+        // a stop, and "Starting..." while stopping reads as the opposite of
+        // what the user just asked for.
+        return trayText("Working...");
     case ProxyUiState::Idle:
         break;
     }

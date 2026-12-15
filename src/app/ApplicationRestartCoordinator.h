@@ -24,10 +24,11 @@ public:
         std::function<void(bool)> cleanupRuntimeForExit;
         std::function<void(bool)> setMainWindowAllowClose;
         std::function<void(bool)> setShutdownUiStatePersisted;
-        // Records the pending update (version + script launch time) in persisted state,
-        // after the install script launched and before quitting, so the next start can
-        // report whether the install actually happened.
-        std::function<void(const QString&, qint64)> recordPendingAppUpdate;
+        // Records the pending update (version + script launch time) in persisted state
+        // before the install script launches, so a crash in the launch/quit window
+        // cannot lose it and the next start can report whether the install actually
+        // happened. Returns whether the marker landed; an empty version clears it.
+        std::function<bool(const QString&, qint64)> recordPendingAppUpdate;
     };
 
     ApplicationRestartCoordinator(Dependencies deps, Callbacks callbacks);

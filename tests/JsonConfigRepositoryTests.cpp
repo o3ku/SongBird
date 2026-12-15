@@ -345,6 +345,7 @@ private slots:
     void loadRestoresOldFormatBackupAndRecoversStateKeysLeftInPrimaryUi();
     void loadRestoreKeepsCurrentSnapshotAndSessionOverBackups();
     void loadWarnsAndSaveRefusesWhenSchemaVersionIsNewer();
+    void saveStateWritesOnlyTheStateFileAndSurvivesANewerSchema();
     void saveWritesCanonicalSongBirdStructure();
     void saveSkipsRewritingFilesWhoseContentDidNotChange();
     void saveRemovesEmptyStateFile();
@@ -1155,6 +1156,58 @@ void JsonConfigRepositoryTests::loadWarnsAndSaveRefusesWhenSchemaVersionIsNewer(
     QFile afterFile(configPath);
     QVERIFY(afterFile.open(QIODevice::ReadOnly));
     QCOMPARE(afterFile.readAll(), beforeBytes);
+}
+
+void JsonConfigRepositoryTests::saveStateWritesOnlyTheStateFileAndSurvivesANewerSchema()
+{
+    // The pending app update marker lives in the state file and must stay
+    // writable -- and clearable -- when the primary cannot be saved: recording
+    // it is what lets the next start report a failed install, clearing it is
+    // what makes that report happen exactly once. A primary written by a
+    // newer build refuses save() outright, so saveState() must not be gated
+    // on the same refusal, and must not touch the primary bytes.
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    QTemporaryDir stateDir;
+    QVERIFY(stateDir.isValid());
+
+    const QString configPath = makeConfigPath(tempDir);
+    QJsonObject root = makeCanonicalRoot();
+    root.insert(QStringLiteral("schemaVersion"), 99);
+    QVERIFY(writeJsonFile(configPath, root));
+
+    QFile beforeFile(configPath);
+    QVERIFY(beforeFile.open(QIODevice::ReadOnly));
+    const QByteArray beforeBytes = beforeFile.readAll();
+    beforeFile.close();
+
+    JsonConfigRepository repository(configPath, stateDir.path());
+    Config config = repository.load();
+    QVERIFY(!repository.save(config));
+
+    config.ui().pendingAppUpdateVersion = QStringLiteral("v9.9.9");
+    config.ui().pendingAppUpdateStartedAtMs = 1767225600123LL;
+    QVERIFY2(repository.saveState(config), qPrintable(repository.lastSaveError()));
+
+    QFile afterFile(configPath);
+    QVERIFY(afterFile.open(QIODevice::ReadOnly));
+    QCOMPARE(afterFile.readAll(), beforeBytes);
+
+    // A fresh repository reads the marker back, and clearing it through the
+    // same path removes it -- the record/clear pair the update flow relies on.
+    JsonConfigRepository reread(configPath, stateDir.path());
+    Config reloaded = reread.load();
+    QCOMPARE(reloaded.ui().pendingAppUpdateVersion, QStringLiteral("v9.9.9"));
+    QCOMPARE(reloaded.ui().pendingAppUpdateStartedAtMs, 1767225600123LL);
+
+    reloaded.ui().pendingAppUpdateVersion.clear();
+    reloaded.ui().pendingAppUpdateStartedAtMs = 0;
+    QVERIFY2(reread.saveState(reloaded), qPrintable(reread.lastSaveError()));
+
+    JsonConfigRepository cleared(configPath, stateDir.path());
+    const Config clearedConfig = cleared.load();
+    QVERIFY(clearedConfig.ui().pendingAppUpdateVersion.isEmpty());
+    QCOMPARE(clearedConfig.ui().pendingAppUpdateStartedAtMs, qint64{0});
 }
 
 void JsonConfigRepositoryTests::subscriptionLastUpdatedRoundTripsAndDefaultsToNever()

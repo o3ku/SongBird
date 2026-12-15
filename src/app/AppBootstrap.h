@@ -154,6 +154,12 @@ private:
         QWidget* parent = nullptr,
         bool showDialog = true);
     void persistUiState();
+    // Writes the pending app update marker (empty version clears it) through a
+    // state-file-only save and reports whether it landed. The marker must not
+    // depend on the primary config being writable: recording it is what lets
+    // the next start report a failed install, and clearing it is what makes
+    // that report happen exactly once.
+    bool writePendingAppUpdateMarker(const QString& version, qint64 startedAtMs);
     bool isProxyActivationInProgress() const;
     void cancelBackgroundTasksForProxyStartup();
     void cancelActiveBackgroundTask();

@@ -654,6 +654,10 @@ Restart SongBird now and apply the update automatically?</source>
         <translation>启动更新脚本失败。</translation>
     </message>
     <message>
+        <source>Could not record the pending update; if the install fails, the next start may not report it.</source>
+        <translation>无法记录待完成的更新；如果安装失败，下次启动可能不会报告。</translation>
+    </message>
+    <message>
         <source>Update Failed</source>
         <translation>更新失败</translation>
     </message>
@@ -3710,6 +3714,10 @@ Switch this protocol to %3?</source>
         <source>Failed to save the configuration file.</source>
         <translation>保存配置文件失败。</translation>
     </message>
+    <message>
+        <source>Failed to save the configuration state file.</source>
+        <translation>保存配置状态文件失败。</translation>
+    </message>
 </context>
 <context>
     <name>ServerTableModel</name>
@@ -4204,6 +4212,22 @@ This setting still controls the fallback when the whole group fails.</source>
         <source>Subscription update cancelled.</source>
         <translation>订阅更新已取消。</translation>
     </message>
+    <message>
+        <source>Subscription import cancelled by user.</source>
+        <translation>订阅导入已由用户取消。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled to start the proxy.</source>
+        <translation>订阅导入已取消，以启动代理。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled by shutdown.</source>
+        <translation>订阅导入已因退出而取消。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled.</source>
+        <translation>订阅导入已取消。</translation>
+    </message>
 </context>
 <context>
     <name>SubscriptionUpdateTime</name>
@@ -4246,6 +4270,26 @@ This setting still controls the fallback when the whole group fails.</source>
         <source>Subscriptions were imported but saving the configuration failed.</source>
         <translation>订阅已导入，但保存配置失败。</translation>
     </message>
+    <message>
+        <source>Imported %1 subscription URL(s).</source>
+        <translation>已导入 %1 个订阅链接。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled by user.</source>
+        <translation>订阅导入已由用户取消。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled to start the proxy.</source>
+        <translation>订阅导入已取消，以启动代理。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled by shutdown.</source>
+        <translation>订阅导入已因退出而取消。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled.</source>
+        <translation>订阅导入已取消。</translation>
+    </message>
 </context>
 <context>
     <name>TrayController</name>
@@ -4258,8 +4302,8 @@ This setting still controls the fallback when the whole group fails.</source>
         <translation>运行中（出口未验证）</translation>
     </message>
     <message>
-        <source>Starting</source>
-        <translation>启动中</translation>
+        <source>Working</source>
+        <translation>处理中</translation>
     </message>
     <message>
         <source>Inconsistent</source>
@@ -4326,8 +4370,8 @@ This setting still controls the fallback when the whole group fails.</source>
         <translation>停止代理</translation>
     </message>
     <message>
-        <source>Starting...</source>
-        <translation>启动中...</translation>
+        <source>Working...</source>
+        <translation>处理中...</translation>
     </message>
     <message>
         <source>No servers</source>

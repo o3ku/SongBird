@@ -86,6 +86,7 @@ private slots:
     void connectSoloServerActionEmitsSignalWithSelectedServer();
     void groupSessionKeepsTheAnchorRowHighlightedUntilTheCoreAnswers();
     void shortcutsCheatSheetListsEveryInstalledShortcut();
+    void shortcutsCheatSheetMacSpellingNamesTheKeysPressedOnMacOS();
     void routingToolbarButtonEmitsRoutingSettingsSignal();
     void toolbarUsesFullWidthLayoutAndCompactVerticalMargins();
     void runtimeToolbarButtonsUseRoutingComboDefaultBorder();
@@ -927,6 +928,45 @@ void MainWindowTests::shortcutsCheatSheetListsEveryInstalledShortcut()
     missingFromWindow.sort();
     QVERIFY2(missingFromWindow.isEmpty(),
              qPrintable(QStringLiteral("Documented but not installed: %1").arg(missingFromWindow.join(QStringLiteral(", ")))));
+}
+
+void MainWindowTests::shortcutsCheatSheetMacSpellingNamesTheKeysPressedOnMacOS()
+{
+    // On macOS Qt maps Ctrl to Command and Alt to Option, so the neutral
+    // spelling would name keys the user does not press. The glyph mapping is
+    // derived from the sequences, so it is verifiable off macOS too.
+    const auto macKeys = [](const QList<QKeySequence>& sequences, const QString& authored) {
+        return ShortcutsCheatSheetDialog::macStyleKeys(sequences, authored);
+    };
+    QCOMPARE(macKeys({QKeySequence(Qt::ALT | Qt::Key_P)}, QStringLiteral("Alt+P")),
+             QStringLiteral("⌥P"));
+    QCOMPARE(macKeys({QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T)},
+                     QStringLiteral("Ctrl+Shift+T")),
+             QStringLiteral("⇧⌘T"));
+    QCOMPARE(macKeys({QKeySequence(QKeySequence::Find)}, QStringLiteral("Ctrl+F")),
+             QStringLiteral("⌘F"));
+    // Return/Enter collapse to the one glyph macOS prints.
+    QCOMPARE(macKeys({QKeySequence(Qt::Key_Return), QKeySequence(Qt::Key_Enter)},
+                     QStringLiteral("Enter")),
+             QStringLiteral("↩"));
+    QCOMPARE(macKeys({QKeySequence(Qt::CTRL | Qt::Key_Return),
+                      QKeySequence(Qt::CTRL | Qt::Key_Enter)},
+                     QStringLiteral("Ctrl+Enter")),
+             QStringLiteral("⌘↩"));
+    // Shift+/ is the same physical chord as Shift+? and is not listed twice.
+    QCOMPARE(macKeys({QKeySequence(Qt::SHIFT | Qt::Key_Question),
+                      QKeySequence(Qt::SHIFT | Qt::Key_Slash)},
+                     QStringLiteral("Shift+?")),
+             QStringLiteral("⇧?"));
+    // The standard Delete chord is the Backspace key on macOS.
+    QCOMPARE(macKeys({QKeySequence(QKeySequence::Delete)}, QStringLiteral("Delete")),
+             QStringLiteral("⌫"));
+    // The range row has no sequences; the authored spelling is substituted.
+    QCOMPARE(macKeys({}, QStringLiteral("Alt+1 .. Alt+9")),
+             QStringLiteral("⌥1 .. ⌥9"));
+    QCOMPARE(macKeys({QKeySequence(Qt::Key_T), QKeySequence(Qt::Key_B)},
+                     QStringLiteral("T / B")),
+             QStringLiteral("T / B"));
 }
 
 void MainWindowTests::routingToolbarButtonEmitsRoutingSettingsSignal()
@@ -3741,6 +3781,14 @@ void MainWindowTests::backgroundTaskCancelButtonOnlyShowsForCancellableTasks()
     cancelButton->click();
     QCOMPARE(cancelSpy.count(), 1);
 
+    // The task kind switches under a running task (a cancellable update hands
+    // the slot to a non-cancellable one): the button must hide again, not
+    // linger as a cancel for a task that cannot be cancelled.
+    window.setBackgroundTaskCancellable(false);
+    window.setBackgroundTaskDescription(QStringLiteral("Updating core"));
+    QCoreApplication::processEvents();
+    QVERIFY(!cancelButton->isVisible());
+
     window.setBackgroundTaskRunning(false);
     QCoreApplication::processEvents();
     QVERIFY(!cancelButton->isVisible());
@@ -3758,6 +3806,10 @@ void MainWindowTests::trayProxyToggleTextAndEnablementFollowProxyState()
     QCOMPARE(TrayMenuSupport::proxyToggleActionText(ProxyUiState::Inconsistent),
              QStringLiteral("Stop Proxy"));
     QVERIFY(TrayMenuSupport::proxyToggleActionEnabled(ProxyUiState::Inconsistent));
+    // Transitioning covers stopping too and carries no direction, so its text
+    // is neutral rather than "Starting...".
+    QCOMPARE(TrayMenuSupport::proxyToggleActionText(ProxyUiState::Transitioning),
+             QStringLiteral("Working..."));
     QVERIFY(!TrayMenuSupport::proxyToggleActionEnabled(ProxyUiState::Transitioning));
 
     // The tray item routes through the toolbar toggle path, so triggering it from
@@ -3820,6 +3872,35 @@ void MainWindowTests::disabledActionsNameTheirBlockerInTooltips()
     QCOMPARE(emptyTestAction->toolTip(), QStringLiteral("Select a server first."));
     QCOMPARE(emptyMoveAction->toolTip(), QStringLiteral("Select a server first."));
     QCOMPARE(emptyTunAction->toolTip(), QStringLiteral("Select exactly one server."));
+
+    // And the reason is not sticky: selecting a server re-enables the action
+    // and restores its own default tooltip, clearing the selection brings the
+    // reason back. (The background-task actions above already pin the same
+    // restore for the task gate; this pins it for the selection gate.)
+    auto* serverView = window.findChild<QTableView*>(QStringLiteral("serverTableView"));
+    QVERIFY(serverView != nullptr);
+    QVERIFY(serverView->selectionModel() != nullptr);
+    const QModelIndex firstIndex = serverView->model()->index(0, 0);
+    QVERIFY(firstIndex.isValid());
+    serverView->selectionModel()->select(
+        QItemSelection(firstIndex, firstIndex),
+        QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    QCoreApplication::processEvents();
+    QVERIFY(testAction->isEnabled());
+    const QString testDefaultToolTip = testAction->toolTip();
+    QVERIFY(testDefaultToolTip != QStringLiteral("Select a server first."));
+
+    serverView->selectionModel()->clearSelection();
+    QCoreApplication::processEvents();
+    QVERIFY(!testAction->isEnabled());
+    QCOMPARE(testAction->toolTip(), QStringLiteral("Select a server first."));
+
+    serverView->selectionModel()->select(
+        QItemSelection(firstIndex, firstIndex),
+        QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    QCoreApplication::processEvents();
+    QVERIFY(testAction->isEnabled());
+    QCOMPARE(testAction->toolTip(), testDefaultToolTip);
 }
 
 // A tooltip on a menu action is not shown unless the menu says so: QMenu hides action tooltips by

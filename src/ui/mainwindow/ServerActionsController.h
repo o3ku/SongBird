@@ -44,7 +44,6 @@ public:
         bool hasShareExports = false;
         bool canReorder = false;
         bool canSpeedTest = false;
-        bool hasMultipleServers = false;
         // Why the speed test is blocked by the background-task gate, when it is;
         // shown as the test action's tooltip while disabled for that reason.
         QString speedTestBlockReason;
@@ -52,7 +51,9 @@ public:
 
     struct SelectionSnapshot {
         QList<const ServerTableRow*> selectedItems;
-        bool hasServers = false;
+        // More than one row in the table: reordering a single server is
+        // meaningless, so the move actions key off this, not off non-empty.
+        bool hasMultipleServers = false;
         bool canStartTask = false;
         QStringList selectedShareLinks;
         QString backgroundTaskBlockReason;
