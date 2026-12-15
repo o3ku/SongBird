@@ -252,6 +252,31 @@ SubscriptionUpdateService::CancellationReason SubscriptionUpdateService::cancell
     return cancellationReasonProvider_ ? cancellationReasonProvider_() : CancellationReason::None;
 }
 
+bool SubscriptionUpdateService::cancellationRequested() const
+{
+    return cancellationReason() != CancellationReason::None
+        || QThread::currentThread()->isInterruptionRequested();
+}
+
+OperationResult SubscriptionUpdateService::importCancelledResult() const
+{
+    switch (cancellationReason()) {
+    case CancellationReason::User:
+        return OperationResult::cancel(QCoreApplication::translate(
+            "SubscriptionUpdateService", "Subscription import cancelled by user."));
+    case CancellationReason::Startup:
+        return OperationResult::cancel(QCoreApplication::translate(
+            "SubscriptionUpdateService", "Subscription import cancelled to start the proxy."));
+    case CancellationReason::Shutdown:
+        return OperationResult::cancel(QCoreApplication::translate(
+            "SubscriptionUpdateService", "Subscription import cancelled by shutdown."));
+    case CancellationReason::None:
+    default:
+        return OperationResult::cancel(QCoreApplication::translate(
+            "SubscriptionUpdateService", "Subscription import cancelled."));
+    }
+}
+
 OperationResult SubscriptionUpdateService::cancelledResult(const QString& displayName) const
 {
     switch (cancellationReason()) {
@@ -376,6 +401,10 @@ OperationResult SubscriptionUpdateService::updateAllWithProgress(
 
 OperationResult SubscriptionUpdateService::importFromText(Config& config, const QString& text)
 {
+    if (cancellationRequested()) {
+        return importCancelledResult();
+    }
+
     const SubscriptionParseReport report = SubscriptionContentParser::parseManyWithReport(text);
     QList<VmessItem> servers = report.items;
     if (servers.isEmpty()) {
@@ -388,6 +417,12 @@ OperationResult SubscriptionUpdateService::importFromText(Config& config, const 
         return OperationResult::fail(appendParseNotes(
             QCoreApplication::translate("SubscriptionUpdateService", "No supported share URL or subscription payload was detected."),
             report));
+    }
+
+    // The commit point: cancelling during the parse above must not import
+    // anyway and report success. Nothing has touched the config yet.
+    if (cancellationRequested()) {
+        return importCancelledResult();
     }
 
     for (VmessItem& item : servers) {

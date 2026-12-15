@@ -4212,6 +4212,22 @@ This setting still controls the fallback when the whole group fails.</source>
         <source>Subscription update cancelled.</source>
         <translation>订阅更新已取消。</translation>
     </message>
+    <message>
+        <source>Subscription import cancelled by user.</source>
+        <translation>订阅导入已由用户取消。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled to start the proxy.</source>
+        <translation>订阅导入已取消，以启动代理。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled by shutdown.</source>
+        <translation>订阅导入已因退出而取消。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled.</source>
+        <translation>订阅导入已取消。</translation>
+    </message>
 </context>
 <context>
     <name>SubscriptionUpdateTime</name>
@@ -4253,6 +4269,26 @@ This setting still controls the fallback when the whole group fails.</source>
     <message>
         <source>Subscriptions were imported but saving the configuration failed.</source>
         <translation>订阅已导入，但保存配置失败。</translation>
+    </message>
+    <message>
+        <source>Imported %1 subscription URL(s).</source>
+        <translation>已导入 %1 个订阅链接。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled by user.</source>
+        <translation>订阅导入已由用户取消。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled to start the proxy.</source>
+        <translation>订阅导入已取消，以启动代理。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled by shutdown.</source>
+        <translation>订阅导入已因退出而取消。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled.</source>
+        <translation>订阅导入已取消。</translation>
     </message>
 </context>
 <context>

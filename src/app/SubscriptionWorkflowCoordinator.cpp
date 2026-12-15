@@ -64,6 +64,14 @@ OperationResult importCustomConfigTextWithService(
     }
     file.close();
 
+    // Same commit-point rule as the other import paths: a cancel that landed
+    // while the temp file was being written must not add the server anyway.
+    if (QThread::currentThread()->isInterruptionRequested()) {
+        QFile::remove(tempFilePath);
+        return OperationResult::cancel(QCoreApplication::translate(
+            "AppBootstrap", "Subscription import cancelled."));
+    }
+
     item.address = tempFilePath;
     const OperationResult result = serverService.addServer(config, item);
     QFile::remove(tempFilePath);
@@ -77,6 +85,19 @@ SubscriptionUpdateService::CancellationReasonProvider cancellationReasonProvider
         return reasonState == nullptr
             ? SubscriptionUpdateService::CancellationReason::None
             : static_cast<SubscriptionUpdateService::CancellationReason>(reasonState->load());
+    };
+}
+
+// The same reason state, mapped onto the URL import service's own enum (it
+// sits below services/ and cannot include SubscriptionUpdateService.h). The
+// enumerators are declared in the same order in both.
+SubscriptionUrlImportService::CancellationReasonProvider urlImportCancellationReasonProvider(
+    const std::shared_ptr<std::atomic<int>>& reasonState)
+{
+    return [reasonState]() {
+        return reasonState == nullptr
+            ? SubscriptionUrlImportService::CancellationReason::None
+            : static_cast<SubscriptionUrlImportService::CancellationReason>(reasonState->load());
     };
 }
 
@@ -145,10 +166,10 @@ void SubscriptionWorkflowCoordinator::importClipboard(const QString& text)
             return;
         }
 
-        OperationResult result = QThread::currentThread()->isInterruptionRequested()
-            ? OperationResult::cancel(QCoreApplication::translate(
-                  "AppBootstrap", "Subscription import cancelled."))
-            : subscriptionUpdateService.importFromText(workerConfig, text);
+        // importFromText checks cancellation itself -- at entry and again
+        // before its save -- and words the result by reason, so there is no
+        // separate pre-check here to drift from it.
+        OperationResult result = subscriptionUpdateService.importFromText(workerConfig, text);
         if (!result.success && !result.cancelled
             && !QThread::currentThread()->isInterruptionRequested()) {
             const OperationResult customImportResult =
@@ -213,6 +234,8 @@ void SubscriptionWorkflowCoordinator::importSubscriptionUrls(const QString& text
             [&subscriptionUpdateService](Config& config, const QStringList& subscriptionIds) {
                 return subscriptionUpdateService.updateByIds(config, subscriptionIds);
             });
+        importService.setCancellationReasonProvider(
+            urlImportCancellationReasonProvider(cancellationReason));
         Config workerConfig = repository.load();
         // A corrupt config parses to an empty Config; persisting that would
         // wipe the user's data, so abort the import instead.

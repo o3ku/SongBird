@@ -229,6 +229,7 @@ private slots:
     void orphanedRawBackupsArePruned();
     void cancellationReasonNamesStartupInsteadOfShutdown();
     void cancellationReasonNamesTheUser();
+    void cancelledTextImportSavesNothingAndWordsTheReason();
     void cancellingDuringTheLastAttemptDoesNotCountAsAFailure();
 };
 
@@ -917,6 +918,28 @@ void SubscriptionUpdateServiceTests::cancellationReasonNamesTheUser()
     QVERIFY(result.cancelled);
     QVERIFY2(result.message.contains(QStringLiteral("cancelled by user")),
              qPrintable(result.message));
+}
+
+void SubscriptionUpdateServiceTests::cancelledTextImportSavesNothingAndWordsTheReason()
+{
+    // The clipboard import used to check cancellation only before parsing, in
+    // the coordinator, with generic wording: a cancel during the parse still
+    // imported and reported success. The service now checks again at its
+    // commit point and words the result by reason.
+    Harness h;
+    h.updateService.setCancellationReasonProvider([]() {
+        return SubscriptionUpdateService::CancellationReason::Startup;
+    });
+
+    const OperationResult result = h.updateService.importFromText(
+        h.repo.config_, QString::fromUtf8(kVmessPayload));
+
+    QVERIFY(!result.success);
+    QVERIFY(result.cancelled);
+    QVERIFY2(result.message.contains(QStringLiteral("import cancelled to start the proxy")),
+             qPrintable(result.message));
+    QCOMPARE(h.repo.saveCount, 0);
+    QVERIFY(h.repo.config_.collection().servers.isEmpty());
 }
 
 
