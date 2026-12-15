@@ -149,7 +149,7 @@ ServerActionsController::SelectionSnapshot makeServerActionSelectionSnapshot(
     snapshot.selectedItems = serverSelectionController == nullptr
         ? QList<const ServerTableRow*>()
         : serverSelectionController->selectedServers();
-    snapshot.hasServers = serverModel != nullptr && serverModel->rowCount() > 1;
+    snapshot.hasMultipleServers = serverModel != nullptr && serverModel->rowCount() > 1;
     snapshot.canStartTask = canStartTask;
     snapshot.selectedShareLinks = selectedShareLinks;
     snapshot.backgroundTaskBlockReason = backgroundTaskBlockReason;

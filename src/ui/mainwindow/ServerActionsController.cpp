@@ -280,7 +280,7 @@ ServerActionsController::ActionState ServerActionsController::buildActionState(c
     const bool hasSelection = !snapshot.selectedItems.isEmpty();
     const bool hasSingleSelection = snapshot.selectedItems.size() == 1;
     const bool hasShareExports = !snapshot.selectedShareLinks.isEmpty();
-    const bool canReorder = hasSelection && snapshot.hasServers;
+    const bool canReorder = hasSelection && snapshot.hasMultipleServers;
     const bool canSpeedTest = hasSelection && snapshot.canStartTask;
 
     ActionState state;
@@ -289,7 +289,6 @@ ServerActionsController::ActionState ServerActionsController::buildActionState(c
     state.hasShareExports = hasShareExports;
     state.canReorder = canReorder;
     state.canSpeedTest = canSpeedTest;
-    state.hasMultipleServers = snapshot.hasServers;
     state.speedTestBlockReason = snapshot.backgroundTaskBlockReason;
     return state;
 }

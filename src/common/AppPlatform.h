@@ -20,6 +20,15 @@ inline bool isWindowsPlatform()
 #endif
 }
 
+inline bool isMacOSPlatform()
+{
+#if defined(Q_OS_MACOS)
+    return true;
+#else
+    return false;
+#endif
+}
+
 inline bool isProcessElevated()
 {
 #if defined(Q_OS_WIN)

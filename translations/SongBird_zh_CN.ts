@@ -4302,8 +4302,8 @@ This setting still controls the fallback when the whole group fails.</source>
         <translation>运行中（出口未验证）</translation>
     </message>
     <message>
-        <source>Starting</source>
-        <translation>启动中</translation>
+        <source>Working</source>
+        <translation>处理中</translation>
     </message>
     <message>
         <source>Inconsistent</source>
@@ -4370,8 +4370,8 @@ This setting still controls the fallback when the whole group fails.</source>
         <translation>停止代理</translation>
     </message>
     <message>
-        <source>Starting...</source>
-        <translation>启动中...</translation>
+        <source>Working...</source>
+        <translation>处理中...</translation>
     </message>
     <message>
         <source>No servers</source>

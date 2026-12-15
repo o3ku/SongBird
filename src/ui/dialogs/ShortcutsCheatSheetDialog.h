@@ -21,10 +21,15 @@ class ShortcutsCheatSheetDialog final : public QDialog {
 
 public:
     struct ShortcutEntry {
-        // Human-readable key chord, written with the platform-neutral "Ctrl"/"Alt"
-        // spelling rather than QKeySequence::toString() so the sheet reads the
-        // same on every platform this app ships. This is the string the user sees.
+        // Human-readable key chord in the platform-neutral "Ctrl"/"Alt"
+        // spelling. Kept stable across platforms: the drift test keys the
+        // Alt+1..9 range row off it, and translations hang off it.
         QString keys;
+        // What the sheet actually shows: `keys` everywhere except macOS,
+        // where Qt maps Ctrl to Command and Alt to Option, so the neutral
+        // spelling would name keys the user does not press. There the chord
+        // is spelled with the native modifier glyphs (⌘/⌥/⇧) instead.
+        QString displayKeys;
         QString description;
         // The chords this row documents, as real QKeySequences. Empty for a row
         // that stands for a range of shortcuts (for example "Alt+1 .. Alt+9"),
@@ -37,6 +42,11 @@ public:
     // The rows the sheet lists, in display order. The single source of truth for
     // both the table and the drift test.
     static const QList<ShortcutEntry>& shortcutEntries();
+
+    // The macOS spelling of one row, derived from its sequences (the authored
+    // `keys` only stands in for the range row, which has no sequences).
+    // Exposed for tests: the glyph mapping must be verifiable off macOS too.
+    static QString macStyleKeys(const QList<QKeySequence>& sequences, const QString& authoredKeys);
 
     // Exposed for tests: the number of rows the sheet lists.
     int shortcutCount() const;
