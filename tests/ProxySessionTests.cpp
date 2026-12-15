@@ -26,6 +26,7 @@
 #include "app/DefaultServerSwitchCoordinator.h"
 #include "app/SessionFailureFallbackCoordinator.h"
 #include "appcore/BackgroundTaskCoordinator.h"
+#include "appcore/CoreStartupChecklist.h"
 #include "appcore/OutboundLivenessProbeService.h"
 #include "appcore/OutboundLocationProbeService.h"
 #include "appcore/ProxySession.h"
@@ -114,6 +115,7 @@ private slots:
     void aCoreThatExitsBeforeReadyWithAValidConfigIsRestartedAsBefore();
     void anExitAfterTheSessionIsUpDoesNotRunTheConfigCheck();
     void theActivationTimingLineReachesTheLog();
+    void checklistClearGiveUpsReachTheLogOnce();
 };
 
 namespace {
@@ -3221,6 +3223,30 @@ void ProxySessionTests::theActivationTimingLineReachesTheLog()
         after += line.startsWith(QStringLiteral("activation-timing")) ? 1 : 0;
     }
     QCOMPARE(after, 1);
+}
+
+void ProxySessionTests::checklistClearGiveUpsReachTheLogOnce()
+{
+    // A checklist left up by a superseded timer or a departed session used to
+    // be silent, which is what made a finished start read as a hung one. Each
+    // abandoned clear now names itself exactly once.
+    QStringList diagnostics;
+    CoreStartupChecklist checklist(this, [](const QStringList&) {}, []() {});
+    checklist.setDiagnosticCallback([&diagnostics](const QString& message) {
+        diagnostics.append(message);
+    });
+    checklist.prepare(false, true);
+
+    // Superseded: the first timer's generation is stale when it fires.
+    checklist.clearAfterStableRun(0, []() { return true; });
+    checklist.clearAfterStableRun(0, []() { return false; });
+    QTRY_COMPARE(diagnostics.size(), 2);
+    QVERIFY(diagnostics.at(0).contains(QStringLiteral("newer activation superseded")));
+    QVERIFY(diagnostics.at(1).contains(QStringLiteral("no longer proxying")));
+
+    // The timers have fired; nothing repeats.
+    QTest::qWait(20);
+    QCOMPARE(diagnostics.size(), 2);
 }
 
 QTEST_MAIN(ProxySessionTests)

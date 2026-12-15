@@ -2568,6 +2568,58 @@ The running core will be stopped before installation if needed.</source>
 <context>
     <name>ProxySession</name>
     <message>
+        <source>Startup checklist clear skipped: a newer activation superseded it.</source>
+        <translation>跳过清除启动清单：已被更新的启动取代。</translation>
+    </message>
+    <message>
+        <source>Startup checklist clear skipped: the session is no longer proxying.</source>
+        <translation>跳过清除启动清单：会话已不在代理状态。</translation>
+    </message>
+    <message>
+        <source>Left the proxying phase for %1.</source>
+        <translation>已离开代理阶段，进入 %1。</translation>
+    </message>
+    <message>
+        <source>TUN adapter cleanup started.</source>
+        <translation>TUN 适配器清理已开始。</translation>
+    </message>
+    <message>
+        <source>TUN adapter cleanup finished in %1 ms (success=%2).</source>
+        <translation>TUN 适配器清理完成，耗时 %1 ms（success=%2）。</translation>
+    </message>
+    <message>
+        <source>Outbound location result discarded: %1.</source>
+        <translation>出口位置结果已丢弃：%1。</translation>
+    </message>
+    <message>
+        <source>the session is shutting down</source>
+        <translation>会话正在关闭</translation>
+    </message>
+    <message>
+        <source>the session is no longer proxying</source>
+        <translation>会话已不在代理状态</translation>
+    </message>
+    <message>
+        <source>the core is no longer running</source>
+        <translation>核心已停止运行</translation>
+    </message>
+    <message>
+        <source>the core was restarted</source>
+        <translation>核心已重启</translation>
+    </message>
+    <message>
+        <source>the active server changed</source>
+        <translation>当前节点已变更</translation>
+    </message>
+    <message>
+        <source>the session changed while reporting the location</source>
+        <translation>报告位置期间会话已变更</translation>
+    </message>
+    <message>
+        <source>Outbound location detected: %1</source>
+        <translation>已检测到出口位置：%1</translation>
+    </message>
+    <message>
         <source>Outbound check skipped</source>
         <translation>已跳过出站检查</translation>
     </message>

@@ -216,6 +216,10 @@ ProxySession::ProxySession(Dependencies deps, QObject* parent)
           [this](const QStringList& items) { emit checklistUpdated(items); },
           [this]() { emit checklistCleared(); })
 {
+    checklist_.setDiagnosticCallback([this](const QString& message) {
+        emit logMessage(message + QStringLiteral(" | ") + activationTag(activationId_));
+    });
+
     // The health watch is a satellite object, not inline state: it owns its timers and its
     // policy, and its only outputs come back through these two signals. It is a QObject
     // child of this session, so it is destroyed with it and never outlives a teardown path.
@@ -545,7 +549,18 @@ void ProxySession::setPhase(Phase phase)
     if (phase_ == phase) {
         return;
     }
+    const Phase previousPhase = phase_;
     phase_ = phase;
+
+    // One line per departure from Proxying, naming where the session went. A
+    // stall report whose last line is the location probe cannot tell "still
+    // proxying, probe silent" from "left Proxying and a newer attempt is
+    // stuck"; this line is what separates the two. The cause itself is named
+    // by the stop/failure lines around it.
+    if (previousPhase == Phase::Proxying) {
+        emit logMessage(tr("Left the proxying phase for %1.").arg(activationStageName(phase))
+            + QStringLiteral(" | ") + activationTag(activationId_));
+    }
 
     if (activationTiming_.running()) {
         activationTiming_.mark(activationStageName(phase));
@@ -1536,20 +1551,52 @@ void ProxySession::queryServerLocation(const QString& serverIndexId)
         // Structured rather than the formatted string: the country code is what the window's
         // "fix location from exit" action needs, and re-parsing the emoji out of the display
         // string is exactly the kind of coupling the structured probe exists to avoid.
+        QElapsedTimer probeTimer;
+        probeTimer.start();
         const OutboundLocationDetails details = deps_.locationProbe.probeStructured(httpPort);
+        const qint64 elapsedMs = probeTimer.elapsed();
         const QString location = details.location;
         const QString countryCode = details.countryCode;
         const QString lastError = details.error;
-        QMetaObject::invokeMethod(this, [this, guard, activeServerId, location, countryCode, lastError, startTime]() {
-            if (guard.expired() || shuttingDown_.load() || phase_ != Phase::Proxying
-                || !deps_.mainCore.isRunning() || coreStartTime_ != startTime
-                || !activationStillOwns(activeServerId)) {
-                return; // A display result is never allowed to cancel an activation.
+        QMetaObject::invokeMethod(this, [this, guard, activeServerId, location, countryCode, lastError, startTime, elapsedMs]() {
+            // A display result is never allowed to cancel an activation, but a
+            // discarded one is named: "Detecting outbound IP location" as the
+            // last log line used to prove nothing about the probe, because
+            // success, failure and every discard were silent or ambiguous.
+            // One line per probe, whichever way it ends.
+            const auto discard = [this, elapsedMs](const QString& reason) {
+                emit logMessage(tr("Outbound location result discarded: %1.").arg(reason)
+                    + QStringLiteral(" | ")
+                    + outboundGateFacts(activationId_, 0, 0, elapsedMs));
+            };
+            if (guard.expired()) {
+                return;
+            }
+            if (shuttingDown_.load()) {
+                discard(tr("the session is shutting down"));
+                return;
+            }
+            if (phase_ != Phase::Proxying) {
+                discard(tr("the session is no longer proxying"));
+                return;
+            }
+            if (!deps_.mainCore.isRunning()) {
+                discard(tr("the core is no longer running"));
+                return;
+            }
+            if (coreStartTime_ != startTime) {
+                discard(tr("the core was restarted"));
+                return;
+            }
+            if (!activationStillOwns(activeServerId)) {
+                discard(tr("the active server changed"));
+                return;
             }
             setServerLocation(location, countryCode);
             // The location signal may synchronously stop or switch the session.
             if (phase_ != Phase::Proxying || coreStartTime_ != startTime
                 || !activationStillOwns(activeServerId)) {
+                discard(tr("the session changed while reporting the location"));
                 return;
             }
             if (currentServerLocation_.isEmpty()) {
@@ -1559,7 +1606,12 @@ void ProxySession::queryServerLocation(const QString& serverIndexId)
                 if (currentServerWarning_.isEmpty()) {
                     setServerWarning(message);
                 }
-                emit logMessage(message + QStringLiteral(" | ") + activationTag(activationId_));
+                emit logMessage(message + QStringLiteral(" | ")
+                    + outboundGateFacts(activationId_, 0, 0, elapsedMs));
+            } else {
+                emit logMessage(tr("Outbound location detected: %1").arg(currentServerLocation_)
+                    + QStringLiteral(" | ")
+                    + outboundGateFacts(activationId_, 0, 0, elapsedMs));
             }
         }, Qt::QueuedConnection);
     }, [this](QThread* worker) { trackBackgroundThread(worker); });
@@ -1922,13 +1974,25 @@ void ProxySession::setTunCleanupState(TunCleanupState state)
 
 void ProxySession::removeStaleTunAdapterAsync(const std::function<void(const OperationResult&)>& completion)
 {
+    // The wait has no timeout, by design -- killing a half-removed adapter
+    // helps nobody -- so its start and finish are the only evidence a stall
+    // report can offer. One line each, with the elapsed time on the finish.
+    emit logMessage(tr("TUN adapter cleanup started.")
+        + QStringLiteral(" | ") + activationTag(activationId_));
     const std::weak_ptr<char> guard = lifetimeGuard_;
     QThread* thread = launchBackgroundThread([this, completion, guard]() {
+        QElapsedTimer cleanupTimer;
+        cleanupTimer.start();
         const OperationResult result = deps_.environment.removeStaleTunAdapter();
-        QMetaObject::invokeMethod(this, [completion, result, guard]() {
+        const qint64 elapsedMs = cleanupTimer.elapsed();
+        QMetaObject::invokeMethod(this, [this, completion, result, guard, elapsedMs]() {
             if (guard.expired()) {
                 return;
             }
+            emit logMessage(tr("TUN adapter cleanup finished in %1 ms (success=%2).")
+                                .arg(elapsedMs)
+                                .arg(result.success ? QStringLiteral("true") : QStringLiteral("false"))
+                + QStringLiteral(" | ") + activationTag(activationId_));
             if (completion) {
                 completion(result);
             }
@@ -1939,7 +2003,13 @@ void ProxySession::removeStaleTunAdapterAsync(const std::function<void(const Ope
 
 void ProxySession::removeStaleTunAdapter()
 {
+    QElapsedTimer cleanupTimer;
+    cleanupTimer.start();
     const OperationResult result = deps_.environment.removeStaleTunAdapter();
+    emit logMessage(tr("TUN adapter cleanup finished in %1 ms (success=%2).")
+                        .arg(cleanupTimer.elapsed())
+                        .arg(result.success ? QStringLiteral("true") : QStringLiteral("false"))
+        + QStringLiteral(" | ") + activationTag(activationId_));
     emit logMessage(result.message);
 }
 
