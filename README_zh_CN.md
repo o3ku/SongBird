@@ -94,6 +94,14 @@ cmake --build build
 
 加上 `-DBUILD_TEST=ON` 可构建测试套件，用 `ctest --test-dir build` 运行。
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- 作者（Authors）、评审者（Reviewers）与批准者（Approvers）：[o3ku](https://github.com/o3ku)（单人维护；每次签名请求都由维护者本人批准）。
+- 只有 `songbird.exe` 被签名。离线 zip 中的 sing-box 核心与规则集数据库是未签名的上游二进制，按上游项目发布原样包含。
+- 隐私政策：This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. 实际行为上，SongBird 只连接用户配置的代理节点与订阅地址、从 GitHub 下载核心与地理数据、向 GitHub 检查应用更新；不收集任何遥测数据。
+
 ## 许可证
 
 SongBird 采用 GNU 通用公共许可证第 3 版，与上游 v2rayN 项目的许可条款相同。完整文本见 [LICENSE](LICENSE)。
