@@ -222,6 +222,12 @@ signals:
     // the log; this signal exists because a user offline behind a dead proxy cannot see the log.
     // Display only -- receivers must not write the registry from it (issue #14, item A).
     void systemProxyUndoFailed(const QString& warning);
+    // The TUN sidecar died while the session was up and automatic recovery
+    // could not bring it back within its budget. The session itself is still
+    // proxying through the main core, so this is not failed(): it is the
+    // stronger prompt that asks the user to intervene (restart the proxy or
+    // check the node), because TUN traffic is down until they do.
+    void auxiliaryRecoveryFailed(const QString& warning);
     // The session is over and will not come back by itself. One event per failure, and the
     // failure carries its own kind so a host decides its fallback in one place, from the event
     // itself rather than from state another failure may have rewritten in between:
@@ -366,6 +372,14 @@ private:
 
     void scheduleCoreRestart(const QString& reason, bool auxiliary, int delayMs = 3000);
     void cancelPendingCoreRestarts();
+    // Auxiliary-only recovery: the sidecar died while the session was up, so
+    // only the sidecar is restarted (same generated TUN config), never the
+    // whole activation -- a full startInternal is refused while the main core
+    // runs, which is what made the old scheduled restart a no-op.
+    void scheduleAuxiliaryRestart(int delayMs);
+    void attemptAuxiliaryRestart(quint64 generation);
+    void escalateAuxiliaryRecoveryFailure(const QString& message);
+    void cancelAuxiliaryRecovery();
 
     void setServerLocation(QString location, QString countryCode);
     void clearServerLocation();
@@ -394,6 +408,19 @@ private:
     };
     std::optional<StartupConfigCheckTarget> mainConfigCheckTarget_;
     std::optional<StartupConfigCheckTarget> auxiliaryConfigCheckTarget_;
+    // What an auxiliary-only restart relaunches: the sidecar's core info and
+    // generated TUN config from the current activation. Set whenever a start
+    // launches the sidecar (whether or not startup checks are enabled, unlike
+    // the diagnostic target above) and cleared when a start has no sidecar.
+    std::optional<StartupConfigCheckTarget> auxiliaryLaunchTarget_;
+    qint64 auxiliaryStartTime_ = 0;
+    // True from an auxiliary death during Proxying until recovery succeeds,
+    // escalates, or the session stops/switches. The generation retires a
+    // pending restart (timer or adapter-cleanup continuation) the same way
+    // pendingResumeId_ retires a post-stop resume.
+    bool auxiliaryRecoveryActive_ = false;
+    quint64 auxiliaryRecoveryGeneration_ = 0;
+    QString auxiliaryRecoveryWarning_;
     // Per-stage timing of the current activation (one log line when it ends).
     ActivationTiming activationTiming_;
 
@@ -426,6 +453,7 @@ private:
 
     QTimer* coreRestartTimer_ = nullptr;
     QTimer* auxiliaryRestartTimer_ = nullptr;
+    QTimer* auxiliaryRecoveryTimer_ = nullptr;
     // The identity of the armed scheduleCoreStartAfterStop() lambda. Bumped by stopInternal() and
     // cleanupAfterFailedStartup() so a resume armed before either of them cannot run afterwards.
     quint64 pendingResumeId_ = 0;

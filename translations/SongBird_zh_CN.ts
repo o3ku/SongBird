@@ -370,6 +370,10 @@
 <context>
     <name>AppBootstrap</name>
     <message>
+        <source>TUN traffic is down</source>
+        <translation>TUN 流量已中断</translation>
+    </message>
+    <message>
         <source>Auto switch skipped: the current group has no other node.</source>
         <translation>自动切换跳过：当前分组没有其它节点。</translation>
     </message>
@@ -2567,6 +2571,30 @@ The running core will be stopped before installation if needed.</source>
 </context>
 <context>
     <name>ProxySession</name>
+    <message>
+        <source>Auxiliary core stopped; TUN traffic is down. Restarting it automatically...</source>
+        <translation>辅助核心已停止，TUN 流量已中断。正在自动重启…</translation>
+    </message>
+    <message>
+        <source>The auxiliary core cannot be restarted automatically: its launch configuration is no longer available.</source>
+        <translation>无法自动重启辅助核心：其启动配置已不可用。</translation>
+    </message>
+    <message>
+        <source>TUN adapter cleanup failed before the auxiliary core could restart.</source>
+        <translation>辅助核心重启前的 TUN 适配器清理失败。</translation>
+    </message>
+    <message>
+        <source>The auxiliary core failed to restart: %1</source>
+        <translation>辅助核心重启失败：%1</translation>
+    </message>
+    <message>
+        <source>Auxiliary core restarted; TUN traffic is back.</source>
+        <translation>辅助核心已重启，TUN 流量已恢复。</translation>
+    </message>
+    <message>
+        <source>Auxiliary core stopped and could not be restarted automatically; TUN traffic is down. Restart the proxy or check the node.</source>
+        <translation>辅助核心已停止且无法自动重启，TUN 流量已中断。请重启代理或检查节点。</translation>
+    </message>
     <message>
         <source>Startup checklist clear skipped: a newer activation superseded it.</source>
         <translation>跳过清除启动清单：已被更新的启动取代。</translation>
