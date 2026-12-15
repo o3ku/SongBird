@@ -218,6 +218,20 @@ void AppBootstrap::wireProxySessionSignals()
                              objects_->udpRelayDiagnosisCoordinator->noteSessionActivated();
                          }
                      });
+    QObject::connect(objects_->proxySession.get(), &ProxySession::auxiliaryRecoveryFailed,
+                     objects_->mainWindow.get(), [this](const QString& warning) {
+                         // Automatic recovery gave up while the session stayed up:
+                         // a status-bar warning alone is too easy to miss when
+                         // TUN traffic is down, so the tray says it too. The log
+                         // line is already written by the session.
+                         if (objects_->trayController != nullptr
+                             && objects_->trayController->isAvailable()) {
+                             objects_->trayController->showMessage(
+                                 QCoreApplication::translate("AppBootstrap", "TUN traffic is down"),
+                                 warning, true, 10000);
+                         }
+                         syncStatusIndicators();
+                     });
     QObject::connect(objects_->proxySession.get(), &ProxySession::stopped,
                      objects_->udpRelayDiagnosisCoordinator.get(), [this]() {
                          if (objects_->udpRelayDiagnosisCoordinator != nullptr) {

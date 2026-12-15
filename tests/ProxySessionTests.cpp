@@ -26,6 +26,7 @@
 #include "app/DefaultServerSwitchCoordinator.h"
 #include "app/SessionFailureFallbackCoordinator.h"
 #include "appcore/BackgroundTaskCoordinator.h"
+#include "appcore/CoreStartupChecklist.h"
 #include "appcore/OutboundLivenessProbeService.h"
 #include "appcore/OutboundLocationProbeService.h"
 #include "appcore/ProxySession.h"
@@ -101,6 +102,9 @@ private slots:
     void aSpentRestartBudgetOnTheAuxiliaryCoreForgetsOwnershipOnce();
     void aSpentMainCoreRestartBudgetStopsTheTunSidecar();
     void auxiliaryCrashWarnsThatTunTrafficIsDown();
+    void auxiliaryDeathRestartsOnlyTheSidecarAndClearsWarning();
+    void auxiliaryRecoveryBudgetExhaustionEscalates();
+    void stopDuringAuxiliaryRecoveryCancelsRestart();
     void theDeadCoreForgetNeverWritesToADestroyedSession();
 
     void healthWatchWarnsAfterTwoConsecutiveFailedProbes();
@@ -114,6 +118,7 @@ private slots:
     void aCoreThatExitsBeforeReadyWithAValidConfigIsRestartedAsBefore();
     void anExitAfterTheSessionIsUpDoesNotRunTheConfigCheck();
     void theActivationTimingLineReachesTheLog();
+    void checklistClearGiveUpsReachTheLogOnce();
 };
 
 namespace {
@@ -475,7 +480,7 @@ struct ProxySessionHarness final
 
     QString locateFirstExistingFile(const QStringList&) const override
     {
-        return {};
+        return locatedCoreProgram;
     }
 
     QString currentIndexId() const override
@@ -624,6 +629,9 @@ struct ProxySessionHarness final
     std::unique_ptr<ProxySession> session;
     std::optional<VmessItem> activeServer;
     CoreInfo coreInfo;
+    // What locateFirstExistingFile answers; empty unless a test drives the
+    // TUN sidecar, whose program is resolved through it.
+    QString locatedCoreProgram;
     // When set, resolveCoreInfo answers per launch core (the server's coreType) instead of the
     // single coreInfo above -- what a test needs to see which core a start actually launches.
     QMap<CoreType, CoreInfo> coreInfoByType;
@@ -706,6 +714,49 @@ bool driveToProxying(ProxySessionHarness& harness)
     return QTest::qWaitFor(
         [&harness]() { return harness.session->phase() == ProxySession::Phase::Proxying; },
         5000);
+}
+
+// Drives an Xray + TUN session to Proxying, so the sing-box sidecar was
+// really launched by the startup path and its launch target is recorded.
+bool driveToProxyingWithAuxiliary(ProxySessionHarness& harness)
+{
+    if (!harness.tempDir.isValid() || !harness.proxyServer.listen()) {
+        return false;
+    }
+    harness.coreInfo.type = CoreType::Xray;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("xray.exe"));
+    harness.locatedCoreProgram = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+    // Xray startup validates its geo databases before launching; placeholder
+    // files keep the activation off the download-and-resume path.
+    for (const QString& geoFile : {QStringLiteral("geoip.dat"), QStringLiteral("geosite.dat")}) {
+        QFile file(harness.tempDir.filePath(geoFile));
+        if (!file.open(QIODevice::WriteOnly) || file.write("geo") != 3) {
+            return false;
+        }
+    }
+    harness.activeServer = harness.launchableServer();
+    harness.activeServer->coreType = CoreType::Xray;
+    harness.currentServerIndexId = harness.activeServer->indexId;
+
+    ProxySession::StartRequest request = harness.launchableRequest();
+    request.config.tun().tunModeItem.enableTun = true;
+    // VMess defaults to sing-box, which needs no sidecar; pin it to Xray so
+    // the TUN compatibility relay is part of the activation.
+    request.config.policy().coreTypeItems.append(CoreTypeItem{
+        static_cast<int>(ConfigType::VMess), static_cast<int>(CoreType::Xray)});
+    request.existingCoreTypes = {CoreType::Xray, CoreType::SingBox};
+    harness.session->start(request);
+    // TUN cleanup is asynchronous, so the cores launch after start() returns;
+    // report the main core up only once it has actually been started.
+    if (!QTest::qWaitFor([&harness]() { return harness.mainCore.startCount == 1; }, 5000)) {
+        return false;
+    }
+    harness.mainCore.triggerStarted(QStringLiteral("core is up"));
+
+    return QTest::qWaitFor(
+               [&harness]() { return harness.session->phase() == ProxySession::Phase::Proxying; },
+               5000)
+        && harness.auxiliaryCore.startCount == 1;
 }
 
 QStringList logLines(const QSignalSpy& spy)
@@ -2616,13 +2667,11 @@ void ProxySessionTests::aSpentMainCoreRestartBudgetStopsTheTunSidecar()
     QCOMPARE(stoppedSpy.count(), 0);
 }
 
-// The auxiliary core dies while the main core keeps running. The scheduled
-// restart is a full startInternal, which rejectOverlappingStart refuses
-// while the main core is up -- so without this fix the only trace is the
-// misleading "Restarting in Ns..." line and the UI keeps reporting connected
-// with a green health check. The fix says so in the log and in the server
-// warning instead. Asserted synchronously: the restart timer fires 3 s
-// later and its rejection is the same no-op, already warned about.
+// The auxiliary core dies while the main core keeps running. Recovery is
+// automatic and auxiliary-only now; what this case pins is the synchronous
+// half -- the warning is up and says a restart is coming, the session stays
+// Proxying, and nothing has failed or stopped. The restart itself is the
+// next case.
 void ProxySessionTests::auxiliaryCrashWarnsThatTunTrafficIsDown()
 {
     ProxySessionHarness harness;
@@ -2638,11 +2687,88 @@ void ProxySessionTests::auxiliaryCrashWarnsThatTunTrafficIsDown()
     QVERIFY(harness.mainCore.isRunning());
     QVERIFY(!harness.session->serverWarning().isEmpty());
     QVERIFY(harness.session->serverWarning().contains(QStringLiteral("Auxiliary core stopped")));
+    QVERIFY(harness.session->serverWarning().contains(
+        QStringLiteral("Restarting it automatically")));
     QVERIFY(!findLogLine(logLines(logSpy),
-        QStringLiteral("auxiliary core (sing-box) has stopped")).isEmpty());
+        QStringLiteral("Auxiliary core crash detected")).isEmpty());
     QCOMPARE(failedSpy.count(), 0);
     QCOMPARE(stoppedSpy.count(), 0);
     QCOMPARE(harness.mainCore.stopCount, 0);
+}
+
+void ProxySessionTests::auxiliaryDeathRestartsOnlyTheSidecarAndClearsWarning()
+{
+    ProxySessionHarness harness;
+    QVERIFY2(driveToProxyingWithAuxiliary(harness), "session did not reach Proxying with a sidecar");
+    const int mainStarts = harness.mainCore.startCount;
+
+    QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+    QSignalSpy failedSpy(harness.session.get(), &ProxySession::failed);
+
+    harness.auxiliaryCore.running = false;
+    harness.session->handleCoreExitedForTest(0, QProcess::CrashExit, false, true);
+
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+    QVERIFY(harness.session->serverWarning().contains(QStringLiteral("Restarting it automatically")));
+
+    // The policy's first backoff is 3 s; the sidecar alone comes back, with
+    // the same launch target, and the main core is never restarted.
+    QTRY_COMPARE_WITH_TIMEOUT(harness.auxiliaryCore.startCount, 2, 8000);
+    QCOMPARE(harness.mainCore.startCount, mainStarts);
+    QVERIFY(harness.auxiliaryCore.isRunning());
+
+    harness.auxiliaryCore.triggerStarted(QStringLiteral("sidecar is up"));
+    QVERIFY(harness.session->serverWarning().isEmpty());
+    QVERIFY(!findLogLine(logLines(logSpy),
+        QStringLiteral("Auxiliary core restarted; TUN traffic is back.")).isEmpty());
+    QCOMPARE(failedSpy.count(), 0);
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+}
+
+void ProxySessionTests::auxiliaryRecoveryBudgetExhaustionEscalates()
+{
+    ProxySessionHarness harness;
+    QVERIFY2(driveToProxyingWithAuxiliary(harness), "session did not reach Proxying with a sidecar");
+
+    QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+    QSignalSpy failedSpy(harness.session.get(), &ProxySession::failed);
+    QSignalSpy recoveryFailedSpy(harness.session.get(), &ProxySession::auxiliaryRecoveryFailed);
+
+    // Six deaths inside the stable-run window spend the budget (five
+    // restarts); each replaces the armed retry, so none fires during the loop.
+    for (int round = 1; round <= 6; ++round) {
+        harness.auxiliaryCore.running = false;
+        harness.session->handleCoreExitedForTest(0, QProcess::CrashExit, false, true);
+    }
+
+    // Escalation, not session failure: the main core still proxies, the
+    // warning is persistent and asks for intervention, and the sidecar was
+    // stopped cleanly.
+    QCOMPARE(recoveryFailedSpy.count(), 1);
+    QCOMPARE(failedSpy.count(), 0);
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+    QVERIFY(harness.mainCore.isRunning());
+    QVERIFY(harness.session->serverWarning().contains(
+        QStringLiteral("could not be restarted automatically")));
+    QVERIFY(harness.auxiliaryCore.stopCount >= 1);
+    QVERIFY(!harness.auxiliaryCore.isRunning());
+}
+
+void ProxySessionTests::stopDuringAuxiliaryRecoveryCancelsRestart()
+{
+    ProxySessionHarness harness;
+    QVERIFY2(driveToProxyingWithAuxiliary(harness), "session did not reach Proxying with a sidecar");
+
+    harness.auxiliaryCore.running = false;
+    harness.session->handleCoreExitedForTest(0, QProcess::CrashExit, false, true);
+    QVERIFY(harness.session->serverWarning().contains(QStringLiteral("Restarting it automatically")));
+
+    harness.session->stop(true);
+
+    // Past the 3 s first backoff: the armed retry must not relaunch the
+    // sidecar behind the user's stop.
+    QTest::qWait(3600);
+    QCOMPARE(harness.auxiliaryCore.startCount, 1);
 }
 
 void ProxySessionTests::theDeadCoreForgetNeverWritesToADestroyedSession()
@@ -3221,6 +3347,30 @@ void ProxySessionTests::theActivationTimingLineReachesTheLog()
         after += line.startsWith(QStringLiteral("activation-timing")) ? 1 : 0;
     }
     QCOMPARE(after, 1);
+}
+
+void ProxySessionTests::checklistClearGiveUpsReachTheLogOnce()
+{
+    // A checklist left up by a superseded timer or a departed session used to
+    // be silent, which is what made a finished start read as a hung one. Each
+    // abandoned clear now names itself exactly once.
+    QStringList diagnostics;
+    CoreStartupChecklist checklist(this, [](const QStringList&) {}, []() {});
+    checklist.setDiagnosticCallback([&diagnostics](const QString& message) {
+        diagnostics.append(message);
+    });
+    checklist.prepare(false, true);
+
+    // Superseded: the first timer's generation is stale when it fires.
+    checklist.clearAfterStableRun(0, []() { return true; });
+    checklist.clearAfterStableRun(0, []() { return false; });
+    QTRY_COMPARE(diagnostics.size(), 2);
+    QVERIFY(diagnostics.at(0).contains(QStringLiteral("newer activation superseded")));
+    QVERIFY(diagnostics.at(1).contains(QStringLiteral("no longer proxying")));
+
+    // The timers have fired; nothing repeats.
+    QTest::qWait(20);
+    QCOMPARE(diagnostics.size(), 2);
 }
 
 QTEST_MAIN(ProxySessionTests)

@@ -20,6 +20,11 @@ public:
     };
 
     void resetTunConflictRetries();
+    // An auxiliary recovery attempt that failed before the core could exit on
+    // its own (adapter cleanup failed, the start call itself failed). It draws
+    // on the same budget and backoff as an auxiliary crash, so the two failure
+    // shapes cannot alternate their way past the limit.
+    Decision decideAuxiliaryRecoveryFailure(const QString& reason);
     Decision decide(
         int exitCode,
         QProcess::ExitStatus exitStatus,

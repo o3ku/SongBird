@@ -216,6 +216,10 @@ ProxySession::ProxySession(Dependencies deps, QObject* parent)
           [this](const QStringList& items) { emit checklistUpdated(items); },
           [this]() { emit checklistCleared(); })
 {
+    checklist_.setDiagnosticCallback([this](const QString& message) {
+        emit logMessage(message + QStringLiteral(" | ") + activationTag(activationId_));
+    });
+
     // The health watch is a satellite object, not inline state: it owns its timers and its
     // policy, and its only outputs come back through these two signals. It is a QObject
     // child of this session, so it is destroyed with it and never outlives a teardown path.
@@ -545,7 +549,18 @@ void ProxySession::setPhase(Phase phase)
     if (phase_ == phase) {
         return;
     }
+    const Phase previousPhase = phase_;
     phase_ = phase;
+
+    // One line per departure from Proxying, naming where the session went. A
+    // stall report whose last line is the location probe cannot tell "still
+    // proxying, probe silent" from "left Proxying and a newer attempt is
+    // stuck"; this line is what separates the two. The cause itself is named
+    // by the stop/failure lines around it.
+    if (previousPhase == Phase::Proxying) {
+        emit logMessage(tr("Left the proxying phase for %1.").arg(activationStageName(phase))
+            + QStringLiteral(" | ") + activationTag(activationId_));
+    }
 
     if (activationTiming_.running()) {
         activationTiming_.mark(activationStageName(phase));
@@ -767,9 +782,14 @@ void ProxySession::startInternal(
             failStartup(auxiliaryStartResult);
             return;
         }
+        auxiliaryLaunchTarget_ = StartupConfigCheckTarget{
+            auxiliaryCoreInfo, auxiliaryConfigPaths.constFirst()};
+        auxiliaryStartTime_ = QDateTime::currentMSecsSinceEpoch();
         setCheckpointStatus(CoreStartupCheckpointStatus::Passed, startTunRuntimeStep,
             auxiliaryStartResult.message);
     } else {
+        auxiliaryLaunchTarget_.reset();
+        auxiliaryStartTime_ = 0;
         if (currentRequest_.config.tun().tunModeItem.enableTun) {
             setPhase(Phase::StartTunRuntime);
             setCheckpointStatus(CoreStartupCheckpointStatus::Started, startTunRuntimeStep,
@@ -1536,20 +1556,52 @@ void ProxySession::queryServerLocation(const QString& serverIndexId)
         // Structured rather than the formatted string: the country code is what the window's
         // "fix location from exit" action needs, and re-parsing the emoji out of the display
         // string is exactly the kind of coupling the structured probe exists to avoid.
+        QElapsedTimer probeTimer;
+        probeTimer.start();
         const OutboundLocationDetails details = deps_.locationProbe.probeStructured(httpPort);
+        const qint64 elapsedMs = probeTimer.elapsed();
         const QString location = details.location;
         const QString countryCode = details.countryCode;
         const QString lastError = details.error;
-        QMetaObject::invokeMethod(this, [this, guard, activeServerId, location, countryCode, lastError, startTime]() {
-            if (guard.expired() || shuttingDown_.load() || phase_ != Phase::Proxying
-                || !deps_.mainCore.isRunning() || coreStartTime_ != startTime
-                || !activationStillOwns(activeServerId)) {
-                return; // A display result is never allowed to cancel an activation.
+        QMetaObject::invokeMethod(this, [this, guard, activeServerId, location, countryCode, lastError, startTime, elapsedMs]() {
+            // A display result is never allowed to cancel an activation, but a
+            // discarded one is named: "Detecting outbound IP location" as the
+            // last log line used to prove nothing about the probe, because
+            // success, failure and every discard were silent or ambiguous.
+            // One line per probe, whichever way it ends.
+            const auto discard = [this, elapsedMs](const QString& reason) {
+                emit logMessage(tr("Outbound location result discarded: %1.").arg(reason)
+                    + QStringLiteral(" | ")
+                    + outboundGateFacts(activationId_, 0, 0, elapsedMs));
+            };
+            if (guard.expired()) {
+                return;
+            }
+            if (shuttingDown_.load()) {
+                discard(tr("the session is shutting down"));
+                return;
+            }
+            if (phase_ != Phase::Proxying) {
+                discard(tr("the session is no longer proxying"));
+                return;
+            }
+            if (!deps_.mainCore.isRunning()) {
+                discard(tr("the core is no longer running"));
+                return;
+            }
+            if (coreStartTime_ != startTime) {
+                discard(tr("the core was restarted"));
+                return;
+            }
+            if (!activationStillOwns(activeServerId)) {
+                discard(tr("the active server changed"));
+                return;
             }
             setServerLocation(location, countryCode);
             // The location signal may synchronously stop or switch the session.
             if (phase_ != Phase::Proxying || coreStartTime_ != startTime
                 || !activationStillOwns(activeServerId)) {
+                discard(tr("the session changed while reporting the location"));
                 return;
             }
             if (currentServerLocation_.isEmpty()) {
@@ -1559,7 +1611,12 @@ void ProxySession::queryServerLocation(const QString& serverIndexId)
                 if (currentServerWarning_.isEmpty()) {
                     setServerWarning(message);
                 }
-                emit logMessage(message + QStringLiteral(" | ") + activationTag(activationId_));
+                emit logMessage(message + QStringLiteral(" | ")
+                    + outboundGateFacts(activationId_, 0, 0, elapsedMs));
+            } else {
+                emit logMessage(tr("Outbound location detected: %1").arg(currentServerLocation_)
+                    + QStringLiteral(" | ")
+                    + outboundGateFacts(activationId_, 0, 0, elapsedMs));
             }
         }, Qt::QueuedConnection);
     }, [this](QThread* worker) { trackBackgroundThread(worker); });
@@ -1670,6 +1727,9 @@ void ProxySession::handleCoreExited(int exitCode, int status, bool stopRequested
     // diagnostic needs to know how far the activation had got when the core went away.
     const Phase phaseAtExit = phase_;
     if (!auxiliary) {
+        // The session the sidecar served is gone; a pending auxiliary restart
+        // must not relaunch it behind the main core's exit handling.
+        cancelAuxiliaryRecovery();
         setPhase(Phase::Stopped);
         if (std::holds_alternative<std::monostate>(postStopAction_)) {
             cancelActivation();
@@ -1772,8 +1832,13 @@ void ProxySession::handleCoreExited(int exitCode, int status, bool stopRequested
     }
 
     const QProcess::ExitStatus exitStatus = static_cast<QProcess::ExitStatus>(status);
-    const qint64 runDuration = coreStartTime_ > 0
-        ? (QDateTime::currentMSecsSinceEpoch() - coreStartTime_)
+    // Each core's stable-run reset is measured from its own start: the
+    // sidecar's age is not the session's, and measuring it from the main
+    // core's start would reset its budget on every death after the first
+    // minute, making recovery retries unbounded.
+    const qint64 startedAt = auxiliary ? auxiliaryStartTime_ : coreStartTime_;
+    const qint64 runDuration = startedAt > 0
+        ? (QDateTime::currentMSecsSinceEpoch() - startedAt)
         : 0;
     const ProxyCrashRestartPolicy::Decision restartDecision = crashRestartPolicy_.decide(
         exitCode,
@@ -1794,6 +1859,17 @@ void ProxySession::handleCoreExited(int exitCode, int status, bool stopRequested
     // send close behind). Which core died does not change what the caller has to do.
     if (restartDecision.action == ProxyCrashRestartPolicy::Action::DisableAfterTunConflict
         || restartDecision.action == ProxyCrashRestartPolicy::Action::DisableRestart) {
+        if (auxiliary && phase_ == Phase::Proxying && deps_.mainCore.isRunning()) {
+            // The sidecar's budget is spent but the session is not: the main
+            // core still proxies, so ending the session would take a working
+            // proxy down with the TUN path. Escalate instead -- persistent
+            // warning plus the intervention prompt -- and stop the sidecar
+            // cleanly. Whether TUN traffic blackholes or falls back direct
+            // while the adapter is gone is platform behavior this code cannot
+            // promise; the prompt says TUN is down, not that it is safe.
+            escalateAuxiliaryRecoveryFailure(restartDecision.message);
+            return;
+        }
         emit logMessage(restartDecision.message);
         // Forget like a failed startup: the exit above already ran its undo, and nothing will be
         // around to retry a write that failed.
@@ -1811,21 +1887,25 @@ void ProxySession::handleCoreExited(int exitCode, int status, bool stopRequested
 
     if (restartDecision.action == ProxyCrashRestartPolicy::Action::ScheduleRestart
         && auxiliary
+        && phase_ == Phase::Proxying
         && deps_.mainCore.isRunning()) {
-        // The scheduled restart is a full startInternal, and rejectOverlappingStart
-        // refuses it while the main core is running -- so this restart will never
-        // run, and without this the only trace would be the "Restarting in Ns..."
-        // line above. Say so plainly instead: the auxiliary core is down, TUN
-        // traffic is down with it, and the session still reports connected
-        // because the health check only probes the main core's HTTP inbound.
-        // A real auxiliary-only restart is a later change; this step only makes
-        // the no-op visible.
-        const QString message = tr("Warning: the auxiliary core (sing-box) has stopped, so TUN traffic is down. Its automatic restart cannot run while the main core is still running; restart the proxy to bring it back.");
-        emit logMessage(message);
+        // The user enabled this node expecting it to work, so a sidecar death
+        // mid-session is recovered automatically and said out loud while it
+        // is down. Only the sidecar restarts, with the same generated TUN
+        // config: a full startInternal is refused while the main core runs,
+        // which is what made the previously scheduled restart a no-op that
+        // left TUN traffic down behind a green health check.
+        emit logMessage(restartDecision.message);
+        auxiliaryRecoveryActive_ = true;
+        auxiliaryRecoveryWarning_ =
+            tr("Auxiliary core stopped; TUN traffic is down. Restarting it automatically...");
         // A sidecar warning must not replace a stronger health-watch warning.
         if (currentServerWarning_.isEmpty()) {
-            setServerWarning(tr("Auxiliary core stopped; TUN traffic is down."));
+            setServerWarning(auxiliaryRecoveryWarning_);
         }
+        emit statusSyncRequested();
+        scheduleAuxiliaryRestart(restartDecision.delayMs);
+        return;
     }
 
     scheduleCoreRestart(restartDecision.message, restartDecision.auxiliary, restartDecision.delayMs);
@@ -1922,13 +2002,25 @@ void ProxySession::setTunCleanupState(TunCleanupState state)
 
 void ProxySession::removeStaleTunAdapterAsync(const std::function<void(const OperationResult&)>& completion)
 {
+    // The wait has no timeout, by design -- killing a half-removed adapter
+    // helps nobody -- so its start and finish are the only evidence a stall
+    // report can offer. One line each, with the elapsed time on the finish.
+    emit logMessage(tr("TUN adapter cleanup started.")
+        + QStringLiteral(" | ") + activationTag(activationId_));
     const std::weak_ptr<char> guard = lifetimeGuard_;
     QThread* thread = launchBackgroundThread([this, completion, guard]() {
+        QElapsedTimer cleanupTimer;
+        cleanupTimer.start();
         const OperationResult result = deps_.environment.removeStaleTunAdapter();
-        QMetaObject::invokeMethod(this, [completion, result, guard]() {
+        const qint64 elapsedMs = cleanupTimer.elapsed();
+        QMetaObject::invokeMethod(this, [this, completion, result, guard, elapsedMs]() {
             if (guard.expired()) {
                 return;
             }
+            emit logMessage(tr("TUN adapter cleanup finished in %1 ms (success=%2).")
+                                .arg(elapsedMs)
+                                .arg(result.success ? QStringLiteral("true") : QStringLiteral("false"))
+                + QStringLiteral(" | ") + activationTag(activationId_));
             if (completion) {
                 completion(result);
             }
@@ -1939,7 +2031,13 @@ void ProxySession::removeStaleTunAdapterAsync(const std::function<void(const Ope
 
 void ProxySession::removeStaleTunAdapter()
 {
+    QElapsedTimer cleanupTimer;
+    cleanupTimer.start();
     const OperationResult result = deps_.environment.removeStaleTunAdapter();
+    emit logMessage(tr("TUN adapter cleanup finished in %1 ms (success=%2).")
+                        .arg(cleanupTimer.elapsed())
+                        .arg(result.success ? QStringLiteral("true") : QStringLiteral("false"))
+        + QStringLiteral(" | ") + activationTag(activationId_));
     emit logMessage(result.message);
 }
 
@@ -2007,6 +2105,137 @@ void ProxySession::cancelPendingCoreRestarts()
     if (auxiliaryRestartTimer_ != nullptr) {
         auxiliaryRestartTimer_->stop();
     }
+    cancelAuxiliaryRecovery();
+}
+
+void ProxySession::cancelAuxiliaryRecovery()
+{
+    ++auxiliaryRecoveryGeneration_;
+    if (auxiliaryRecoveryTimer_ != nullptr) {
+        auxiliaryRecoveryTimer_->stop();
+    }
+    auxiliaryRecoveryActive_ = false;
+    auxiliaryRecoveryWarning_.clear();
+}
+
+void ProxySession::scheduleAuxiliaryRestart(int delayMs)
+{
+    if (shuttingDown_.load()) {
+        return;
+    }
+    if (auxiliaryRecoveryTimer_ == nullptr) {
+        auxiliaryRecoveryTimer_ = new QTimer(this);
+        auxiliaryRecoveryTimer_->setSingleShot(true);
+        QObject::connect(auxiliaryRecoveryTimer_, &QTimer::timeout, this, [this]() {
+            attemptAuxiliaryRestart(auxiliaryRecoveryGeneration_);
+        });
+    }
+    auxiliaryRecoveryTimer_->start(delayMs);
+}
+
+void ProxySession::attemptAuxiliaryRestart(quint64 generation)
+{
+    if (shuttingDown_.load() || generation != auxiliaryRecoveryGeneration_
+        || !auxiliaryRecoveryActive_) {
+        return;
+    }
+    if (phase_ != Phase::Proxying || !deps_.mainCore.isRunning()) {
+        // The session moved on (stop, switch, main-core death) while the
+        // retry was armed; that path owns the sidecar now.
+        cancelAuxiliaryRecovery();
+        return;
+    }
+    if (!auxiliaryLaunchTarget_.has_value()) {
+        escalateAuxiliaryRecoveryFailure(
+            tr("The auxiliary core cannot be restarted automatically: its launch configuration is no longer available."));
+        return;
+    }
+
+    // The dead sidecar may have left its adapter behind; remove it before
+    // relaunching, the same order a fresh activation uses. The wait is the
+    // bounded-diagnostic one: start and finish are logged, and a stop or
+    // switch during it retires this attempt through the generation.
+    setTunCleanupState(TunCleanupState::Cleaning);
+    removeStaleTunAdapterAsync([this, generation](const OperationResult& cleanupResult) {
+        setTunCleanupState(TunCleanupState::Idle);
+        if (shuttingDown_.load() || generation != auxiliaryRecoveryGeneration_
+            || !auxiliaryRecoveryActive_) {
+            return;
+        }
+        if (phase_ != Phase::Proxying || !deps_.mainCore.isRunning()) {
+            cancelAuxiliaryRecovery();
+            return;
+        }
+        if (!cleanupResult.success) {
+            const ProxyCrashRestartPolicy::Decision decision =
+                crashRestartPolicy_.decideAuxiliaryRecoveryFailure(
+                    tr("TUN adapter cleanup failed before the auxiliary core could restart."));
+            emit logMessage(decision.message);
+            if (decision.action == ProxyCrashRestartPolicy::Action::ScheduleRestart) {
+                scheduleAuxiliaryRestart(decision.delayMs);
+            } else {
+                escalateAuxiliaryRecoveryFailure(decision.message);
+            }
+            return;
+        }
+        if (!auxiliaryLaunchTarget_.has_value()) {
+            escalateAuxiliaryRecoveryFailure(
+                tr("The auxiliary core cannot be restarted automatically: its launch configuration is no longer available."));
+            return;
+        }
+
+        const StartupConfigCheckTarget target = *auxiliaryLaunchTarget_;
+        const OperationResult startResult = deps_.auxiliaryCore.start(
+            target.coreInfo, target.configPath,
+            [this](const QString& line) { emit auxiliaryCoreOutput(line); },
+            [this, generation](const QString&) {
+                if (generation != auxiliaryRecoveryGeneration_ || !auxiliaryRecoveryActive_) {
+                    return;
+                }
+                auxiliaryRecoveryActive_ = false;
+                emit logMessage(tr("Auxiliary core restarted; TUN traffic is back.")
+                    + QStringLiteral(" | ") + activationTag(activationId_));
+                if (currentServerWarning_ == auxiliaryRecoveryWarning_) {
+                    setServerWarning(QString());
+                }
+                auxiliaryRecoveryWarning_.clear();
+                emit statusSyncRequested();
+            },
+            [](const QString&) {},
+            [this](int code, QProcess::ExitStatus st, bool stopped) {
+                handleCoreExited(code, static_cast<int>(st), stopped, true);
+            });
+        if (!startResult.success) {
+            const ProxyCrashRestartPolicy::Decision decision =
+                crashRestartPolicy_.decideAuxiliaryRecoveryFailure(
+                    tr("The auxiliary core failed to restart: %1").arg(startResult.message));
+            emit logMessage(decision.message);
+            if (decision.action == ProxyCrashRestartPolicy::Action::ScheduleRestart) {
+                scheduleAuxiliaryRestart(decision.delayMs);
+            } else {
+                escalateAuxiliaryRecoveryFailure(decision.message);
+            }
+            return;
+        }
+        auxiliaryStartTime_ = QDateTime::currentMSecsSinceEpoch();
+    });
+}
+
+void ProxySession::escalateAuxiliaryRecoveryFailure(const QString& message)
+{
+    cancelAuxiliaryRecovery();
+    // Stop the sidecar cleanly so nothing half-running keeps intercepting
+    // traffic for a TUN path that is declared down. The main core and the
+    // system proxy stay up: they still work, and taking them down would
+    // punish the user for a sidecar they cannot fix from here.
+    stopAuxiliaryCore(false);
+    const QString warning = tr(
+        "Auxiliary core stopped and could not be restarted automatically; TUN traffic is down. Restart the proxy or check the node.");
+    setServerWarning(warning);
+    emit logMessage(message);
+    emit logMessage(warning + QStringLiteral(" | ") + activationTag(activationId_));
+    emit statusSyncRequested();
+    emit auxiliaryRecoveryFailed(warning);
 }
 
 // --- Node health watch --- lives in ProxyHealthWatchdog (a QObject child of this session).

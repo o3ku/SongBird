@@ -69,6 +69,7 @@ private slots:
     void subscriptionClashUnclosedQuoteNeverBecomesAComment();
     void subscriptionClashUnclosedFlowQuoteAtTextEndIsReported();
     void subscriptionClashUnclosedBlockValueIsReported();
+    void subscriptionYamlFlowNestingDepthLimit();
     void subscriptionClashAnchorIsRefusedWithLine();
     void subscriptionClashAliasIsRefusedWithLine();
     void subscriptionClashMergeKeyIsRefusedWithLine();
@@ -1369,6 +1370,61 @@ void SubscriptionParserTests::subscriptionClashUnclosedFlowQuoteAtTextEndIsRepor
     // a single scalar, and it still passes: the value there really is the whole text.
     const QJsonValue scalarValue = SubscriptionYamlParser::parseValue(QStringLiteral("\"a\""));
     QCOMPARE(scalarValue.toString(), QStringLiteral("a"));
+}
+
+void SubscriptionParserTests::subscriptionYamlFlowNestingDepthLimit()
+{
+    // Flow-style values recurse in the reader, and a subscription body may be
+    // megabytes of opening brackets. Nesting is capped at 14 container levels:
+    // at the cap the value still reads, past it the value is rejected with an
+    // error log instead of recursing until the stack gives out.
+    const auto nestedArray = [](int depth) {
+        return QString(depth, QChar('[')) + QStringLiteral("1") + QString(depth, QChar(']'));
+    };
+
+    const QJsonValue atLimit = SubscriptionYamlParser::parseValue(nestedArray(14));
+    QVERIFY(atLimit.isArray());
+
+    QTest::ignoreMessage(QtWarningMsg,
+                         QRegularExpression(QStringLiteral("nesting exceeds 14 levels")));
+    const QJsonValue pastLimit = SubscriptionYamlParser::parseValue(nestedArray(15));
+    QVERIFY(pastLimit.isUndefined());
+
+    // The hostile shape: depth in the thousands must fail fast, not crash, and
+    // must not come back as the raw text read as a scalar.
+    QTest::ignoreMessage(QtWarningMsg,
+                         QRegularExpression(QStringLiteral("nesting exceeds 14 levels")));
+    const QJsonValue hostile = SubscriptionYamlParser::parseValue(nestedArray(10000));
+    QVERIFY(hostile.isUndefined());
+
+    // Objects count the same way, and a too-deep flow item is reported as a
+    // skipped node rather than imported from its remains.
+    QString deepObject = QStringLiteral("1");
+    for (int level = 0; level < 15; ++level) {
+        deepObject = QStringLiteral("{a: ") + deepObject + QStringLiteral("}");
+    }
+    QTest::ignoreMessage(QtWarningMsg,
+                         QRegularExpression(QStringLiteral("nesting exceeds 14 levels")));
+    QVERIFY(SubscriptionYamlParser::parseValue(deepObject).isUndefined());
+
+    const QString yaml = QStringLiteral(
+            "proxies:\n"
+            "  - {name: deep, type: trojan, server: 1.1.1.1, port: 443, password: pw, extra: ")
+        + QString(20, QChar('[')) + QStringLiteral("1") + QString(20, QChar(']'))
+        + QStringLiteral("}")
+        + QStringLiteral(
+            "\n  - name: real\n"
+            "    type: trojan\n"
+            "    server: 2.2.2.2\n"
+            "    port: 443\n"
+            "    password: pw\n");
+    QTest::ignoreMessage(QtWarningMsg,
+                         QRegularExpression(QStringLiteral("nesting exceeds 14 levels")));
+    const SubscriptionParseReport report = SubscriptionContentParser::parseManyWithReport(yaml);
+    QCOMPARE(report.items.size(), 1);
+    QCOMPARE(report.items.constFirst().remarks, QStringLiteral("real"));
+    QVERIFY2(report.skippedTypes.contains(QStringLiteral("(malformed flow item) here")),
+             qPrintable(report.skippedTypes.join(QStringLiteral(", "))));
 }
 
 void SubscriptionParserTests::subscriptionClashUnclosedBlockValueIsReported()

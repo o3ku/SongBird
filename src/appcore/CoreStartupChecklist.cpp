@@ -37,6 +37,11 @@ CoreStartupChecklist::CoreStartupChecklist(
 {
 }
 
+void CoreStartupChecklist::setDiagnosticCallback(DiagnosticCallback callback)
+{
+    diagnosticCallback_ = std::move(callback);
+}
+
 bool CoreStartupChecklist::isEmpty() const
 {
     return steps_.isEmpty();
@@ -164,10 +169,21 @@ void CoreStartupChecklist::clearAfterStableRun(int delayMs, const std::function<
 
     const int generation = ++stableRunGeneration_;
     QTimer::singleShot(delayMs, timerContext_, [this, generation, shouldClear]() {
+        // Each timer fires once, so each give-up is one log line, never a
+        // repeating one. Without it, a checklist left up by a superseded or
+        // departed activation reads as a start that hung on its last step.
         if (generation != stableRunGeneration_) {
+            if (diagnosticCallback_) {
+                diagnosticCallback_(proxySessionText(
+                    "Startup checklist clear skipped: a newer activation superseded it."));
+            }
             return;
         }
         if (shouldClear && !shouldClear()) {
+            if (diagnosticCallback_) {
+                diagnosticCallback_(proxySessionText(
+                    "Startup checklist clear skipped: the session is no longer proxying."));
+            }
             return;
         }
         clear();
