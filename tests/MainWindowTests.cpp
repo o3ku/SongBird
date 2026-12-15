@@ -3781,6 +3781,14 @@ void MainWindowTests::backgroundTaskCancelButtonOnlyShowsForCancellableTasks()
     cancelButton->click();
     QCOMPARE(cancelSpy.count(), 1);
 
+    // The task kind switches under a running task (a cancellable update hands
+    // the slot to a non-cancellable one): the button must hide again, not
+    // linger as a cancel for a task that cannot be cancelled.
+    window.setBackgroundTaskCancellable(false);
+    window.setBackgroundTaskDescription(QStringLiteral("Updating core"));
+    QCoreApplication::processEvents();
+    QVERIFY(!cancelButton->isVisible());
+
     window.setBackgroundTaskRunning(false);
     QCoreApplication::processEvents();
     QVERIFY(!cancelButton->isVisible());
@@ -3864,6 +3872,35 @@ void MainWindowTests::disabledActionsNameTheirBlockerInTooltips()
     QCOMPARE(emptyTestAction->toolTip(), QStringLiteral("Select a server first."));
     QCOMPARE(emptyMoveAction->toolTip(), QStringLiteral("Select a server first."));
     QCOMPARE(emptyTunAction->toolTip(), QStringLiteral("Select exactly one server."));
+
+    // And the reason is not sticky: selecting a server re-enables the action
+    // and restores its own default tooltip, clearing the selection brings the
+    // reason back. (The background-task actions above already pin the same
+    // restore for the task gate; this pins it for the selection gate.)
+    auto* serverView = window.findChild<QTableView*>(QStringLiteral("serverTableView"));
+    QVERIFY(serverView != nullptr);
+    QVERIFY(serverView->selectionModel() != nullptr);
+    const QModelIndex firstIndex = serverView->model()->index(0, 0);
+    QVERIFY(firstIndex.isValid());
+    serverView->selectionModel()->select(
+        QItemSelection(firstIndex, firstIndex),
+        QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    QCoreApplication::processEvents();
+    QVERIFY(testAction->isEnabled());
+    const QString testDefaultToolTip = testAction->toolTip();
+    QVERIFY(testDefaultToolTip != QStringLiteral("Select a server first."));
+
+    serverView->selectionModel()->clearSelection();
+    QCoreApplication::processEvents();
+    QVERIFY(!testAction->isEnabled());
+    QCOMPARE(testAction->toolTip(), QStringLiteral("Select a server first."));
+
+    serverView->selectionModel()->select(
+        QItemSelection(firstIndex, firstIndex),
+        QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    QCoreApplication::processEvents();
+    QVERIFY(testAction->isEnabled());
+    QCOMPARE(testAction->toolTip(), testDefaultToolTip);
 }
 
 // A tooltip on a menu action is not shown unless the menu says so: QMenu hides action tooltips by

@@ -386,6 +386,14 @@ void AppUpdateCheckCoordinatorTests::installOutcomePendingInsideGraceThenFailedA
     QCOMPARE(evaluate(QStringLiteral("1.0.0"), QStringLiteral("v1.1.0"), start, QString(),
                       start + 30000).status,
              Status::Pending);
+    // The boundary itself is already Failed: Pending is strictly inside the
+    // grace window, so a start exactly at its end does not wait another round.
+    QCOMPARE(evaluate(QStringLiteral("1.0.0"), QStringLiteral("v1.1.0"), start, QString(),
+                      start + kInstallGraceMs - 1).status,
+             Status::Pending);
+    QCOMPARE(evaluate(QStringLiteral("1.0.0"), QStringLiteral("v1.1.0"), start, QString(),
+                      start + kInstallGraceMs).status,
+             Status::Failed);
     QCOMPARE(evaluate(QStringLiteral("1.0.0"), QStringLiteral("v1.1.0"), start, QString(),
                       start + kInstallGraceMs + 1).status,
              Status::Failed);
