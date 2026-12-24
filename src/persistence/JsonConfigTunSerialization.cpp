@@ -1,5 +1,6 @@
 #include "persistence/JsonConfigTunSerialization.h"
 
+#include "common/TunRouteExclusion.h"
 #include "persistence/JsonConfigUtils.h"
 
 namespace {
@@ -19,11 +20,20 @@ TunModeItem parseTunModeItem(const QJsonObject& object)
     if (item.icmpRouting.isEmpty()) {
         item.icmpRouting = QStringLiteral("rule");
     }
-    item.udpRouting = readString(object, QStringLiteral("udpRouting"), QStringLiteral("direct")).trimmed();
+    // A file written before the default changed carries no "udpRouting" key (the writer
+    // skipped the old default), so it now reads as "rule". That flip is deliberate: the
+    // old default leaked the real address through WebRTC/QUIC, and the only trace a user
+    // gets is the settings-page warning plus the UDP relay diagnosis. "direct" is still
+    // one click away for anyone who needs it.
+    item.udpRouting = readString(object, QStringLiteral("udpRouting"), QStringLiteral("rule")).trimmed();
     if (item.udpRouting.isEmpty()) {
-        item.udpRouting = QStringLiteral("direct");
+        item.udpRouting = QStringLiteral("rule");
     }
     item.enableLegacyProtect = readBool(object, QStringLiteral("enableLegacyProtect"), false);
+    // A hand-edited entry that is not a CIDR is dropped here rather than handed
+    // to the core, which would refuse the whole config over it.
+    item.routeExcludeAddress = TunRouteExclusion::normalizedCidrList(
+        readStringList(object, QStringLiteral("routeExcludeAddress")));
     return item;
 }
 
@@ -40,9 +50,13 @@ QJsonObject toTunModeItem(const TunModeItem& item)
     if (item.icmpRouting.trimmed() != QStringLiteral("rule")) {
         object.insert(QStringLiteral("icmpRouting"), item.icmpRouting);
     }
-    if (item.udpRouting.trimmed() != QStringLiteral("direct")) {
+    if (item.udpRouting.trimmed() != QStringLiteral("rule")) {
         object.insert(QStringLiteral("udpRouting"), item.udpRouting);
     }
+    writeStringListIfNotEmpty(
+        object,
+        QStringLiteral("routeExcludeAddress"),
+        TunRouteExclusion::normalizedCidrList(item.routeExcludeAddress));
     return object;
 }
 

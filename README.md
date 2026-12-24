@@ -40,6 +40,7 @@ Download the build for your platform from the [latest release](https://github.co
 - Add, edit, delete, reorder and filter servers, grouped by subscription.
 - Reorder subscriptions by dragging their tabs; the built-in *Ungrouped* tab stays pinned last.
 - Group servers by exit location instead — flag tabs with live per-location counts — and toggle between the two views at any time.
+- **Connect a whole location group as a latency-based auto-select group** (sing-box `urltest` / Mihomo `url-test`): the core picks the fastest member itself and switches without dropping connections, while the title bar, status bar, tray and the highlighted table row follow the node the core is actually using. Clicking a server in another group switches the auto-select there; clicking a custom config or activating from stopped keeps the single-node behavior. Xray has no native auto-select group, so group activation runs on sing-box or Mihomo.
 - Import servers from the clipboard or from share links; copy a share link and preview its QR code.
 - Update subscriptions, and run URL tests and latency (speed) tests.
 - Show the outbound location the running proxy actually exits from, so a node that is up but not working is visible as such.
@@ -47,9 +48,11 @@ Download the build for your platform from the [latest release](https://github.co
 **Running a proxy**
 
 - Start and stop the core with a single toggle, with live logs in the main window.
+- The tray menu starts and stops the proxy too, and keyboard shortcuts cover the common actions (`Alt+P` proxy on/off, `Ctrl+Shift+T` TUN, `Shift+?` opens the full shortcut sheet; on macOS these are `⌥P`, `⌘⇧T`, `⇧?`).
 - On first launch, when no core is found anywhere, SongBird offers to download one.
 - Toggle the **Windows** or **macOS** system proxy, start at login, run from the tray, and start hidden.
-- **TUN mode** and UWP loopback exemptions on Windows.
+- **TUN mode** (with per-subnet route exclusion) and UWP loopback exemptions on Windows.
+- **Network check** (Help → Network Check) measures the proxy exit, the direct baseline, the address your UDP leaves as, and the subnet your DNS resolver advertises — then says which of those implies a leak and which cannot be judged. It never changes a setting.
 - Configure routing rules and DNS behaviour: separate remote, direct and bootstrap DNS servers (including DNS-over-HTTPS endpoints), domain strategy for direct and proxied traffic, a hosts table, and expected direct IPs.
 - Single-instance handling, and an elevation prompt where a feature needs it.
 
@@ -73,6 +76,7 @@ Three cores are interchangeable, and SongBird picks a default per protocol. Not 
 - AnyTLS, Naive and TUIC are sing-box only, so servers using them require the sing-box core.
 - Mihomo does not support WireGuard.
 - When more than one core can run a protocol, sing-box is preferred, then Mihomo, then Xray.
+- Location-group auto-select activation uses the core's native group (sing-box `urltest`, Mihomo `url-test`) and is therefore unavailable on Xray; members whose protocol runs on another core are dropped from the group config, and custom configs cannot join a group at all.
 - The generated sing-box config loads on **sing-box 1.13.x and 1.14.x** alike. sing-box 1.14 removed the `strategy` DNS rule action option and introduced `preferred_by` in its place, so the generator emits neither: the per-rule strategies collapse into the global `dns.strategy`, and the hosts table is reached through a plain exact-domain rule list. `independent_cache` is dropped too, since 1.14 deprecates it and 1.16 removes it.
 
 ## macOS
@@ -89,6 +93,14 @@ cmake --build build
 ```
 
 Add `-DBUILD_TEST=ON` to build the test suite, and run it with `ctest --test-dir build`.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- Authors, reviewers and approvers: [o3ku](https://github.com/o3ku) (single maintainer; every signing request is approved by the maintainer).
+- Only `songbird.exe` is signed. The sing-box core and rule-set databases in the offline zip are unsigned upstream binaries, included as published by their project.
+- Privacy policy: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. In practice SongBird connects only to the proxy nodes and subscription URLs the user configures, downloads cores and geodata from GitHub, and checks GitHub for application updates; it collects no telemetry.
 
 ## License
 

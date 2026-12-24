@@ -81,6 +81,17 @@ if(SONGBIRD_POWERSHELL_EXECUTABLE)
             -NoProfile
             -File ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check-version-consistency.ps1
     )
+    # The macOS secret store uses CoreFoundation calls, which live in CoreFoundation, not
+    # Security. The sources compile with only Security linked, so the missing framework is
+    # invisible until the link step -- and the Linux gate never runs the APPLE block at all.
+    # PR #6 proved it: the GCM fix compiled, and both macOS architectures then failed at
+    # link with undefined symbols (_CFDataCreate, _CFDictionaryCreateMutable).
+    add_test(
+        NAME macos-frameworks
+        COMMAND ${SONGBIRD_POWERSHELL_EXECUTABLE}
+            -NoProfile
+            -File ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check-macos-frameworks.ps1
+    )
     # The README is the project's front page and nothing compiles it, so a moved or renamed
     # screenshot leaves a broken image icon there with no build failure. This only checks that every
     # referenced path exists and is non-empty; whether an image still shows the current UI needs a
@@ -126,6 +137,17 @@ if(SONGBIRD_POWERSHELL_EXECUTABLE)
             -File ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check-hardcoded-colors.ps1
             -SourceRoot ${CMAKE_CURRENT_SOURCE_DIR}/../src
     )
+
+    # Downloads go through three intentional GitHub mirrors, and the checksum anchor is the
+    # official channel instead (see ReleaseChecksum.h). A new mirror host must be a
+    # deliberate allowlist decision, not a string literal nobody reads twice.
+    add_test(
+        NAME mirror-allowlist
+        COMMAND ${SONGBIRD_POWERSHELL_EXECUTABLE}
+            -NoProfile
+            -File ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check-mirror-allowlist.ps1
+            -SourceRoot ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    )
 endif()
 
 # The same guards as pure-stdlib Python scripts, so a Linux gate can run them. The PowerShell
@@ -164,6 +186,8 @@ if(Python3_Interpreter_FOUND)
         ${SONGBIRD_PYTHON_SOURCE_ROOT})
     songbird_add_python_guard(py-hardcoded-colors check_hardcoded_colors.py
         ${SONGBIRD_PYTHON_SOURCE_ROOT})
+    songbird_add_python_guard(py-mirror-allowlist check_mirror_allowlist.py
+        ${SONGBIRD_PYTHON_SOURCE_ROOT})
     songbird_add_python_guard(py-q-os-include-scope check_q_os_include_scope.py
         --source-root ${SONGBIRD_PYTHON_SOURCE_ROOT}
         --test-root ${CMAKE_CURRENT_SOURCE_DIR})
@@ -171,6 +195,8 @@ if(Python3_Interpreter_FOUND)
         --source-root ${SONGBIRD_PYTHON_SOURCE_ROOT}
         --translation-file ${CMAKE_CURRENT_SOURCE_DIR}/../translations/SongBird_zh_CN.ts)
     songbird_add_python_guard(py-versions-consistent check_version_consistency.py
+        --repo-root ${CMAKE_CURRENT_SOURCE_DIR}/..)
+    songbird_add_python_guard(py-macos-frameworks check_macos_frameworks.py
         --repo-root ${CMAKE_CURRENT_SOURCE_DIR}/..)
     songbird_add_python_guard(py-readme-assets check_readme_assets.py
         ${CMAKE_CURRENT_SOURCE_DIR}/..)
@@ -273,6 +299,9 @@ function(songbird_add_qt_test target_name test_name)
             songbird_shared_objs
             ${SONGBIRD_TEST_LIBRARIES}
     )
+    # Same plugin set as the app (see src/CMakeLists.txt), so a test exercises the
+    # QNetworkAccessManager the release build ships.
+    songbird_exclude_qt_bearer_plugins(${target_name})
 
     add_test(NAME ${test_name} COMMAND ${target_name})
     set_tests_properties(${test_name} PROPERTIES
@@ -434,6 +463,15 @@ songbird_add_qt_test(songbird_local_port_option_tests local-port-option
         Qt${QT_VERSION_MAJOR}::Test
 )
 
+# The pre-start conflict check for the three ports the core binds. The helper is a pure
+# header plus a loopback bind probe, so this target needs nothing but its own file.
+songbird_add_qt_test(songbird_local_port_conflict_check_tests local-port-conflict-check
+    SOURCES
+        LocalPortConflictCheckTests.cpp
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+)
+
 set(SONGBIRD_SETTINGS_DIALOG_APPLY_PLAN_TEST_SOURCES
     SettingsDialogApplyPlanTests.cpp
 )
@@ -478,6 +516,24 @@ songbird_add_qt_test(songbird_server_collection_coordinator_tests server-collect
     LIBRARIES
         Qt${QT_VERSION_MAJOR}::Test
         Qt${QT_VERSION_MAJOR}::Widgets
+)
+
+# setDefaultServer() decides "is this a reload?" by comparing node ids, which used to leave the
+# group-session escape hatch (Connect as Single Server on the anchor) a silent no-op: leaving a
+# group session is an activation change even when the node id stays the anchor. The callbacks
+# are the coordinator's whole world, so the harness pins the decision without a window or core.
+set(SONGBIRD_DEFAULT_SERVER_SWITCH_COORDINATOR_TEST_SOURCES
+    DefaultServerSwitchCoordinatorTests.cpp
+    ../src/app/DefaultServerSwitchCoordinator.h
+    ../src/app/DefaultServerSwitchCoordinator.cpp
+)
+
+songbird_add_qt_test(songbird_default_server_switch_coordinator_tests default-server-switch-coordinator
+    SOURCES
+        ${SONGBIRD_DEFAULT_SERVER_SWITCH_COORDINATOR_TEST_SOURCES}
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+        Qt${QT_VERSION_MAJOR}::Core
 )
 
 # isSingBoxRuleSetPublishedUpstream() is the list of rule-set categories the vendor does not
@@ -531,9 +587,16 @@ set(SONGBIRD_PROXY_RUNTIME_TEST_DEPENDENCIES
     ../src/backends/xray/XrayCoreDescriptor.h
 )
 
+# The host-ordering cases drive the real switch coordinator (where a switch asked for during an
+# activation is queued and replayed) and the real failure-fallback decision against the real
+# session: one failure, one fallback, in every ordering.
 set(SONGBIRD_PROXY_SESSION_TEST_SOURCES
     ProxySessionTests.cpp
     ${SONGBIRD_PROXY_RUNTIME_TEST_DEPENDENCIES}
+    ../src/app/DefaultServerSwitchCoordinator.h
+    ../src/app/DefaultServerSwitchCoordinator.cpp
+    ../src/app/SessionFailureFallbackCoordinator.h
+    ../src/app/SessionFailureFallbackCoordinator.cpp
 )
 
 songbird_add_qt_test(songbird_proxy_session_tests proxy-session-state
@@ -758,6 +821,8 @@ songbird_add_qt_test(songbird_core_update_coordinator_tests core-update-coordina
 
 set(SONGBIRD_RUNTIME_STATE_TEST_SOURCES
     RuntimeStateTests.cpp
+    ../src/app/RuntimeStateSnapshotBuilder.h
+    ../src/app/RuntimeStateSnapshotBuilder.cpp
 )
 
 songbird_add_qt_test(songbird_runtime_state_tests runtime-state
@@ -779,6 +844,66 @@ set(SONGBIRD_AUTO_SWITCH_TEST_SOURCES
 songbird_add_qt_test(songbird_auto_switch_tests auto-switch
     SOURCES
         ${SONGBIRD_AUTO_SWITCH_TEST_SOURCES}
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+)
+
+# The UDP relay diagnosis: a pure verdict (UdpRelayDiagnosisLogic), a real STUN probe against a
+# fake server in this process (UdpRelayProbe), and the once-per-session rule on top
+# (UdpRelayDiagnosisCoordinator). The fake server is why this target needs Network.
+set(SONGBIRD_UDP_RELAY_DIAGNOSIS_TEST_SOURCES
+    UdpRelayDiagnosisTests.cpp
+    ../src/app/UdpRelayDiagnosisLogic.h
+    ../src/app/UdpRelayProbe.h
+    ../src/app/UdpRelayProbe.cpp
+    ../src/app/UdpRelayDiagnosisCoordinator.h
+    ../src/app/UdpRelayDiagnosisCoordinator.cpp
+)
+
+songbird_add_qt_test(songbird_udp_relay_diagnosis_tests udp-relay-diagnosis
+    SOURCES
+        ${SONGBIRD_UDP_RELAY_DIAGNOSIS_TEST_SOURCES}
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+        Qt${QT_VERSION_MAJOR}::Network
+)
+
+# When the process hands memory back: the debounce on finished background jobs and the single
+# working-set trim after the window went to the tray. The platform calls are injected, so the
+# timing is tested here and the real Win32 calls only run in the app; the platform source the
+# test does link is the no-op stand-in on Linux/macOS and the real one on Windows.
+set(SONGBIRD_PROCESS_MEMORY_TRIM_TEST_SOURCES
+    ProcessMemoryTrimCoordinatorTests.cpp
+    ../src/app/ProcessMemoryTrimCoordinator.h
+    ../src/app/ProcessMemoryTrimCoordinator.cpp
+    ../src/platform/ProcessMemory.h
+)
+if(WIN32)
+    list(APPEND SONGBIRD_PROCESS_MEMORY_TRIM_TEST_SOURCES ../src/platform/windows/ProcessMemory.cpp)
+else()
+    list(APPEND SONGBIRD_PROCESS_MEMORY_TRIM_TEST_SOURCES ../src/platform/null/ProcessMemory.cpp)
+endif()
+
+songbird_add_qt_test(songbird_process_memory_trim_tests process-memory-trim
+    SOURCES
+        ${SONGBIRD_PROCESS_MEMORY_TRIM_TEST_SOURCES}
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+)
+
+# The network check's brain: the two wire parsers and the verdict table. Pure headers, so this
+# target needs nothing but Qt Test -- the probes themselves are not unit-testable by design.
+set(SONGBIRD_NETWORK_CHECK_TEST_SOURCES
+    NetworkCheckTests.cpp
+    ../src/common/NetworkCheckParsing.h
+    ../src/common/NetworkCheckPolicy.h
+    ../src/common/NetworkCheckReport.h
+    ../src/common/NetworkCheckText.h
+)
+
+songbird_add_qt_test(songbird_network_check_tests network-check
+    SOURCES
+        ${SONGBIRD_NETWORK_CHECK_TEST_SOURCES}
     LIBRARIES
         Qt${QT_VERSION_MAJOR}::Test
 )
@@ -900,6 +1025,15 @@ set(SONGBIRD_CLIENT_CONFIG_WRITER_TEST_SOURCES
     ${SONGBIRD_BACKEND_STACK_SOURCES}
 )
 
+set(SONGBIRD_PROXY_GROUP_CONFIG_WRITER_TEST_SOURCES
+    ProxyGroupConfigWriterTests.cpp
+    ${SONGBIRD_BACKEND_STACK_SOURCES}
+)
+
+set(SONGBIRD_PROXY_GROUP_STATUS_POLLER_TEST_SOURCES
+    ProxyGroupStatusPollerTests.cpp
+)
+
 set(SONGBIRD_BACKEND_CONTRACT_TEST_SOURCES
     BackendContractTests.cpp
     ${SONGBIRD_BACKEND_STACK_SOURCES}
@@ -911,6 +1045,22 @@ songbird_add_qt_test(songbird_client_config_writer_tests client-config-writer-tu
     LIBRARIES
         Qt${QT_VERSION_MAJOR}::Test
         Qt${QT_VERSION_MAJOR}::Widgets
+)
+
+songbird_add_qt_test(songbird_proxy_group_config_writer_tests proxy-group-config-writer
+    SOURCES
+        ${SONGBIRD_PROXY_GROUP_CONFIG_WRITER_TEST_SOURCES}
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+        Qt${QT_VERSION_MAJOR}::Widgets
+)
+
+songbird_add_qt_test(songbird_proxy_group_status_poller_tests proxy-group-status-poller
+    SOURCES
+        ${SONGBIRD_PROXY_GROUP_STATUS_POLLER_TEST_SOURCES}
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+        Qt${QT_VERSION_MAJOR}::Network
 )
 
 songbird_add_qt_test(songbird_xray_tls_compatibility_tests xray-tls-compatibility
@@ -953,6 +1103,7 @@ set(SONGBIRD_SUBSCRIPTION_IMPORT_FAILURE_TEST_SOURCES
     SubscriptionImportFailureTests.cpp
     ../src/app/SubscriptionImportFailure.h
     ../src/app/SubscriptionImportFailure.cpp
+    ../src/subscription/SubscriptionUrlImportService.cpp
 )
 
 songbird_add_qt_test(songbird_subscription_import_failure_tests subscription-import-failure
@@ -974,6 +1125,66 @@ songbird_add_qt_test(songbird_json_config_repository_tests json-config-repositor
         Qt${QT_VERSION_MAJOR}::Widgets
 )
 
+# The secret store abstraction and the credential migration: the codec and
+# the repository paths are exercised with fake stores, because the platform
+# stores (DPAPI, Keychain) cannot run on the Linux gate. The platform
+# implementations themselves are only compiled on their own OS.
+set(SONGBIRD_SECRET_STORE_TEST_SOURCES
+    SecretStoreTests.cpp
+)
+
+songbird_add_qt_test(songbird_secret_store_tests secret-store
+    SOURCES
+        ${SONGBIRD_SECRET_STORE_TEST_SOURCES}
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+        Qt${QT_VERSION_MAJOR}::Widgets
+)
+
+# The encrypt-then-MAC layout the macOS store seals with: the format and the
+# verify-before-decrypt order are pure functions over injected primitives, so
+# they are tested here with fake ones. The CommonCrypto primitives themselves
+# only compile on macOS.
+set(SONGBIRD_SEALED_VALUE_TEST_SOURCES
+    SealedValueTests.cpp
+)
+
+songbird_add_qt_test(songbird_sealed_value_tests sealed-value
+    SOURCES
+        ${SONGBIRD_SEALED_VALUE_TEST_SOURCES}
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+)
+
+# SHA-256 verification for downloads: the parsing and comparison are pure functions, so
+# they are tested directly here. The service-level paths (core, app, geo) are exercised
+# through their own tests with fake download handlers.
+set(SONGBIRD_RELEASE_CHECKSUM_TEST_SOURCES
+    ReleaseChecksumTests.cpp
+)
+
+songbird_add_qt_test(songbird_release_checksum_tests release-checksum
+    SOURCES
+        ${SONGBIRD_RELEASE_CHECKSUM_TEST_SOURCES}
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+        Qt${QT_VERSION_MAJOR}::Widgets
+)
+
+# The mirror candidate builders: the three intentional mirrors, their order, and which
+# hosts count as a GitHub origin for the checksum anchor.
+set(SONGBIRD_GITHUB_MIRROR_HELPER_TEST_SOURCES
+    GitHubMirrorHelperTests.cpp
+)
+
+songbird_add_qt_test(songbird_github_mirror_helper_tests github-mirror-helper
+    SOURCES
+        ${SONGBIRD_GITHUB_MIRROR_HELPER_TEST_SOURCES}
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+        Qt${QT_VERSION_MAJOR}::Widgets
+)
+
 set(SONGBIRD_CONFIG_BACKUP_STATE_DOCUMENT_TEST_SOURCES
     ConfigBackupStateDocumentTests.cpp
 )
@@ -984,6 +1195,15 @@ songbird_add_qt_test(songbird_config_backup_state_document_tests config-backup-s
     LIBRARIES
         Qt${QT_VERSION_MAJOR}::Test
         Qt${QT_VERSION_MAJOR}::Widgets
+)
+
+# Pins the portable-mode contract: runtime state lives in the machine-local data directory,
+# never beside the executable. AppPaths is header-only, so no production sources are listed.
+songbird_add_qt_test(songbird_app_paths_tests app-paths
+    SOURCES
+        AppPathsTests.cpp
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
 )
 
 set(SONGBIRD_PROXY_AVAILABILITY_CHECK_TEST_SOURCES
@@ -1210,6 +1430,24 @@ songbird_add_qt_test(songbird_subscription_update_service_tests subscription-upd
         Qt${QT_VERSION_MAJOR}::Network
 )
 
+set(SONGBIRD_SUBSCRIPTION_WORKFLOW_COORDINATOR_TEST_SOURCES
+    SubscriptionWorkflowCoordinatorTests.cpp
+    ../src/app/SubscriptionWorkflowCoordinator.h
+    ../src/app/SubscriptionWorkflowCoordinator.cpp
+    ../src/app/SubscriptionImportFailure.h
+    ../src/app/SubscriptionImportFailure.cpp
+    ../src/subscription/SubscriptionUrlImportService.cpp
+)
+
+songbird_add_qt_test(songbird_subscription_workflow_coordinator_tests subscription-workflow-coordinator
+    SOURCES
+        ${SONGBIRD_SUBSCRIPTION_WORKFLOW_COORDINATOR_TEST_SOURCES}
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+        Qt${QT_VERSION_MAJOR}::Widgets
+        Qt${QT_VERSION_MAJOR}::Network
+)
+
 set(SONGBIRD_SUBSCRIPTION_URL_IMPORT_SERVICE_TEST_SOURCES
     SubscriptionUrlImportServiceTests.cpp
     ../src/subscription/SubscriptionUrlImportService.h
@@ -1408,6 +1646,24 @@ set(SONGBIRD_PROXY_HEALTH_WATCH_POLICY_TEST_SOURCES
     ProxyHealthWatchPolicyTests.cpp
 )
 
+# The health watch's dispatch contract. Its cases pin the pooled-probe-thread
+# property that the 24-hour memory investigation made load-bearing: a fresh
+# thread per 30 s probe retained memory at up to ~40 MB/hour against a dead
+# node on the shipped static-Qt build, so the one-thread-for-the-watch
+# shape is now part of the class's contract rather than an implementation
+# detail.
+set(SONGBIRD_PROXY_HEALTH_WATCHDOG_TEST_SOURCES
+    ProxyHealthWatchdogTests.cpp
+)
+
+songbird_add_qt_test(songbird_proxy_health_watchdog_tests proxy-health-watchdog
+    SOURCES
+        ${SONGBIRD_PROXY_HEALTH_WATCHDOG_TEST_SOURCES}
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+        Qt${QT_VERSION_MAJOR}::Network
+)
+
 songbird_add_qt_test(songbird_proxy_health_watch_policy_tests proxy-health-watch-policy
     SOURCES
         ${SONGBIRD_PROXY_HEALTH_WATCH_POLICY_TEST_SOURCES}
@@ -1468,6 +1724,9 @@ set(SONGBIRD_APP_UPDATE_CHECK_COORDINATOR_TEST_SOURCES
     ../src/app/AppUpdateCheckCoordinator.cpp
     ../src/app/AppUpdateCheckPresentation.h
     ../src/app/AppUpdateCheckPresentation.cpp
+    ../src/app/AppUpdateInstallOutcome.h
+    ../src/app/AppUpdateInstallOutcome.cpp
+    ../src/services/CoreUpdateVersion.h
     ../src/services/AppUpdateService.h
     ../src/services/AppUpdateService.cpp
     ../src/services/AppUpdateReleaseMetadata.h
@@ -1526,6 +1785,20 @@ songbird_add_qt_test(songbird_subscription_parser_tests subscription-parser
         Qt${QT_VERSION_MAJOR}::Network
 )
 
+# The subscription URL policy (https always, http loopback-only) is a pure function
+# on the import text parser, so it is tested directly here. The service-level
+# enforcement in downloadText is covered by subscription-update-service.
+set(SONGBIRD_SUBSCRIPTION_IMPORT_TEXT_PARSER_TEST_SOURCES
+    SubscriptionImportTextParserTests.cpp
+)
+
+songbird_add_qt_test(songbird_subscription_import_text_parser_tests subscription-import-text-parser
+    SOURCES
+        ${SONGBIRD_SUBSCRIPTION_IMPORT_TEXT_PARSER_TEST_SOURCES}
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+)
+
 set(SONGBIRD_SERVER_SERVICE_TEST_SOURCES
     ServerServiceTests.cpp
 )
@@ -1575,6 +1848,120 @@ songbird_add_qt_test(songbird_end_to_end_smoke_tests end-to-end-smoke
     TEST_ENVIRONMENT "QT_QPA_PLATFORM=${SONGBIRD_TEST_QPA_PLATFORM}\;QTEST_FUNCTION_TIMEOUT=7200000"
 )
 
+
+# The long-uptime memory soak: each case drives one of the app's periodic
+# workloads (log append, core output, table refresh, runtime-state apply,
+# probe-style QNetworkAccessManager churn, config serialization, subscription
+# parse, themed icons) in a tight loop and reports committed growth between
+# warmup and end, failing only when retention scales with iterations.
+#
+# Smoke-labelled for the same reason as the end-to-end suite -- the PR gate's
+# `ctest -LE smoke` skips it -- but unlike that one it needs no network and no
+# cores; run it manually when a 24-hour memory report lands.
+set(SONGBIRD_MEMORY_SOAK_TEST_SOURCES
+    MemorySoakTests.cpp
+    ../src/subscription/ShareUrlBuilder.h
+    ../src/subscription/ShareUrlBuilder.cpp
+    ../src/subscription/ShareUrlProtocolBuilders.h
+    ../src/subscription/ShareUrlProtocolBuilders.cpp
+    ../src/subscription/ShareUrlBuilderSupport.h
+    ../src/subscription/ShareUrlBuilderSupport.cpp
+    ../src/third_party/qrcodegen/qrcodegen.hpp
+    ../src/third_party/qrcodegen/qrcodegen.cpp
+    ../src/ui/mainwindow/MainWindow.h
+    ../src/ui/mainwindow/MainWindow.cpp
+    ../src/ui/mainwindow/LogPanelWidget.h
+    ../src/ui/mainwindow/LogPanelWidget.cpp
+    ../src/ui/mainwindow/LogPanelSupport.h
+    ../src/ui/mainwindow/LogPanelSupport.cpp
+    ../src/ui/mainwindow/BackgroundTaskActionsController.h
+    ../src/ui/mainwindow/BackgroundTaskActionsController.cpp
+    ../src/ui/mainwindow/RoutingModeController.h
+    ../src/ui/mainwindow/RoutingModeController.cpp
+    ../src/ui/mainwindow/SubscriptionViewSupport.h
+    ../src/ui/mainwindow/SubscriptionViewSupport.cpp
+    ../src/ui/mainwindow/SubscriptionViewController.h
+    ../src/ui/mainwindow/SubscriptionViewController.cpp
+    ../src/ui/mainwindow/LocationTabBar.h
+    ../src/ui/mainwindow/LocationTabBar.cpp
+    ../src/ui/mainwindow/ServerWorkspaceWidget.h
+    ../src/ui/mainwindow/ServerWorkspaceWidget.cpp
+    ../src/ui/mainwindow/ServerEmptyStatePolicy.h
+    ../src/ui/mainwindow/ServerTableEmptyStateWidget.h
+    ../src/ui/mainwindow/ServerTableEmptyStateWidget.cpp
+    ../src/ui/mainwindow/MainWindowShortcutController.h
+    ../src/ui/mainwindow/MainWindowShortcutController.cpp
+    ../src/ui/mainwindow/MainWindowTitleSupport.h
+    ../src/ui/mainwindow/MainWindowTitleSupport.cpp
+    ../src/ui/mainwindow/MainWindowToolbarActions.h
+    ../src/ui/mainwindow/MainWindowToolbarActions.cpp
+    ../src/ui/dialogs/ShortcutsCheatSheetDialog.h
+    ../src/ui/dialogs/ShortcutsCheatSheetDialog.cpp
+    ../src/ui/mainwindow/MainWindowConfigState.h
+    ../src/ui/mainwindow/MainWindowConfigState.cpp
+    ../src/ui/mainwindow/MainWindowServerSelectionSupport.h
+    ../src/ui/mainwindow/MainWindowServerSelectionSupport.cpp
+    ../src/ui/mainwindow/WindowLayoutStateSupport.h
+    ../src/ui/mainwindow/WindowLayoutStateSupport.cpp
+    ../src/ui/mainwindow/WindowLayoutStateController.h
+    ../src/ui/mainwindow/WindowLayoutStateController.cpp
+    ../src/ui/mainwindow/ServerListController.h
+    ../src/ui/mainwindow/ServerListController.cpp
+    ../src/ui/mainwindow/SharePanelWidget.h
+    ../src/ui/mainwindow/SharePanelWidget.cpp
+    ../src/ui/mainwindow/StartupOverlayWidget.h
+    ../src/ui/mainwindow/StartupOverlayWidget.cpp
+    ../src/ui/mainwindow/ProxyToolbarController.h
+    ../src/ui/mainwindow/ProxyToolbarController.cpp
+    ../src/ui/mainwindow/ServerSelectionController.h
+    ../src/ui/mainwindow/ServerSelectionController.cpp
+    ../src/ui/mainwindow/ServerActionsController.h
+    ../src/ui/mainwindow/ServerActionsController.cpp
+    ../src/ui/mainwindow/StatusBarSupport.h
+    ../src/ui/mainwindow/StatusBarSupport.cpp
+    ../src/ui/mainwindow/StatusBarController.h
+    ../src/ui/mainwindow/StatusBarController.cpp
+    ../src/ui/mainwindow/ToolbarWidgets.h
+    ../src/ui/mainwindow/ToolbarWidgets.cpp
+    ../src/ui/mainwindow/LogItemDelegate.h
+    ../src/ui/mainwindow/LogItemDelegate.cpp
+    ../src/ui/mainwindow/ServerTableView.h
+    ../src/ui/mainwindow/ServerTableView.cpp
+    ../src/ui/tray/TrayMenuSupport.h
+    ../src/ui/tray/TrayMenuSupport.cpp
+    ../src/ui/models/LogFilterProxyModel.h
+    ../src/ui/models/LogFilterProxyModel.cpp
+    ../src/ui/models/LogListModel.h
+    ../src/ui/models/LogListModel.cpp
+    ../src/ui/models/ServerFilterProxyModel.h
+    ../src/ui/models/ServerFilterProxyModel.cpp
+    ../src/ui/models/ServerTableModel.h
+    ../src/ui/models/ServerTableModel.cpp
+    ../src/ui/models/ServerTableResultStyle.h
+    ../src/ui/qr/QrCodeRenderer.h
+    ../src/ui/qr/QrCodeRenderer.cpp
+    ../src/resources/toolbar_icons.qrc
+)
+
+songbird_add_qt_test(songbird_memory_soak_tests memory-soak
+    SOURCES
+        ${SONGBIRD_MEMORY_SOAK_TEST_SOURCES}
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+        Qt${QT_VERSION_MAJOR}::Widgets
+        Qt${QT_VERSION_MAJOR}::Network
+        Qt${QT_VERSION_MAJOR}::Svg
+    TEST_LABELS "smoke"
+    TEST_TIMEOUT 3600
+    TEST_ENVIRONMENT "QT_QPA_PLATFORM=${SONGBIRD_TEST_QPA_PLATFORM}\;QTEST_FUNCTION_TIMEOUT=3600000"
+)
+
+if(WIN32)
+    target_link_libraries(songbird_memory_soak_tests
+        PRIVATE
+            psapi
+    )
+endif()
 if(WIN32)
     target_link_libraries(songbird_end_to_end_smoke_tests
         PRIVATE

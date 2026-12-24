@@ -19,6 +19,8 @@ public:
         QAction* updateSubscriptionsAction = nullptr;
         QAction* updateCurrentSubscriptionAction = nullptr;
         QAction* shortcutsAction = nullptr;
+        QAction* proxyToggleAction = nullptr;
+        QAction* tunToggleAction = nullptr;
     };
 
     struct Callbacks {
@@ -39,6 +41,7 @@ private:
     void setupSubscriptionTabShortcuts();
     void setupShortcutsCheatSheetShortcut();
     void setupProxyShortcuts();
+    void setupProxyToggleShortcuts();
 
     Context context_;
     Callbacks callbacks_;

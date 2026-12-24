@@ -60,6 +60,18 @@ private:
     std::optional<VmessItem> resolveActiveServer() const;
     void stopCore() const;
     void restartCoreIfRunning(const QString& reason) const;
+    // Group activation: whether the batch about to be removed takes a member out of the running
+    // location group. Called before the removal is applied (the members are still in the config),
+    // because the running core holds one outbound per member and has to be reloaded when the set
+    // changes -- removing a non-anchor member is otherwise invisible to the core.
+    bool removalTouchesRunningGroup(const QStringList& indexIds) const;
+    // Clears the group target when the running group no longer has any member, saves the
+    // cleared target, and reports whether it did. A target with no members cannot start, so
+    // leaving it set would only fail the next launch.
+    bool clearRunningGroupIfEmptied();
+    // The emptied-target recovery: clearRunningGroupIfEmptied() plus stopping a running core
+    // (its config embeds a member set that no longer exists). True when the target was spent.
+    bool stopCoreIfGroupTargetEmptied();
 
     Dependencies deps_;
     Callbacks callbacks_;

@@ -2,6 +2,8 @@
 
 #include <memory>
 
+#include "services/ProxyGroupStatusPoller.h"
+
 class AppRuntimeResolver;
 class AppUpdateCheckCoordinator;
 class AppUpdateInstallService;
@@ -14,7 +16,9 @@ class ConfigBackupService;
 class CoreDiscoveryService;
 class CoreProcessCleanupService;
 class CoreUpdateCoordinator;
+class ProxyGroupStatusPoller;
 class DefaultServerSwitchCoordinator;
+class SessionFailureFallbackCoordinator;
 class GeoResourceUpdateCoordinator;
 class GeoResourceUpdateService;
 class IProxyActivationCoordinator;
@@ -25,6 +29,7 @@ class LogFileWriter;
 class MainWindow;
 class OutboundLivenessProbeService;
 class OutboundLocationProbeService;
+class ProcessMemoryTrimCoordinator;
 class ProxySession;
 class QtCoreProcessHost;
 class RoutingService;
@@ -43,6 +48,8 @@ class SubscriptionWorkflowCoordinator;
 class SystemProxyCoordinator;
 class TrayController;
 class TunModeCoordinator;
+class NetworkCheckCoordinator;
+class UdpRelayDiagnosisCoordinator;
 class TunRuntimeService;
 class IAutoRunService;
 class ISystemProxyService;
@@ -121,7 +128,6 @@ struct AppBootstrapObjects {
     std::unique_ptr<TunModeCoordinator> tunModeCoordinator;
     std::unique_ptr<TrayController> trayController;
     // The OS light/dark preference, read when the stored theme is "System".
-    // The OS light/dark preference, read when the stored theme is "System".
     // Nothing borrows it.
     std::unique_ptr<IThemePreferenceService> themePreferenceService;
     // Appended last: it borrows backgroundTasks, speedTestController and mainWindow through
@@ -131,6 +137,26 @@ struct AppBootstrapObjects {
     // Appended after autoSwitchCoordinator: borrows nothing, only
     // AppBootstrap calls it.
     std::unique_ptr<ITerminalProxyService> terminalProxyService;
-    // Appended last: QObject owned here, only AppBootstrap connects to it.
+    // Appended after autoSwitchCoordinator: QObject owned here, only
+    // AppBootstrap connects to it.
     std::unique_ptr<CoreControlApiClient> coreControlApiClient;
+    // Appended after autoSwitchCoordinator: it borrows nothing but the main window as
+    // parent, and AppBootstrap drives its lifecycle from syncStatusIndicators().
+    std::unique_ptr<ProxyGroupStatusPoller> proxyGroupStatusPoller;
+    // Appended after autoSwitchCoordinator: it is parented to mainWindow and borrows the
+    // config through AppBootstrap lambdas, so it has to be destroyed before both. Constructed in
+    // AppBootstrapMainWindowWiring (wireMainWindow), the phase that owns the session signals it
+    // hangs off.
+    std::unique_ptr<UdpRelayDiagnosisCoordinator> udpRelayDiagnosisCoordinator;
+    // Parented to mainWindow (so it dies with the window) and appended here for the same reason
+    // as the two above it: it borrows the config through AppBootstrap lambdas.
+    std::unique_ptr<NetworkCheckCoordinator> networkCheckCoordinator;
+    // Appended after autoSwitchCoordinator: it filters the main window's show/hide events and
+    // listens to backgroundTasks, so it has to be destroyed before both (destroying it also
+    // removes its event filter). Constructed in wireBackgroundTaskSignals.
+    std::unique_ptr<ProcessMemoryTrimCoordinator> processMemoryTrimCoordinator;
+    // Appended last: it borrows defaultServerSwitchCoordinator, autoSwitchCoordinator, the
+    // session and the config through AppBootstrap lambdas, so it is destroyed before all of them.
+    // Constructed in wireProxySessionSignals, beside the failed() connection it answers.
+    std::unique_ptr<SessionFailureFallbackCoordinator> sessionFailureFallbackCoordinator;
 };

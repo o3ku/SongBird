@@ -130,8 +130,15 @@ void FunctionUserFeedback::openExternalUrl(const QString& url)
     }
 }
 
-bool FunctionUserFeedback::promptRestartForDownloadedAppUpdate(const QString& newExecutablePath, QWidget* parent)
+bool FunctionUserFeedback::promptRestartForDownloadedAppUpdate(
+    const QString& newExecutablePath, const QString& version, QWidget* parent)
 {
     return promptRestartForDownloadedAppUpdateFn
-        && promptRestartForDownloadedAppUpdateFn(newExecutablePath, parent);
+        && promptRestartForDownloadedAppUpdateFn(newExecutablePath, version, parent);
+}
+
+bool FunctionUserFeedback::promptOpenDownloadedAppUpdatePackage(const QString& packagePath, QWidget* parent)
+{
+    return promptOpenDownloadedAppUpdatePackageFn
+        && promptOpenDownloadedAppUpdatePackageFn(packagePath, parent);
 }

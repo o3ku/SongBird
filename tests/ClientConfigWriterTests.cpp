@@ -1,6 +1,7 @@
 #include <QtTest>
 
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QCoreApplication>
 #include <QDir>
@@ -12,6 +13,7 @@
 #include "common/AppPaths.h"
 #include "common/LoopbackControlEndpoint.h"
 #include "runtime/ClientConfigWriter.h"
+#include "runtime/CoreVersionCache.h"
 #include "runtime/TunAdapterNames.h"
 #include "runtime/core/CoreBackendRegistry.h"
 #include "runtime/core/ICoreBackend.h"
@@ -22,6 +24,7 @@ class ClientConfigWriterTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void coreVersionIsProbedOncePerBinary();
     void validateServerRejectsUnsupportedSingBoxTransportForSocks();
     void validateServerRejectsUnsupportedSingBoxTransportForShadowsocks();
     void generateClientConfigsDoesNotEmitSingBoxSocksPasswordWithoutUsername();
@@ -50,6 +53,9 @@ private slots:
     void validateServerRejectsUnsupportedXrayNetwork();
     void validateServerAcceptsSupportedXrayNetworks();
     void validateServerRejectsUnsupportedXrayConfigType();
+    void validateServerNamesServerProtocolAndCore();
+    void generateClientConfigsRefusesUnknownProtocol();
+    void buildClientRootEmitsNoOutboundForUnsupportedProtocol();
     void validateServerIgnoresNetworkForXrayHysteria2();
     void generateClientConfigsSetsLegacySniffRouteOnlyWhenEnabled();
     void generateClientConfigsAddsLegacyFragmentOutboundWhenEnabled();
@@ -71,6 +77,7 @@ private slots:
     void generateClientConfigsUsesLegacyRealityMldsa65Verify();
     void generateClientConfigsUsesLegacyRealityPublicKeyField();
     void generateClientConfigsUsesLegacyTlsEchFields();
+    void generateClientConfigsEmitsSingBoxTlsEchFields();
     void generateClientConfigsUsesDefaultAllowInsecureForSingBoxTlsWhenServerValueMissing();
     void generateClientConfigsUsesSingBoxTlsCertificates();
     void generateClientConfigsUsesSingBoxPinnedCertificatePublicKeyHashes();
@@ -94,9 +101,14 @@ private slots:
     void generateClientConfigsUsesDirectIcmpRoutingForNativeSingBoxCore();
     void generateClientConfigsUsesRejectIcmpRoutingForNativeSingBoxCore();
     void generateClientConfigsIgnoresInvalidIcmpRoutingForNativeSingBoxCore();
-    void generateClientConfigsUsesDirectUdpRoutingForNativeSingBoxCore();
+    void generateClientConfigsUsesDirectUdpRoutingWhenConfiguredForNativeSingBoxCore();
     void generateClientConfigsIgnoresRuleUdpRoutingForNativeSingBoxCore();
-    void generateClientConfigsKeepsDefaultTunUdpRuleBeforeUserRoutingRules();
+    void generateClientConfigsKeepsDirectUdpRuleBeforeUserRoutingRules();
+    void generateClientConfigsOmitsTunRouteExcludeAddressByDefault();
+    void generateClientConfigsWritesSingBoxTunRouteExcludeAddress();
+    void generateClientConfigsWritesTunRouteExcludeAddressInXrayTunSidecar();
+    void generateClientConfigsWritesMihomoTunRouteExcludeAddress();
+    void generateClientConfigsSkipsTunRouteExcludeAddressWithoutAutoRoute();
     void generateClientConfigsDefaultsTunInboundToIpv4OnlyWhenIpv6AddressNotEnabled();
     void generateClientConfigsUsesServerMuxOverrideToDisableLegacyMux();
     void generateClientConfigsUsesServerMuxOverrideToEnableLegacyMux();
@@ -139,6 +151,7 @@ private slots:
     void generateClientConfigsSplitsMihomoRoutingProcessNameAndPathRules();
     void generateClientConfigsMapsMihomoRoutingDomainPrefixes();
     void generateClientConfigsMapsSingBoxRoutingDomainPrefixes();
+    void generateClientConfigsDropsRulesWhoseOnlyConditionsAreUnpublishedRuleSets();
     void generateClientConfigsMergesCustomRulesBeforeSelectedBaseRoute();
     void generateClientConfigsUsesCustomDirectDomainsForSingBoxDnsRules();
     void generateClientConfigsDoesNotCreateTunCompatRelayForSingBoxCore();
@@ -268,6 +281,19 @@ bool jsonArrayContainsString(const QJsonArray& array, const QString& value)
         }
     }
     return false;
+}
+
+// The direct-process rules come in pairs now (cores on every network, the host on TCP only), so a
+// test has to say which one it means.
+QJsonObject findRouteRuleByProcessName(const QJsonArray& rules, const QString& processName)
+{
+    for (const QJsonValue& value : rules) {
+        const QJsonObject object = value.toObject();
+        if (jsonArrayContainsString(object.value(QStringLiteral("process_name")).toArray(), processName)) {
+            return object;
+        }
+    }
+    return {};
 }
 
 bool ruleHasNetwork(const QJsonObject& rule, const QString& network)
@@ -620,6 +646,10 @@ void ClientConfigWriterTests::generateXrayConfigRejectsUnsupportedSkippingBefore
 {
     Config config = legacyConfig(ConfigType::Trojan);
     config.tun().tunModeItem.enableTun = false;
+    // The rejection under test needs certificate skipping to be requested: the server leaves
+    // allowInsecure unset, so the default decides it, and the default is false since the
+    // security review -- spell the true out instead of relying on it.
+    config.dns().defaultAllowInsecure = true;
     VmessItem server = baseServer();
     server.configType = ConfigType::Trojan;
     server.streamSecurity = QStringLiteral("tls");
@@ -899,6 +929,79 @@ void ClientConfigWriterTests::validateServerRejectsUnsupportedXrayConfigType()
 
     QVERIFY2(!result.success, qPrintable(result.message));
     QVERIFY(result.message.contains(QStringLiteral("Xray")));
+    QVERIFY2(result.message.contains(QStringLiteral("test")), qPrintable(result.message));
+    QVERIFY2(result.message.contains(QStringLiteral("TUIC")), qPrintable(result.message));
+}
+
+void ClientConfigWriterTests::validateServerNamesServerProtocolAndCore()
+{
+    // The refusal has to name all three things the user needs to act on: which server,
+    // which protocol, and which core's generator refused it. "The selected server type
+    // is not supported" named none of them.
+    VmessItem server = baseServer();
+    server.configType = ConfigType::Unknown;
+
+    const ICoreBackend* singBoxBackend = coreBackend(CoreType::SingBox);
+    QVERIFY(singBoxBackend != nullptr);
+    const OperationResult singBoxResult = singBoxBackend->validateServer(server);
+    QVERIFY2(!singBoxResult.success, qPrintable(singBoxResult.message));
+    QVERIFY2(singBoxResult.message.contains(QStringLiteral("test")), qPrintable(singBoxResult.message));
+    QVERIFY2(singBoxResult.message.contains(QStringLiteral("Unknown")), qPrintable(singBoxResult.message));
+    QVERIFY2(singBoxResult.message.contains(QStringLiteral("sing-box")), qPrintable(singBoxResult.message));
+
+    server.configType = ConfigType::TUIC;
+    const ICoreBackend* mihomoBackend = coreBackend(CoreType::Mihomo);
+    QVERIFY(mihomoBackend != nullptr);
+    const OperationResult mihomoResult = mihomoBackend->validateServer(server);
+    QVERIFY2(!mihomoResult.success, qPrintable(mihomoResult.message));
+    QVERIFY2(mihomoResult.message.contains(QStringLiteral("test")), qPrintable(mihomoResult.message));
+    QVERIFY2(mihomoResult.message.contains(QStringLiteral("TUIC")), qPrintable(mihomoResult.message));
+    QVERIFY2(mihomoResult.message.contains(QStringLiteral("Mihomo")), qPrintable(mihomoResult.message));
+}
+
+void ClientConfigWriterTests::generateClientConfigsRefusesUnknownProtocol()
+{
+    // An Unknown protocol resolves to no core, so generation must fail with the named
+    // error and an empty root, never a bare outbound with an empty type for the
+    // speed-test batch runner to extract and probe. No core name is given because none
+    // could be selected for this protocol.
+    Config config = baseConfig();
+    config.tun().tunModeItem.enableTun = false;
+
+    VmessItem server = baseServer();
+    server.configType = ConfigType::Unknown;
+
+    ClientConfigWriter writer;
+    const ClientConfigWriter::GeneratedConfigSet generated = writer.generateClientConfigs(config, server);
+
+    QVERIFY2(!generated.result.success, qPrintable(generated.result.message));
+    QVERIFY2(generated.result.message.contains(QStringLiteral("test")), qPrintable(generated.result.message));
+    QVERIFY2(generated.result.message.contains(QStringLiteral("Unknown")), qPrintable(generated.result.message));
+    QVERIFY(generated.primary.root.isEmpty());
+}
+
+void ClientConfigWriterTests::buildClientRootEmitsNoOutboundForUnsupportedProtocol()
+{
+    // Each backend's root is empty for a protocol it has no outbound for, so no bare
+    // outbound (sing-box) or bare proxy (Mihomo) with an empty type is ever emitted.
+    // Core selection refuses these pairings before generation, so this is asserted
+    // against the backend contract directly, like the Xray validation test above.
+    Config config = baseConfig();
+
+    VmessItem server = baseServer();
+    server.configType = ConfigType::Unknown;
+    const ICoreBackend* singBoxBackend = coreBackend(CoreType::SingBox);
+    QVERIFY(singBoxBackend != nullptr);
+    QVERIFY(singBoxBackend->buildClientRoot(config, server).isEmpty());
+
+    server.configType = ConfigType::TUIC;
+    const ICoreBackend* mihomoBackend = coreBackend(CoreType::Mihomo);
+    QVERIFY(mihomoBackend != nullptr);
+    QVERIFY(mihomoBackend->buildClientRoot(config, server).isEmpty());
+
+    const ICoreBackend* xrayBackend = coreBackend(CoreType::Xray);
+    QVERIFY(xrayBackend != nullptr);
+    QVERIFY(xrayBackend->buildClientRoot(config, server).isEmpty());
 }
 
 void ClientConfigWriterTests::validateServerIgnoresNetworkForXrayHysteria2()
@@ -1490,6 +1593,39 @@ void ClientConfigWriterTests::generateClientConfigsUsesLegacyTlsEchFields()
     QCOMPARE(tlsSettings.value(QStringLiteral("echForceQuery")).toString(), QStringLiteral("half"));
 }
 
+void ClientConfigWriterTests::generateClientConfigsEmitsSingBoxTlsEchFields()
+{
+    // sing-box 1.13/1.14 outbound TLS carries ECH as a sub-block: enabled plus a config
+    // list holding the same base64 ECHConfigList Xray's echConfigList carries. ECH needs
+    // TLS 1.3, so the minimum is pinned while a pinned config is present. echForceQuery
+    // is an Xray-only mode (none/half/full), not a hostname, so it is not mapped to
+    // query_server_name.
+    Config config = baseConfig();
+    config.tun().tunModeItem.enableTun = false;
+    VmessItem server = baseServer();
+    server.coreType = CoreType::SingBox;
+    server.streamSecurity = QStringLiteral("tls");
+    server.echConfigList = QStringLiteral("ECHCONFIGBASE64");
+    server.echForceQuery = QStringLiteral("half");
+
+    ClientConfigWriter writer;
+    const ClientConfigWriter::GeneratedConfigSet generated = writer.generateClientConfigs(config, server);
+
+    const QJsonObject proxyOutbound = findObjectByTag(
+        generated.primary.root.value(QStringLiteral("outbounds")).toArray(),
+        QStringLiteral("proxy"));
+    const QJsonObject tls = proxyOutbound.value(QStringLiteral("tls")).toObject();
+    const QJsonObject ech = tls.value(QStringLiteral("ech")).toObject();
+
+    QVERIFY(ech.value(QStringLiteral("enabled")).toBool());
+    QCOMPARE(ech.value(QStringLiteral("config")).toArray().size(), 1);
+    QCOMPARE(ech.value(QStringLiteral("config")).toArray().at(0).toString(), QStringLiteral("ECHCONFIGBASE64"));
+    QCOMPARE(tls.value(QStringLiteral("min_version")).toString(), QStringLiteral("1.3"));
+    QVERIFY(!ech.contains(QStringLiteral("query_server_name")));
+    QVERIFY(!ech.contains(QStringLiteral("pq_signature_schemes_enabled")));
+    QVERIFY(!ech.contains(QStringLiteral("dynamic_record_sizing_disabled")));
+}
+
 void ClientConfigWriterTests::generateClientConfigsUsesDefaultAllowInsecureForSingBoxTlsWhenServerValueMissing()
 {
     Config config = baseConfig();
@@ -1908,12 +2044,21 @@ void ClientConfigWriterTests::generateClientConfigsSplitsTunCompatDnsAndDirectPr
     QVERIFY(!jsonArrayContainsString(dnsProcessNames, QStringLiteral("sing-box.exe")));
     QVERIFY(!jsonArrayContainsString(dnsProcessNames, QStringLiteral("sing-box-client.exe")));
 
-    const QJsonObject directProcessRule = findRouteRuleByOutbound(rules, QStringLiteral("direct"));
-    const QJsonArray directProcessNames = directProcessRule.value(QStringLiteral("process_name")).toArray();
-    QVERIFY(jsonArrayContainsString(directProcessNames, QStringLiteral("SongBird.exe")));
-    QVERIFY(jsonArrayContainsString(directProcessNames, QStringLiteral("xray.exe")));
-    QVERIFY(jsonArrayContainsString(directProcessNames, QStringLiteral("sing-box-client.exe")));
-    QVERIFY(jsonArrayContainsString(directProcessNames, QStringLiteral("sing-box.exe")));
+    // Two direct-process rules: the cores keep the exemption on every network (their own UDP would
+    // loop back into the tunnel otherwise), the host application is TCP-only so the network check's
+    // UDP probe follows the routing rules like any other program's UDP does.
+    const QJsonObject coreProcessRule = findRouteRuleByProcessName(rules, QStringLiteral("sing-box.exe"));
+    const QJsonArray coreProcessNames = coreProcessRule.value(QStringLiteral("process_name")).toArray();
+    QVERIFY(jsonArrayContainsString(coreProcessNames, QStringLiteral("xray.exe")));
+    QVERIFY(jsonArrayContainsString(coreProcessNames, QStringLiteral("sing-box-client.exe")));
+    QVERIFY(!jsonArrayContainsString(coreProcessNames, QStringLiteral("SongBird.exe")));
+    QVERIFY(!coreProcessRule.contains(QStringLiteral("network")));
+
+    const QJsonObject hostProcessRule = findRouteRuleByProcessName(rules, QStringLiteral("SongBird.exe"));
+    const QJsonArray hostProcessNames = hostProcessRule.value(QStringLiteral("process_name")).toArray();
+    QVERIFY(jsonArrayContainsString(hostProcessNames, QStringLiteral("SongBird.exe")));
+    QVERIFY(!jsonArrayContainsString(hostProcessNames, QStringLiteral("sing-box.exe")));
+    QCOMPARE(hostProcessRule.value(QStringLiteral("network")).toArray(), QJsonArray{QStringLiteral("tcp")});
 }
 
 void ClientConfigWriterTests::generateClientConfigsAddsPrivateAddressDirectRuleForTunCompatRelay()
@@ -2086,9 +2231,12 @@ void ClientConfigWriterTests::generateClientConfigsIgnoresInvalidIcmpRoutingForN
     QVERIFY(!foundIcmpRule);
 }
 
-void ClientConfigWriterTests::generateClientConfigsUsesDirectUdpRoutingForNativeSingBoxCore()
+void ClientConfigWriterTests::generateClientConfigsUsesDirectUdpRoutingWhenConfiguredForNativeSingBoxCore()
 {
     Config config = baseConfig();
+    // "direct" is no longer the default: TUN mode with UDP pinned to direct leaked the real
+    // public address through WebRTC and QUIC, so the policy has to be asked for now.
+    config.tun().tunModeItem.udpRouting = QStringLiteral("direct");
     VmessItem server = baseServer();
     server.coreType = CoreType::SingBox;
 
@@ -2131,9 +2279,120 @@ void ClientConfigWriterTests::generateClientConfigsIgnoresRuleUdpRoutingForNativ
     QVERIFY(!foundDirectUdpRule);
 }
 
-void ClientConfigWriterTests::generateClientConfigsKeepsDefaultTunUdpRuleBeforeUserRoutingRules()
+namespace {
+
+QJsonObject singBoxTunInbound(const QJsonObject& root)
+{
+    return findObjectByTag(root.value(QStringLiteral("inbounds")).toArray(), QStringLiteral("tun-in"));
+}
+
+QStringList jsonStrings(const QJsonValue& value)
+{
+    QStringList strings;
+    for (const QJsonValue& item : value.toArray()) {
+        strings.append(item.toString());
+    }
+    return strings;
+}
+
+} // namespace
+
+void ClientConfigWriterTests::generateClientConfigsOmitsTunRouteExcludeAddressByDefault()
+{
+    // Excluding a subnet also stops its DNS from being hijacked, so nothing is excluded unless the
+    // user asked for it -- the same default v2rayN and clash-verge-rev ship.
+    Config config = baseConfig();
+    VmessItem server = baseServer();
+    server.coreType = CoreType::SingBox;
+
+    ClientConfigWriter writer;
+    const ClientConfigWriter::GeneratedConfigSet generated = writer.generateClientConfigs(config, server);
+
+    const QJsonObject tunInbound = singBoxTunInbound(generated.primary.root);
+    QCOMPARE(tunInbound.value(QStringLiteral("type")).toString(), QStringLiteral("tun"));
+    QVERIFY(!tunInbound.contains(QStringLiteral("route_exclude_address")));
+}
+
+void ClientConfigWriterTests::generateClientConfigsWritesSingBoxTunRouteExcludeAddress()
 {
     Config config = baseConfig();
+    config.tun().tunModeItem.routeExcludeAddress = QStringList{
+        QStringLiteral("192.168.0.0/16"),
+        QStringLiteral(" 10.1.2.3/8 "),
+        QStringLiteral("not-a-cidr"),
+        QStringLiteral("fd00::/8"),
+        QStringLiteral("192.168.0.0/16")};
+    VmessItem server = baseServer();
+    server.coreType = CoreType::SingBox;
+
+    ClientConfigWriter writer;
+    const ClientConfigWriter::GeneratedConfigSet generated = writer.generateClientConfigs(config, server);
+
+    const QJsonObject tunInbound = singBoxTunInbound(generated.primary.root);
+    QCOMPARE(jsonStrings(tunInbound.value(QStringLiteral("route_exclude_address"))),
+             (QStringList{QStringLiteral("192.168.0.0/16"),
+                          QStringLiteral("10.0.0.0/8"),
+                          QStringLiteral("fd00::/8")}));
+}
+
+void ClientConfigWriterTests::generateClientConfigsWritesTunRouteExcludeAddressInXrayTunSidecar()
+{
+    // Xray has no TUN of its own; the adapter belongs to the auxiliary sing-box process, so the
+    // exclusion has to land there for the three cores to behave the same.
+    Config config = tunCompatXrayBaseConfig();
+    config.tun().tunModeItem.routeExcludeAddress = QStringList{QStringLiteral("192.168.1.0/24")};
+    const VmessItem server = baseServer();
+
+    ClientConfigWriter writer;
+    const ClientConfigWriter::GeneratedConfigSet generated = writer.generateClientConfigs(config, server);
+
+    QCOMPARE(generated.auxiliary.size(), 1);
+    const QJsonObject tunInbound = singBoxTunInbound(generated.auxiliary.constFirst().root);
+    QCOMPARE(jsonStrings(tunInbound.value(QStringLiteral("route_exclude_address"))),
+             QStringList{QStringLiteral("192.168.1.0/24")});
+}
+
+void ClientConfigWriterTests::generateClientConfigsWritesMihomoTunRouteExcludeAddress()
+{
+    Config config = baseConfig();
+    setProtocolCore(config, ConfigType::VMess, CoreType::Mihomo);
+    config.tun().tunModeItem.routeExcludeAddress = QStringList{QStringLiteral("172.16.0.0/12")};
+    VmessItem server = baseServer();
+    server.coreType = CoreType::Mihomo;
+
+    ClientConfigWriter writer;
+    const ClientConfigWriter::GeneratedConfigSet generated = writer.generateClientConfigs(config, server);
+
+    const QJsonObject tun = generated.primary.root.value(QStringLiteral("tun")).toObject();
+    QCOMPARE(jsonStrings(tun.value(QStringLiteral("route-exclude-address"))),
+             QStringList{QStringLiteral("172.16.0.0/12")});
+}
+
+void ClientConfigWriterTests::generateClientConfigsSkipsTunRouteExcludeAddressWithoutAutoRoute()
+{
+    // Without auto route the core does not own the routing table, so there is nothing to exclude
+    // from; the saved list is kept but not emitted.
+    Config config = baseConfig();
+    config.tun().tunModeItem.autoRoute = false;
+    config.tun().tunModeItem.routeExcludeAddress = QStringList{QStringLiteral("192.168.0.0/16")};
+    VmessItem server = baseServer();
+    server.coreType = CoreType::SingBox;
+
+    ClientConfigWriter writer;
+    const ClientConfigWriter::GeneratedConfigSet singBox = writer.generateClientConfigs(config, server);
+    QVERIFY(!singBoxTunInbound(singBox.primary.root).contains(QStringLiteral("route_exclude_address")));
+
+    setProtocolCore(config, ConfigType::VMess, CoreType::Mihomo);
+    server.coreType = CoreType::Mihomo;
+    const ClientConfigWriter::GeneratedConfigSet mihomo = writer.generateClientConfigs(config, server);
+    QVERIFY(!mihomo.primary.root.value(QStringLiteral("tun")).toObject().contains(
+        QStringLiteral("route-exclude-address")));
+}
+
+void ClientConfigWriterTests::generateClientConfigsKeepsDirectUdpRuleBeforeUserRoutingRules()
+{
+    Config config = baseConfig();
+    config.tun().tunModeItem.udpRouting = QStringLiteral("direct");
     config.collection().customRoutingItems = {
         createRoutingItem({
             createRoutingRule(
@@ -3672,6 +3931,57 @@ void ClientConfigWriterTests::generateClientConfigsMapsSingBoxRoutingDomainPrefi
     QVERIFY(foundRegex);
 }
 
+void ClientConfigWriterTests::generateClientConfigsDropsRulesWhoseOnlyConditionsAreUnpublishedRuleSets()
+{
+    // "geosite:gfw" has no file upstream, so the migration drops the value. A rule that named
+    // nothing else therefore ends up with no condition at all, and a conditionless sing-box rule
+    // matches everything -- it would shadow every rule after it. Such a rule must be removed, while
+    // a rule that still has a real condition keeps it and simply carries no rule_set.
+    Config config = baseConfig();
+    config.tun().tunModeItem.enableTun = false;
+    config.sniffingEnabled = false;
+    setProtocolCore(config, ConfigType::VMess, CoreType::SingBox);
+    config.collection().customRoutingItems = {
+        createRoutingItem({
+            createRoutingRule(QStringLiteral("block"), QStringList{QStringLiteral("geosite:gfw")}),
+            createRoutingRule(
+                QStringLiteral("proxy"),
+                QStringList{QStringLiteral("domain:keep.example"), QStringLiteral("geosite:gfw")})})};
+    VmessItem server = baseServer();
+    server.coreType = CoreType::SingBox;
+
+    ClientConfigWriter writer;
+    const ClientConfigWriter::GeneratedConfigSet generated = writer.generateClientConfigs(config, server);
+
+    const QJsonArray rules = generated.primary.root.value(QStringLiteral("route")).toObject().value(QStringLiteral("rules")).toArray();
+
+    bool foundKeptCondition = false;
+    for (const QJsonValue& value : rules) {
+        const QJsonObject rule = value.toObject();
+        // The dropped rule's value must not appear anywhere: it has no file and cannot be fetched.
+        QVERIFY(!jsonArrayContainsString(rule.value(QStringLiteral("rule_set")).toArray(), QStringLiteral("geosite-gfw")));
+        QVERIFY(!rule.contains(QStringLiteral("geosite")));
+
+        if (jsonArrayContainsString(rule.value(QStringLiteral("domain_suffix")).toArray(), QStringLiteral("keep.example"))) {
+            foundKeptCondition = true;
+            // The surviving rule keeps its real condition and is not handed an empty rule_set.
+            QVERIFY(rule.value(QStringLiteral("rule_set")).toArray().isEmpty());
+        }
+
+        // No generated rule may be conditionless: only the action keys are allowed to stand alone.
+        bool conditional = false;
+        for (auto it = rule.constBegin(); it != rule.constEnd(); ++it) {
+            const QString key = it.key();
+            if (key != QLatin1String("action") && key != QLatin1String("outbound") && key != QLatin1String("type")) {
+                conditional = true;
+                break;
+            }
+        }
+        QVERIFY2(conditional, qPrintable(QString::fromUtf8(QJsonDocument(rule).toJson(QJsonDocument::Compact))));
+    }
+    QVERIFY(foundKeptCondition);
+}
+
 void ClientConfigWriterTests::generateClientConfigsMergesCustomRulesBeforeSelectedBaseRoute()
 {
     Config config = legacyConfig();
@@ -3922,6 +4232,61 @@ void ClientConfigWriterTests::generateClientConfigsWritesSingBoxVlessPacketEncod
     QCOMPARE(proxyOutbound.value(QStringLiteral("type")).toString(), QStringLiteral("vless"));
     QCOMPARE(proxyOutbound.value(QStringLiteral("flow")).toString(), QStringLiteral("xtls-rprx-vision"));
     QCOMPARE(proxyOutbound.value(QStringLiteral("packet_encoding")).toString(), QStringLiteral("xudp"));
+}
+
+// `xray version` used to run on every start. The answer is now cached per binary identity
+// (path, mtime, size): a second start reuses it, a replaced binary is probed again, and a failed
+// probe is not remembered.
+void ClientConfigWriterTests::coreVersionIsProbedOncePerBinary()
+{
+    CoreVersionCache::clear();
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString program = tempDir.filePath(QStringLiteral("xray"));
+    {
+        QFile file(program);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("binary-v1");
+    }
+
+    int probes = 0;
+    const auto probe = [&probes](const QString& answer) {
+        return [&probes, answer]() {
+            ++probes;
+            return answer;
+        };
+    };
+
+    QCOMPARE(CoreVersionCache::versionFor(program, probe(QStringLiteral("26.1.23"))), QStringLiteral("26.1.23"));
+    QCOMPARE(CoreVersionCache::versionFor(program, probe(QStringLiteral("ignored"))), QStringLiteral("26.1.23"));
+    QCOMPARE(probes, 1);
+
+    // A core update replaces the file: a different size is a different key.
+    {
+        QFile file(program);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("binary-v2-longer");
+    }
+    QCOMPARE(CoreVersionCache::versionFor(program, probe(QStringLiteral("26.3.27"))), QStringLiteral("26.3.27"));
+    QCOMPARE(probes, 2);
+
+    // An empty answer is a failed probe and is asked again next time.
+    const QString other = tempDir.filePath(QStringLiteral("xray-other"));
+    {
+        QFile file(other);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("x");
+    }
+    QCOMPARE(CoreVersionCache::versionFor(other, probe(QString())), QString());
+    QCOMPARE(CoreVersionCache::versionFor(other, probe(QStringLiteral("1.0.0"))), QStringLiteral("1.0.0"));
+    QCOMPARE(probes, 4);
+
+    // A program that does not exist cannot be identified and is never cached.
+    const QString missing = tempDir.filePath(QStringLiteral("missing"));
+    QCOMPARE(CoreVersionCache::versionFor(missing, probe(QStringLiteral("9"))), QStringLiteral("9"));
+    QCOMPARE(CoreVersionCache::versionFor(missing, probe(QStringLiteral("9"))), QStringLiteral("9"));
+    QCOMPARE(probes, 6);
+    CoreVersionCache::clear();
 }
 
 QTEST_MAIN(ClientConfigWriterTests)

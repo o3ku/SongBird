@@ -16,6 +16,7 @@
 
 #include <utility>
 
+#include "common/AppPaths.h"
 #include "persistence/JsonConfigRepository.h"
 #include "persistence/JsonConfigStateSerialization.h"
 #include "services/ConfigBackupStateDocument.h"
@@ -89,8 +90,9 @@ bool sameJsonDocument(const QString& leftPath, const QString& rightPath)
 
 } // namespace
 
-ConfigBackupService::ConfigBackupService(QString configPath)
+ConfigBackupService::ConfigBackupService(QString configPath, QString runtimeStateDirectory)
     : configPath_(std::move(configPath))
+    , runtimeStateDirectory_(std::move(runtimeStateDirectory))
 {
 }
 
@@ -175,7 +177,20 @@ OperationResult ConfigBackupService::restoreFromPath(const QString& backupPath) 
             "ConfigBackupService",
             "The selected backup contains no servers or subscriptions and was not restored."));
     }
-    const QJsonObject stateRoot = ConfigBackupStateDocument::extractStateFromMergedRoot(primaryRoot);
+    QJsonObject stateRoot = ConfigBackupStateDocument::extractStateFromMergedRoot(primaryRoot);
+    const bool backupCarriesState = !stateRoot.isEmpty();
+    if (backupCarriesState) {
+        // The backup carries no snapshot or session state, and the restore
+        // save below replaces the state files wholesale: keep this
+        // machine's current values so the restore does not destroy the
+        // captured proxy settings or end the live session's resume state.
+        // A backup carrying no state at all takes the carry-over path
+        // below instead, which preserves the whole current state.
+        ConfigBackupStateDocument::preserveMachineLocalState(
+            stateRoot,
+            ConfigBackupStateDocument::mergedStateDocumentFor(
+                configPath_, runtimeStateDirectory_));
+    }
 
     const QFileInfo targetFileInfo(configPath_);
     if (!targetFileInfo.dir().exists() && !QDir().mkpath(targetFileInfo.dir().absolutePath())) {
@@ -192,7 +207,7 @@ OperationResult ConfigBackupService::restoreFromPath(const QString& backupPath) 
     // cannot pick up the real runtime state. The restoring repository
     // never loaded, so its save is authoritative rather than a three-way
     // merge against the pre-restore config, and it re-splits the state
-    // into the beside-config and runtime files.
+    // into the beside-config user state file and the runtime state file.
     // The staging name is unique to this restore. It used to be one fixed
     // path, which made residue dangerous in both directions: a crash
     // mid-restore left staging files that the next restore silently
@@ -208,13 +223,17 @@ OperationResult ConfigBackupService::restoreFromPath(const QString& backupPath) 
     const QString legacyStagingPath = targetFileInfo.dir().filePath(
         QStringLiteral(".songbird-restore-staging.json"));
     QFile::remove(legacyStagingPath);
-    QFile::remove(ConfigBackupStateDocument::stateConfigPathFor(legacyStagingPath));
+    QFile::remove(ConfigBackupStateDocument::stateConfigPathFor(
+        legacyStagingPath, AppPaths::localDataDirectory()));
+    QFile::remove(ConfigBackupStateDocument::stateConfigPathFor(
+        legacyStagingPath, targetFileInfo.dir().absolutePath()));
     QFile::remove(ConfigBackupStateDocument::runtimeStateConfigPathFor(
         legacyStagingPath, targetFileInfo.dir().absolutePath()));
     const QString stagingPath = targetFileInfo.dir().filePath(
         QStringLiteral(".songbird-restore-staging-%1.json")
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces)));
-    const QString stagingStatePath = ConfigBackupStateDocument::stateConfigPathFor(stagingPath);
+    const QString stagingStatePath = ConfigBackupStateDocument::stateConfigPathFor(
+        stagingPath, targetFileInfo.dir().absolutePath());
     const QString stagingRuntimeStatePath = ConfigBackupStateDocument::runtimeStateConfigPathFor(
         stagingPath, targetFileInfo.dir().absolutePath());
     const auto cleanupStaging = [&]() {
@@ -248,7 +267,7 @@ OperationResult ConfigBackupService::restoreFromPath(const QString& backupPath) 
             "The selected backup contains no servers or subscriptions and was not restored."));
     }
 
-    if (stateRoot.isEmpty()) {
+    if (!backupCarriesState) {
         // A backup with no state at all (written by a build that did not
         // embed it, or trimmed by hand) says nothing about favorites,
         // interface state or proxy snapshots -- it must not be read as
@@ -261,7 +280,7 @@ OperationResult ConfigBackupService::restoreFromPath(const QString& backupPath) 
         // that fails to load carries nothing: its state may still be
         // readable, but guessing at a half-loaded config is how the
         // state got deleted in the first place.
-        JsonConfigRepository currentRepository(configPath_);
+        JsonConfigRepository currentRepository(configPath_, runtimeStateDirectory_);
         const Config currentConfig = currentRepository.load();
         if (currentRepository.lastLoadError().trimmed().isEmpty()) {
             QJsonObject currentStateRoot;
@@ -270,7 +289,7 @@ OperationResult ConfigBackupService::restoreFromPath(const QString& backupPath) 
         }
     }
 
-    JsonConfigRepository repository(configPath_);
+    JsonConfigRepository repository(configPath_, runtimeStateDirectory_);
     if (!repository.save(restoredConfig)) {
         const QString saveError = repository.lastSaveError().trimmed();
         return OperationResult::fail(saveError.isEmpty()
@@ -307,7 +326,8 @@ OperationResult ConfigBackupService::backupToPath(const QString& targetPath, con
         QJsonObject backupRoot = document.object();
         ConfigBackupStateDocument::mergeStateIntoPrimary(
             backupRoot,
-            ConfigBackupStateDocument::mergedStateDocumentFor(configPath_));
+            ConfigBackupStateDocument::mergedStateDocumentFor(
+                configPath_, runtimeStateDirectory_));
         const OperationResult backupWritten = ConfigBackupStateDocument::writeJsonObject(targetPath, backupRoot);
         if (!backupWritten.success) {
             return OperationResult::fail(
@@ -321,7 +341,7 @@ OperationResult ConfigBackupService::backupToPath(const QString& targetPath, con
         // a backup path nothing will ever load again.
         const QString targetDirectory = targetFileInfo.dir().absolutePath();
         const QStringList temporaryStatePaths{
-            ConfigBackupStateDocument::stateConfigPathFor(targetPath),
+            ConfigBackupStateDocument::stateConfigPathFor(targetPath, targetDirectory),
             ConfigBackupStateDocument::runtimeStateConfigPathFor(targetPath, targetDirectory)};
         const auto cleanupTemporaryState = [&temporaryStatePaths]() {
             bool removed = true;
@@ -349,7 +369,8 @@ OperationResult ConfigBackupService::backupToPath(const QString& targetPath, con
         QJsonObject backupRoot = ConfigBackupStateDocument::readJsonObject(targetPath);
         ConfigBackupStateDocument::mergeStateIntoPrimary(
             backupRoot,
-            ConfigBackupStateDocument::mergedStateDocumentFor(targetPath, targetDirectory));
+            ConfigBackupStateDocument::mergedStateDocumentFor(
+                targetPath, targetDirectory, targetDirectory));
         const OperationResult finalized = ConfigBackupStateDocument::writeJsonObject(targetPath, backupRoot);
         if (!finalized.success) {
             cleanupTemporaryState();

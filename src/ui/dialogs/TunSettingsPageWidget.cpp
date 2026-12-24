@@ -3,15 +3,19 @@
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
+#include <QCoreApplication>
+#include <QFontMetrics>
 #include <QFormLayout>
 #include <QFont>
-#include <QPair>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPair>
 #include <QPalette>
+#include <QPlainTextEdit>
 #include <QStringList>
 #include <QSpinBox>
 
+#include "common/TunRouteExclusion.h"
 #include "ui/theme/AppTheme.h"
 
 namespace {
@@ -89,6 +93,30 @@ void setComboValue(QComboBox* combo, const QString& value)
 
 } // namespace
 
+QString TunSettingsPageWidget::udpRoutingHintText(const QString& policy)
+{
+    const QString normalized = policy.trimmed().toLower();
+    // One literal per sentence, on one line: the localization guard matches a translated call
+    // around a single string, and a sentence split across adjacent literals reads to it as
+    // three untranslated fragments. The translator sees the same sentence either way.
+    if (normalized == QLatin1String("direct")) {
+        return QCoreApplication::translate(
+            "TunSettingsPageWidget",
+            "UDP bypasses the proxy: WebRTC and QUIC use your real public address, so a site can read your actual location even while TUN is on. Choose \"rule\" unless the node cannot relay UDP.");
+    }
+    if (normalized == QLatin1String("rule")) {
+        return QCoreApplication::translate(
+            "TunSettingsPageWidget",
+            "UDP follows the routing rules. This is the only policy that keeps your real address private while TUN is enabled.");
+    }
+    if (normalized == QLatin1String("drop") || normalized == QLatin1String("unreachable")) {
+        return QCoreApplication::translate(
+            "TunSettingsPageWidget",
+            "UDP other than DNS is blocked: voice calls, games and QUIC will fail.");
+    }
+    return QString();
+}
+
 TunSettingsPageWidget::TunSettingsPageWidget(QWidget* parent)
     : QWidget(parent)
 {
@@ -110,7 +138,10 @@ void TunSettingsPageWidget::setConfig(const Config& config)
     tunEnableIPv6AddressCheck_->setChecked(tun.enableIPv6Address);
     setComboValue(tunIcmpRoutingCombo_, tun.icmpRouting);
     setComboValue(tunUdpRoutingCombo_, tun.udpRouting);
+    tunRouteExcludeEdit_->setPlainText(tun.routeExcludeAddress.join(QLatin1Char('\n')));
     updateFieldState();
+    refreshRouteExcludeWarning();
+    updateUdpRoutingHint();
 }
 
 void TunSettingsPageWidget::applyToConfig(Config& config) const
@@ -124,6 +155,10 @@ void TunSettingsPageWidget::applyToConfig(Config& config) const
     tun.enableIPv6Address = tunEnableIPv6AddressCheck_->isChecked();
     tun.icmpRouting = comboValue(tunIcmpRoutingCombo_);
     tun.udpRouting = comboValue(tunUdpRoutingCombo_);
+    // Invalid entries are reported inline while editing and dropped here, so a
+    // typo can never reach the core and make it refuse the whole config.
+    tun.routeExcludeAddress = TunRouteExclusion::normalizedCidrList(
+        TunRouteExclusion::splitEntries(tunRouteExcludeEdit_->toPlainText()));
 }
 
 bool TunSettingsPageWidget::validate(QString* errorMessage)
@@ -142,6 +177,8 @@ bool TunSettingsPageWidget::validate(QString* errorMessage)
         tunMtuSpin_->selectAll();
         return false;
     }
+    // Route-exclude typos do not block saving: they are flagged inline and
+    // dropped in applyToConfig(), per the upstream design.
     return true;
 }
 
@@ -202,6 +239,32 @@ void TunSettingsPageWidget::setupUi()
     tunUdpRoutingCombo_->setToolTip(tr(
         "How UDP traffic arriving on the TUN adapter is handled."));
 
+    tunRouteExcludeLabel_ = new QLabel(tr("Exclude subnets from TUN (one CIDR per line):"), this);
+    tunRouteExcludeLabel_->setObjectName(QStringLiteral("settingsTunRouteExcludeLabel"));
+    tunRouteExcludeEdit_ = new QPlainTextEdit(this);
+    tunRouteExcludeEdit_->setObjectName(QStringLiteral("settingsTunRouteExcludeEdit"));
+    tunRouteExcludeEdit_->setTabChangesFocus(true);
+    tunRouteExcludeEdit_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    // Placeholder only: nothing is excluded until the user types it, because an
+    // excluded subnet also escapes DNS hijacking and strict_route.
+    tunRouteExcludeEdit_->setPlaceholderText(
+        QStringLiteral("192.168.0.0/16\n172.16.0.0/12\n10.0.0.0/8"));
+    {
+        const QFontMetrics metrics(tunRouteExcludeEdit_->font());
+        tunRouteExcludeEdit_->setFixedHeight(metrics.lineSpacing() * 4 + 12);
+    }
+    tunRouteExcludeHintLabel_ = new QLabel(
+        tr("IPv4/IPv6 CIDR only, e.g. 192.168.0.0/16 or fd00::/8. Applies only with auto route. "
+           "DNS queries to excluded subnets are no longer hijacked; if you use a VPN (10.x / 100.64.x), "
+           "narrow the subnets as needed."),
+        this);
+    tunRouteExcludeHintLabel_->setObjectName(QStringLiteral("settingsTunRouteExcludeHintLabel"));
+    tunRouteExcludeHintLabel_->setWordWrap(true);
+    tunRouteExcludeWarningLabel_ = new QLabel(this);
+    tunRouteExcludeWarningLabel_->setObjectName(QStringLiteral("settingsTunRouteExcludeWarningLabel"));
+    tunRouteExcludeWarningLabel_->setWordWrap(true);
+    tunRouteExcludeWarningLabel_->setVisible(false);
+
     AppTheme::applyCompactFont({
         tunEnableCheck_,
         tunAutoRouteCheck_,
@@ -210,7 +273,11 @@ void TunSettingsPageWidget::setupUi()
         tunStackCombo_,
         tunEnableIPv6AddressCheck_,
         tunIcmpRoutingCombo_,
-        tunUdpRoutingCombo_});
+        tunUdpRoutingCombo_,
+        tunRouteExcludeLabel_,
+        tunRouteExcludeEdit_,
+        tunRouteExcludeHintLabel_,
+        tunRouteExcludeWarningLabel_});
 
     const auto addSpanning = [tunLayout](QWidget* widget) {
         tunLayout->setWidget(tunLayout->rowCount(), QFormLayout::SpanningRole, widget);
@@ -224,6 +291,11 @@ void TunSettingsPageWidget::setupUi()
     addSpanning(tunDisabledReason_);
     addSpanning(tunAutoRouteCheck_);
     addSpanning(tunStrictRouteCheck_);
+    // Right under the route checkboxes: the exclusion list only applies with auto route.
+    addSpanning(tunRouteExcludeLabel_);
+    addSpanning(tunRouteExcludeEdit_);
+    addSpanning(tunRouteExcludeHintLabel_);
+    addSpanning(tunRouteExcludeWarningLabel_);
     addSpanning(tunEnableIPv6AddressCheck_);
     addSpanning(makeSectionTitle(this, tr("Advanced"), QStringLiteral("settingsTunAdvancedTitle")));
     tunLayout->addRow(tr("MTU"), tunMtuSpin_);
@@ -241,11 +313,45 @@ void TunSettingsPageWidget::setupUi()
         QStringLiteral("settingsTunStackNote")));
     tunLayout->addRow(tr("Ping (ICMP) handling"), tunIcmpRoutingCombo_);
     tunLayout->addRow(tr("UDP handling"), tunUdpRoutingCombo_);
+    tunUdpRoutingHint_ = new QLabel(this);
+    tunUdpRoutingHint_->setObjectName(QStringLiteral("settingsTunUdpRoutingHint"));
+    tunUdpRoutingHint_->setWordWrap(true);
+    AppTheme::applyCompactFont(tunUdpRoutingHint_);
+    addSpanning(tunUdpRoutingHint_);
 
     connect(tunEnableCheck_, &QCheckBox::toggled, this, [this](bool enabled) {
         updateFieldState();
         emit tunEnabledChanged(enabled);
     });
+    connect(tunAutoRouteCheck_, &QCheckBox::toggled, this, [this]() {
+        updateFieldState();
+    });
+    connect(tunRouteExcludeEdit_, &QPlainTextEdit::textChanged, this, [this]() {
+        refreshRouteExcludeWarning();
+    });
+    connect(tunUdpRoutingCombo_, &QComboBox::currentTextChanged, this, [this](const QString&) {
+        updateUdpRoutingHint();
+    });
+    updateUdpRoutingHint();
+}
+
+void TunSettingsPageWidget::refreshRouteExcludeWarning()
+{
+    if (tunRouteExcludeEdit_ == nullptr || tunRouteExcludeWarningLabel_ == nullptr) {
+        return;
+    }
+    const QStringList invalid = TunRouteExclusion::invalidEntries(tunRouteExcludeEdit_->toPlainText());
+    if (invalid.isEmpty()) {
+        tunRouteExcludeWarningLabel_->clear();
+        tunRouteExcludeWarningLabel_->setVisible(false);
+        return;
+    }
+    tunRouteExcludeWarningLabel_->setStyleSheet(
+        QStringLiteral("color: %1;").arg(AppTheme::warningColor()));
+    tunRouteExcludeWarningLabel_->setText(
+        tr("These entries are not valid CIDRs and will be ignored:")
+        + QLatin1Char(' ') + invalid.join(QStringLiteral(", ")));
+    tunRouteExcludeWarningLabel_->setVisible(true);
 }
 
 void TunSettingsPageWidget::updateFieldState()
@@ -275,4 +381,41 @@ void TunSettingsPageWidget::updateFieldState()
     if (tunDisabledReason_ != nullptr) {
         tunDisabledReason_->setVisible(!tunEnabled);
     }
+    if (tunUdpRoutingHint_ != nullptr) {
+        tunUdpRoutingHint_->setVisible(tunEnabled && !tunUdpRoutingHint_->text().isEmpty());
+    }
+    const bool routeExcludeEnabled =
+        tunEnabled && tunAutoRouteCheck_ != nullptr && tunAutoRouteCheck_->isChecked();
+    for (QWidget* widget : {static_cast<QWidget*>(tunRouteExcludeLabel_),
+                            static_cast<QWidget*>(tunRouteExcludeEdit_),
+                            static_cast<QWidget*>(tunRouteExcludeHintLabel_)}) {
+        if (widget != nullptr) {
+            widget->setEnabled(routeExcludeEnabled);
+        }
+    }
+}
+
+void TunSettingsPageWidget::updateUdpRoutingHint()
+{
+    if (tunUdpRoutingHint_ == nullptr || tunUdpRoutingCombo_ == nullptr) {
+        return;
+    }
+
+    // The combo shows a plain-language label; the hint keys off the stored
+    // value behind it (comboValue), not the label text.
+    const QString policy = comboValue(tunUdpRoutingCombo_);
+    tunUdpRoutingHint_->setText(udpRoutingHintText(policy));
+
+    // The leaking policy is the one that must not read as an ordinary footnote. Colours come
+    // from AppTheme (the palette owns every literal) and are re-applied on each change, so a
+    // theme switch that rebuilds the dialog lands on the right one.
+    const bool leaks = policy.compare(QLatin1String("direct"), Qt::CaseInsensitive) == 0;
+    QPalette hintPalette = tunUdpRoutingHint_->palette();
+    hintPalette.setColor(
+        QPalette::WindowText,
+        QColor(leaks ? AppTheme::warningColor() : AppTheme::mutedTextColor()));
+    tunUdpRoutingHint_->setPalette(hintPalette);
+
+    const bool tunEnabled = tunEnableCheck_ != nullptr && tunEnableCheck_->isChecked();
+    tunUdpRoutingHint_->setVisible(tunEnabled && !tunUdpRoutingHint_->text().isEmpty());
 }

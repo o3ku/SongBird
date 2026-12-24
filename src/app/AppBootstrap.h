@@ -99,6 +99,22 @@ private:
     void wireBackgroundTaskSignals();
     void wireMainWindowCommands();
     void wireTraySignals();
+    // What a user's server click means right now (single node, group switch, or nothing) --
+    // shared by the main window's and the tray's server-selection entries so the two stay in
+    // step. Deliberately NOT inside DefaultServerSwitchCoordinator: the auto-switch failure
+    // fallback switches to a specific node on purpose, even inside the group it came from.
+    void routeServerActivationGesture(const QString& indexId, const QString& viewedLocationId = {});
+    // A group activation failed because its target cannot run (ProxySession::failed with a
+    // spentGroupTargetId): spendFailedGroupTarget clears the target at once; the offer, queued
+    // and only when no queued switch replayed, asks whether to fall back to subscription
+    // grouping with the current single node (SessionFailureFallbackCoordinator decides).
+    void spendFailedGroupTarget(const QString& locationId);
+    void offerSubscriptionModeAfterGroupTargetFailure(const QString& locationId, const QString& reason);
+    // Group activation display state, owned by the poller connection: the member the core's
+    // auto-select group is currently on ("" while the core has not answered or a single-node
+    // session runs).
+    QString currentInCoreServerId_;
+    QString currentInCoreServerName_;
     void wireWorkflowCoordinators(const std::function<void(QThread*)>& trackBackgroundThread);
 
     // Startup steps, run in this order by run() through StartupSequencer. They
@@ -119,6 +135,12 @@ private:
 
     void syncWindow();
     void syncStatusIndicators();
+    // Shows the server warning while the session runs with the system proxy
+    // off, and clears it -- only when it is the warning set here -- once the
+    // proxy is back or the session ends. Called at the top of
+    // syncStatusIndicators() so the warning is already in the snapshot built
+    // below.
+    void syncExternalSystemProxyOffWarning(bool systemProxyEnabled);
     bool reloadConfig();
     void applyStartupSystemProxyPreference();
     void appendStartupResourceCheckResults();
@@ -182,13 +204,23 @@ private:
         QWidget* parent = nullptr,
         bool showDialog = true);
     void persistUiState();
+    // Writes the pending app update marker (empty version clears it) through a
+    // state-file-only save and reports whether it landed. The marker must not
+    // depend on the primary config being writable: recording it is what lets
+    // the next start report a failed install, and clearing it is what makes
+    // that report happen exactly once.
+    bool writePendingAppUpdateMarker(const QString& version, qint64 startedAtMs);
     bool isProxyActivationInProgress() const;
     void cancelBackgroundTasksForProxyStartup();
+    void cancelActiveBackgroundTask();
     void startManagedProxyCoreInternal(
         bool skipTunCleanup,
         bool showStartupOverlay = false);
     void stopCore(bool immediate = false);
     void restartCoreIfRunning(const QString& reason, bool showStartupOverlay = false);
+    // Group mode: records the anchor the group start is going to use as config.currentIndexId,
+    // so the node the app-level auto-switch treats as "the failed one" is a member of the group.
+    void recordLocationGroupAnchorAsCurrentNode();
     bool saveSystemProxyMode(SystemProxyMode mode);
     void setSystemProxyMode(
         SystemProxyMode mode,
@@ -224,6 +256,10 @@ private:
     void autoBackupCurrentConfig();
     void restoreConfigFromBackup();
     void checkAppUpdates(bool manual);
+    // Consumes the pending-update marker recorded before quitting for an update: if the
+    // install did not land, reports it once (tray + log) instead of leaving the failure
+    // buried in updates/update-songbird.log.
+    void reportPendingAppUpdateOutcome();
     void openSettingsDialog(int initialTab = 0);
     void applySettingsDialogResult(const Config& updatedConfig);
     void openAboutDialog();
@@ -234,12 +270,18 @@ private:
     // Subscribes to the OS light/dark broadcast so a "System" theme follows a
     // change made while the app is running. No-op where there is no broadcast.
     void setupSystemThemeWatcher();
+    // Subscribes to the Internet Settings broadcast so a system proxy turned
+    // off outside the app is noticed promptly. Windows-only; the watcher only
+    // triggers a status sync and never re-applies the proxy.
+    void setupSystemProxyChangeWatcher();
     void openUwpLoopbackDialog();
     void openExternalUrl(const QString& url);
     bool askRestartAsAdministratorForTun() const;
     bool promptRestartAsAdministratorForTun();
     void promptRestartForLanguageChange();
-    bool promptRestartForDownloadedAppUpdate(const QString& newExecutablePath, QWidget* parent);
+    bool promptRestartForDownloadedAppUpdate(
+        const QString& newExecutablePath, const QString& version, QWidget* parent);
+    bool promptOpenDownloadedAppUpdatePackage(const QString& packagePath, QWidget* parent);
     bool restartApplication(bool requireAdministrator);
     bool isCoreRunning() const;
     bool isCoreReady() const;
@@ -279,6 +321,10 @@ private:
     CoreLogAggregator coreLogAggregator_;
     std::unique_ptr<AppBootstrapObjects> objects_;
     QList<CoreType> existingCoreTypes_;
+    // The theme applyConfiguredTheme() last put on the application. syncWindow() runs on every
+    // node switch, and re-applying an unchanged theme re-polishes every widget
+    // (QApplication::setStyleSheet does not compare), so an unchanged name is skipped.
+    QString appliedThemeName_;
     SystemProxyMode systemProxyMode_ = SystemProxyMode::ForcedClear;
     bool uiReady_ = false;
     bool uiStateRestored_ = false;

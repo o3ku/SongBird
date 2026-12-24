@@ -40,6 +40,7 @@ SongBird 在一个小型桌面程序里管理 V2Ray 系代理服务器 —— VM
 - 添加、编辑、删除、排序与筛选服务器，按订阅分组显示。
 - 拖动标签页即可调整订阅顺序；内置的「未分组」标签固定在最后。
 - 也可以按出口位置分组浏览服务器 —— 国旗标签实时显示各地区节点数，两种视图随时切换。
+- **整个位置分组可作为按延迟自动切换的自动选择组连接**（sing-box `urltest` / Mihomo `url-test`）：核心自行挑选最快成员、切换不断连接；标题栏、状态栏、托盘与列表高亮行实时跟随核心当前使用的节点。点击其他分组的节点会把自动选择切到该分组；点击自定义配置节点或从停止状态激活仍保持单节点行为。Xray 没有原生自动选择组，因此分组激活只支持 sing-box 与 Mihomo。
 - 从剪贴板或分享链接导入服务器；复制分享链接并预览其二维码。
 - 更新订阅，执行 URL 测试与延迟（测速）测试。
 - 显示运行中的代理实际出口位置，因此「节点在线但不工作」这种情况会直接暴露出来。
@@ -47,9 +48,11 @@ SongBird 在一个小型桌面程序里管理 V2Ray 系代理服务器 —— VM
 **运行代理**
 
 - 一个开关即可启动与停止核心，主窗口内实时显示日志。
+- 托盘菜单同样可以启动与停止代理；常用操作都有键盘快捷键（`Alt+P` 开关代理、`Ctrl+Shift+T` 开关 TUN、`Shift+?` 打开快捷键速查表；macOS 上分别为 `⌥P`、`⌘⇧T`、`⇧?`）。
 - 首次启动时若找不到任何核心，SongBird 会提示下载一个。
 - 开关 **Windows** 或 **macOS** 系统代理、开机自启、最小化到托盘、启动时隐藏。
-- Windows 上支持 **TUN 模式** 与 UWP 回环豁免。
+- Windows 上支持 **TUN 模式**（可按网段排除路由）与 UWP 回环豁免。
+- **网络检查**（帮助 → 网络检查）实测代理出口、直连基线、UDP 出网地址以及 DNS 解析器对外声明的网段，指出其中哪一条意味着泄露、哪一条无法判定。它从不改动任何设置。
 - 配置路由规则与 DNS 行为：分别设置远端、直连与引导 DNS（含 DNS-over-HTTPS 端点）、直连与代理流量的域名策略、hosts 表以及期望的直连 IP。
 - 单实例保护，以及在需要特权的功能上提示提权。
 
@@ -73,6 +76,7 @@ SongBird 在一个小型桌面程序里管理 V2Ray 系代理服务器 —— VM
 - AnyTLS、Naive 与 TUIC 只有 sing-box 支持，因此使用这些协议的服务器需要 sing-box 核心。
 - Mihomo 不支持 WireGuard。
 - 当多个核心都能运行某个协议时，优先 sing-box，其次 Mihomo，最后 Xray。
+- 位置分组自动选择激活使用核心原生分组（sing-box `urltest`、Mihomo `url-test`），因此 Xray 不支持；协议属于其他核心的成员会被剔出分组配置，自定义配置节点则完全无法加入分组。
 - 生成的 sing-box 配置在 **sing-box 1.13.x 与 1.14.x** 上都能加载。sing-box 1.14 移除了 DNS 规则动作里的 `strategy` 选项并引入 `preferred_by` 取而代之，因此生成器两者都不输出：每条规则的策略折叠进全局 `dns.strategy`，hosts 表则通过一条普通的精确域名规则列表实现。`independent_cache` 同样被去掉，因为 1.14 已弃用它，而 1.16 将移除它。
 
 ## macOS
@@ -89,6 +93,14 @@ cmake --build build
 ```
 
 加上 `-DBUILD_TEST=ON` 可构建测试套件，用 `ctest --test-dir build` 运行。
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- 作者（Authors）、评审者（Reviewers）与批准者（Approvers）：[o3ku](https://github.com/o3ku)（单人维护；每次签名请求都由维护者本人批准）。
+- 只有 `songbird.exe` 被签名。离线 zip 中的 sing-box 核心与规则集数据库是未签名的上游二进制，按上游项目发布原样包含。
+- 隐私政策：This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. 实际行为上，SongBird 只连接用户配置的代理节点与订阅地址、从 GitHub 下载核心与地理数据、向 GitHub 检查应用更新；不收集任何遥测数据。
 
 ## 许可证
 

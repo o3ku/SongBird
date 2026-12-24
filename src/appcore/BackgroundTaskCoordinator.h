@@ -17,6 +17,7 @@ public:
         CoreUpdate,
         GeoUpdate
     };
+    Q_ENUM(Kind)
 
     struct Token {
         Kind kind = Kind::None;
@@ -46,6 +47,7 @@ public:
     void syncState();
 
 signals:
+    void activeKindChanged(Kind kind);
     void runningChanged(bool running);
     void descriptionChanged(const QString& description);
     void blockedByCoreStartup();

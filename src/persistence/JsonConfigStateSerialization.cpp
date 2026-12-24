@@ -7,6 +7,7 @@
 #include <QMap>
 #include <QStringList>
 
+#include "appcore/LocationCatalog.h"
 #include "persistence/JsonConfigUtils.h"
 
 namespace {
@@ -107,6 +108,9 @@ QJsonObject toUiStateObject(const Config& config)
     writeIfTrue(ui, QStringLiteral("mainGroupByLocation"), config.ui().mainGroupByLocation);
     writeIfNotEmpty(ui, QStringLiteral("mainSelectedLocationId"), config.ui().mainSelectedLocationId);
     writeIfTrue(ui, QStringLiteral("autoSwitchInGroup"), config.ui().autoSwitchInGroup);
+    // The group activation target rides the state file so a restart restores the group
+    // session the way mainProxyEnabled restores proxying itself.
+    writeIfNotEmpty(ui, QStringLiteral("activeLocationGroupId"), config.ui().activeLocationGroupId);
     writeIfNotEmpty(ui, QStringLiteral("settingsRoutingRuleTabKey"), config.ui().settingsRoutingRuleTabKey);
     writeIfNotDefault(ui, QStringLiteral("mainServerLogSplitPercent"), config.ui().mainServerLogSplitPercent, 60);
     writeIfNotDefault(ui, QStringLiteral("mainServerQrSplitPercent"), config.ui().mainServerQrSplitPercent, 78);
@@ -115,6 +119,14 @@ QJsonObject toUiStateObject(const Config& config)
     writeIfTrue(ui, QStringLiteral("terminalProxyEnabled"), config.ui().terminalProxyEnabled);
     writeIfTrue(ui, QStringLiteral("showRealtimeTraffic"), config.ui().showRealtimeTraffic);
     writeIfTrue(ui, QStringLiteral("coreSetupPromptShown"), config.ui().coreSetupPromptShown);
+    // Spent notice: written only once shown, so a state file from before the prompt existed reads
+    // back as unspent. Same one-shot shape as coreSetupPromptShown above.
+    writeIfTrue(ui, QStringLiteral("udpRelayNoticeShown"), config.ui().udpRelayNoticeShown);
+    // Only a launched-but-unreported update writes these; the ordinary state file stays
+    // byte-identical to one from a build without the marker.
+    writeIfNotEmpty(ui, QStringLiteral("pendingAppUpdateVersion"), config.ui().pendingAppUpdateVersion);
+    writeIfNotDefault(ui, QStringLiteral("pendingAppUpdateStartedAtMs"),
+                      config.ui().pendingAppUpdateStartedAtMs, qint64{0});
 
     QJsonObject mainColumnWidths;
     for (auto it = config.ui().mainColumnWidths.constBegin(); it != config.ui().mainColumnWidths.constEnd(); ++it) {
@@ -232,6 +244,13 @@ void readUserState(const QJsonObject& root, Config& config)
         }
         config.ui().autoSwitchInGroup =
             readBool(ui, QStringLiteral("autoSwitchInGroup"), config.ui().autoSwitchInGroup);
+        if (ui.contains(QStringLiteral("activeLocationGroupId"))) {
+            // Migrated on load: a legacy OTHER target (any case) is dropped -- OTHER is never a
+            // group -- and a known id is canonicalised, so every restore path starts from a
+            // target the session would actually run as a group.
+            config.ui().activeLocationGroupId =
+                LocationCatalog::groupTargetId(readString(ui, QStringLiteral("activeLocationGroupId")));
+        }
         if (ui.contains(QStringLiteral("settingsRoutingRuleTabKey"))) {
             config.ui().settingsRoutingRuleTabKey = readString(ui, QStringLiteral("settingsRoutingRuleTabKey"));
         }
@@ -249,6 +268,14 @@ void readUserState(const QJsonObject& root, Config& config)
             readBool(ui, QStringLiteral("showRealtimeTraffic"), config.ui().showRealtimeTraffic);
         config.ui().coreSetupPromptShown =
             readBool(ui, QStringLiteral("coreSetupPromptShown"), config.ui().coreSetupPromptShown);
+        config.ui().udpRelayNoticeShown =
+            readBool(ui, QStringLiteral("udpRelayNoticeShown"), config.ui().udpRelayNoticeShown);
+        if (ui.contains(QStringLiteral("pendingAppUpdateVersion"))) {
+            config.ui().pendingAppUpdateVersion =
+                readString(ui, QStringLiteral("pendingAppUpdateVersion"));
+        }
+        config.ui().pendingAppUpdateStartedAtMs = readInt64(
+            ui, QStringLiteral("pendingAppUpdateStartedAtMs"), config.ui().pendingAppUpdateStartedAtMs);
 
         const QJsonObject mainColumnWidths = readObject(ui, QStringLiteral("mainColumnWidths"));
         for (auto it = mainColumnWidths.constBegin(); it != mainColumnWidths.constEnd(); ++it) {

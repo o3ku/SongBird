@@ -14,14 +14,20 @@
 #include "common/DownloadIntegrity.h"
 #include "common/GitHubMirrorHelper.h"
 #include "common/UserAgent.h"
+#include "services/ServiceTimeouts.h"
 
 namespace {
 
-constexpr int kGeoDownloadTimeoutMs = 30000;
+// Geo files (geoip.dat is ~17 MB) are large downloads, so they share the
+// large-download budget with the core packages instead of the 30 s metadata
+// budget: below ~4.5 Mbps a 30 s timeout could never finish one.
 
-// Geo downloads carry no published digest to verify against, so content
-// sanity is the only integrity gate: an HTML error page or a truncated
-// body from a mirror must not overwrite a good file. Real geoip/geosite
+// Some geo downloads carry no published digest to verify against (the
+// sing-geosite rule-sets), so content sanity is the only integrity gate
+// there, and it stays as a second gate where a digest does exist: an HTML
+// error page or a truncated body from a mirror must not overwrite a good
+// file, and discarding it here lets the next source be tried instead of
+// failing the whole update on one bad copy. Real geoip/geosite
 // databases are megabytes; the floors below only reject error pages and
 // stubs, they are not size expectations.
 QString validateGeoContent(const QString& fileName, const QByteArray& content)
@@ -65,7 +71,9 @@ OperationResult GeoResourceDownload::downloadBytes(
     const QString& fileName,
     QByteArray* content,
     const GeoResourceUpdateService::DownloadHandler& downloadHandler,
-    const GeoResourceUpdateService::ProgressHandler& progressHandler)
+    const GeoResourceUpdateService::ProgressHandler& progressHandler,
+    bool officialFirst,
+    QUrl* downloadedFrom)
 {
     if (content == nullptr) {
         return OperationResult::fail(
@@ -77,17 +85,25 @@ OperationResult GeoResourceDownload::downloadBytes(
             QCoreApplication::translate("GeoResourceUpdateService", "Geo download URL is invalid."));
     }
 
+    // Origin first, mirrors as fallback, for the metadata and the data
+    // alike: a geo file with no published digest has nothing anchoring a
+    // mirror copy, so a mirror is only trusted when the origin is
+    // unreachable (and its bytes still pass validateGeoContent and, where
+    // one exists, the digest check in the caller). `officialFirst` still
+    // distinguishes the two callers below: the metadata fetch it marks is
+    // capped as metadata and exempt from the geo content floors, which a
+    // small JSON document would fail.
+    const qint64 maxBytes = officialFirst
+        ? DownloadLimits::kMetadataBytes
+        : DownloadLimits::kGeoResourceBytes;
     QString lastError;
-    // Origin first, mirrors as fallback: unlike core/app packages there is
-    // no digest anchoring a mirror copy, so a mirror is only trusted when
-    // the origin is unreachable (and its bytes still pass validateGeoContent).
-    const QList<QUrl> candidateUrls = buildGitHubMetadataCandidateUrls(url);
+    const QList<QUrl> candidateUrls = buildGitHubOfficialFirstCandidateUrls(url);
     for (const QUrl& candidateUrl : candidateUrls) {
         // Honor cancellation requested by AppBootstrap::waitForBackgroundThreads()
         // at shutdown so we stop trying additional mirrors when the app is exiting.
         QThread* const currentThread = QThread::currentThread();
         if (currentThread != nullptr && currentThread->isInterruptionRequested()) {
-            return OperationResult::fail(lastError.isEmpty()
+            return OperationResult::cancel(lastError.isEmpty()
                 ? QCoreApplication::translate("GeoResourceUpdateService", "Geo update cancelled by shutdown.")
                 : lastError);
         }
@@ -99,20 +115,25 @@ OperationResult GeoResourceDownload::downloadBytes(
 
         if (downloadHandler) {
             const OperationResult result = downloadHandler(candidateUrl, content);
-            if (result.success && content->size() > DownloadLimits::kGeoResourceBytes) {
+            if (result.success && content->size() > maxBytes) {
                 lastError = QCoreApplication::translate(
                     "GeoResourceUpdateService",
                     "Download exceeded the %1 MB size limit and was aborted.")
-                    .arg(DownloadLimits::kGeoResourceBytes / (1024 * 1024));
+                    .arg(maxBytes / (1024 * 1024));
                 content->clear();
                 continue;
             }
             if (result.success) {
-                const QString validationError = validateGeoContent(fileName, *content);
-                if (!validationError.isEmpty()) {
-                    lastError = validationError;
-                    content->clear();
-                    continue;
+                if (!officialFirst) {
+                    const QString validationError = validateGeoContent(fileName, *content);
+                    if (!validationError.isEmpty()) {
+                        lastError = validationError;
+                        content->clear();
+                        continue;
+                    }
+                }
+                if (downloadedFrom != nullptr) {
+                    *downloadedFrom = candidateUrl;
                 }
                 reportProgress(
                     progressHandler,
@@ -132,8 +153,11 @@ OperationResult GeoResourceDownload::downloadBytes(
 
         bool timedOut = false;
         bool tooLarge = false;
+        bool cancelled = false;
         QEventLoop loop;
         QTimer timeoutTimer;
+        QTimer cancellationTimer;
+        cancellationTimer.setInterval(ServiceTimeouts::kCancellationPollIntervalMs);
         timeoutTimer.setSingleShot(true);
 
         QNetworkReply* reply = manager.get(request);
@@ -143,11 +167,11 @@ OperationResult GeoResourceDownload::downloadBytes(
             reply,
             &QNetworkReply::downloadProgress,
             reply,
-            [reply, &tooLarge, fileName, progressHandler, lastReportedPercent, lastReportedBytes](qint64 bytesReceived, qint64 bytesTotal) {
+            [reply, &tooLarge, maxBytes, fileName, progressHandler, lastReportedPercent, lastReportedBytes](qint64 bytesReceived, qint64 bytesTotal) {
                 if (bytesReceived < 0) {
                     return;
                 }
-                if (bytesReceived > DownloadLimits::kGeoResourceBytes) {
+                if (bytesReceived > maxBytes) {
                     tooLarge = true;
                     reply->abort();
                     return;
@@ -190,9 +214,23 @@ OperationResult GeoResourceDownload::downloadBytes(
             reply->abort();
             loop.quit();
         });
-        timeoutTimer.start(kGeoDownloadTimeoutMs);
+        QObject::connect(&cancellationTimer, &QTimer::timeout, &loop, [&]() {
+            if (QThread::currentThread()->isInterruptionRequested()) {
+                cancelled = true;
+                reply->abort();
+                loop.quit();
+            }
+        });
+        cancellationTimer.start();
+        timeoutTimer.start(ServiceTimeouts::kLargeDownloadTimeoutMs);
         loop.exec();
         timeoutTimer.stop();
+        cancellationTimer.stop();
+        if (cancelled || QThread::currentThread()->isInterruptionRequested()) {
+            reply->abort();
+            return OperationResult::cancel(
+                QCoreApplication::translate("GeoResourceUpdateService", "Geo update cancelled by shutdown."));
+        }
 
         const int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (tooLarge) {
@@ -200,7 +238,7 @@ OperationResult GeoResourceDownload::downloadBytes(
             lastError = QCoreApplication::translate(
                 "GeoResourceUpdateService",
                 "Download exceeded the %1 MB size limit and was aborted.")
-                .arg(DownloadLimits::kGeoResourceBytes / (1024 * 1024));
+                .arg(maxBytes / (1024 * 1024));
             continue;
         }
         if (timedOut) {
@@ -223,25 +261,30 @@ OperationResult GeoResourceDownload::downloadBytes(
         *content = reply->readAll();
         reply->deleteLater();
 
-        if (content->size() > DownloadLimits::kGeoResourceBytes) {
+        if (content->size() > maxBytes) {
             content->clear();
             lastError = QCoreApplication::translate(
                 "GeoResourceUpdateService",
                 "Download exceeded the %1 MB size limit and was aborted.")
-                .arg(DownloadLimits::kGeoResourceBytes / (1024 * 1024));
+                .arg(maxBytes / (1024 * 1024));
             continue;
         }
         if (statusCode >= 400) {
             lastError = QCoreApplication::translate("GeoResourceUpdateService", "HTTP %1").arg(statusCode);
             continue;
         }
-        const QString validationError = validateGeoContent(fileName, *content);
-        if (!validationError.isEmpty()) {
-            lastError = validationError;
-            content->clear();
-            continue;
+        if (!officialFirst) {
+            const QString validationError = validateGeoContent(fileName, *content);
+            if (!validationError.isEmpty()) {
+                lastError = validationError;
+                content->clear();
+                continue;
+            }
         }
 
+        if (downloadedFrom != nullptr) {
+            *downloadedFrom = candidateUrl;
+        }
         reportProgress(
             progressHandler,
             QCoreApplication::translate("GeoResourceUpdateService", "Downloaded %1 (%2).")

@@ -17,6 +17,12 @@ public:
         // The startup checklist ended in failure: START becomes RETRY even
         // though the session state itself is back to Idle.
         bool startupFailed = false;
+        // The decision inputs behind uiState, so the Inconsistent tooltip can
+        // name the unmet condition instead of a generic "check logs".
+        bool coreRunning = false;
+        bool coreReady = false;
+        bool systemProxyApplied = false;
+        bool outboundReachable = false;
         QList<CoreType> existingCoreTypes;
         QList<CoreTypeItem> coreTypeItems;
     };

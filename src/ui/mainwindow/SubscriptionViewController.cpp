@@ -1,3 +1,4 @@
+#include "appcore/LocationGroupScan.h"
 #include "ui/mainwindow/SubscriptionViewController.h"
 
 #include <QAction>
@@ -935,10 +936,30 @@ void SubscriptionViewController::showContextMenu(const QString& tabKey, const QP
         return;
     }
 
-    // Location items carry no menu of their own: the grouping mode's one preference (auto
-    // switch) belongs to the toggle button, not to any one group, and subscriptions are edited
-    // from the subscription view. An empty group menu would only be a dead click.
+    // Location items carry exactly one command: connect the group as the core's auto-select.
+    // The grouping mode's other preference (auto switch) belongs to the toggle button, and
+    // subscriptions are edited from the subscription view.
     if (groupByLocation_) {
+        const QString locationId = SubscriptionViewSupport::locationIdFromTabKey(tabKey);
+        // OTHER folds every country the catalog has no item for into one tab; as an auto-select
+        // group it would pick an exit country nobody chose, so it carries no group command.
+        if (!locationId.isEmpty() && locationId != QLatin1String(LocationCatalog::kOtherId)) {
+            auto* connectGroupAction = menu.addAction(QObject::tr("Connect as Auto-Select Group"));
+            connectGroupAction->setObjectName(QStringLiteral("connectLocationGroupAction"));
+            // Enabled exactly when an activation would succeed: the composition root injects
+            // the generator's real answer (core capability included -- an all-Xray group is
+            // not clickable), falling back to plain membership when unset (tests).
+            connectGroupAction->setEnabled(
+                callbacks_.locationGroupActivatable
+                    ? callbacks_.locationGroupActivatable(locationId)
+                    : !LocationGroupScan::embeddableMembers(servers_, locationId).isEmpty());
+            QObject::connect(connectGroupAction, &QAction::triggered, &menu, [this, locationId]() {
+                if (callbacks_.connectLocationGroup) {
+                    callbacks_.connectLocationGroup(locationId);
+                }
+            });
+            menu.exec(globalPosition);
+        }
         return;
     }
 

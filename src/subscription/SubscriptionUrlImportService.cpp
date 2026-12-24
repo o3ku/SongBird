@@ -3,6 +3,7 @@
 #include <utility>
 
 #include <QCoreApplication>
+#include <QThread>
 #include <QUuid>
 
 #include "subscription/SubscriptionImportTextParser.h"
@@ -15,6 +16,42 @@ SubscriptionUrlImportService::SubscriptionUrlImportService(
     , subscriptionService_(subscriptionService)
     , updateByIds_(std::move(updateByIds))
 {
+}
+
+void SubscriptionUrlImportService::setCancellationReasonProvider(CancellationReasonProvider provider)
+{
+    cancellationReasonProvider_ = std::move(provider);
+}
+
+SubscriptionUrlImportService::CancellationReason
+SubscriptionUrlImportService::cancellationReason() const
+{
+    return cancellationReasonProvider_ ? cancellationReasonProvider_() : CancellationReason::None;
+}
+
+bool SubscriptionUrlImportService::cancellationRequested() const
+{
+    return cancellationReason() != CancellationReason::None
+        || QThread::currentThread()->isInterruptionRequested();
+}
+
+OperationResult SubscriptionUrlImportService::importCancelledResult() const
+{
+    switch (cancellationReason()) {
+    case CancellationReason::User:
+        return OperationResult::cancel(QCoreApplication::translate(
+            "SubscriptionUrlImportService", "Subscription import cancelled by user."));
+    case CancellationReason::Startup:
+        return OperationResult::cancel(QCoreApplication::translate(
+            "SubscriptionUrlImportService", "Subscription import cancelled to start the proxy."));
+    case CancellationReason::Shutdown:
+        return OperationResult::cancel(QCoreApplication::translate(
+            "SubscriptionUrlImportService", "Subscription import cancelled by shutdown."));
+    case CancellationReason::None:
+    default:
+        return OperationResult::cancel(QCoreApplication::translate(
+            "SubscriptionUrlImportService", "Subscription import cancelled."));
+    }
 }
 
 SubscriptionUrlImportService::ImportPlan SubscriptionUrlImportService::prepareImport(
@@ -100,6 +137,14 @@ OperationResult SubscriptionUrlImportService::importAndUpdate(
         return OperationResult::fail(QCoreApplication::translate("SubscriptionUrlImportService", "No supported share URL or subscription payload was detected."));
     }
 
+    // The commit point: cancelling while the plan was being prepared must not
+    // save the subscriptions anyway and then report them imported. Nothing has
+    // touched the config yet; the plan handed back through appliedPlan is
+    // descriptive only until saveSubscriptions runs.
+    if (cancellationRequested()) {
+        return importCancelledResult();
+    }
+
     const OperationResult saveResult = subscriptionService_.saveSubscriptions(config, plan.subscriptions);
     if (!saveResult.success) {
         return saveResult;
@@ -115,12 +160,17 @@ OperationResult SubscriptionUrlImportService::importAndUpdate(
         : OperationResult::fail(QCoreApplication::translate("SubscriptionUrlImportService", "Subscription update service is unavailable."));
 
     QStringList lines;
-    lines.append(QStringLiteral("Imported %1 subscription URL(s).").arg(plan.subscriptionIds.size()));
+    lines.append(QCoreApplication::translate(
+                     "SubscriptionUrlImportService", "Imported %1 subscription URL(s).")
+                     .arg(plan.subscriptionIds.size()));
     if (!updateResult.message.trimmed().isEmpty()) {
         lines.append(updateResult.message);
     }
 
-    return updateResult.success
-        ? OperationResult::ok(lines.join(QStringLiteral("\n")))
+    if (updateResult.success) {
+        return OperationResult::ok(lines.join(QStringLiteral("\n")));
+    }
+    return updateResult.cancelled
+        ? OperationResult::cancel(lines.join(QStringLiteral("\n")))
         : OperationResult::fail(lines.join(QStringLiteral("\n")));
 }

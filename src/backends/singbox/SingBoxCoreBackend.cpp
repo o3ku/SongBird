@@ -14,6 +14,7 @@
 #include "runtime/ProtocolConfigMapper.h"
 #include "runtime/RoutingConfigFragments.h"
 #include "runtime/core/CoreBackendRegistry.h"
+#include "runtime/ProxyGroupTags.h"
 #include "backends/singbox/SingBoxCoreDescriptor.h"
 #include "backends/singbox/SingBoxConfigFragments.h"
 #include "backends/singbox/SingBoxRoutingConfigFragments.h"
@@ -154,7 +155,9 @@ OperationResult SingBoxCoreBackend::validateServer(const VmessItem& server) cons
 {
     if (ProtocolConfigMapper::resolveSingBoxOutboundType(server.configType).isEmpty()) {
         return OperationResult::fail(QCoreApplication::translate(
-            "SingBoxCoreBackend", "The selected server type is not supported by the current sing-box generator."));
+            "SingBoxCoreBackend", "Server %1 (%2) is not supported by the sing-box generator.")
+            .arg(server.remarks.trimmed().isEmpty() ? server.address : server.remarks,
+                 configTypeDisplayName(server.configType)));
     }
 
     const QString network = server.network.trimmed().isEmpty()
@@ -191,10 +194,33 @@ QJsonObject SingBoxCoreBackend::buildClientRoot(
     const VmessItem& server,
     const std::optional<GroupPlan>& groupPlan) const
 {
+    return assembleClientRoot(config, buildOutbounds(config, server, groupPlan));
+}
+
+QJsonObject SingBoxCoreBackend::buildClientGroupRoot(const Config& config, const QList<VmessItem>& members) const
+{
+    if (members.isEmpty()) {
+        return {};
+    }
+    const QJsonArray outbounds = buildGroupOutbounds(config, members);
+    if (outbounds.isEmpty()) {
+        return {};
+    }
+    return assembleClientRoot(config, outbounds);
+}
+
+QJsonObject SingBoxCoreBackend::assembleClientRoot(const Config& config, const QJsonArray& outbounds)
+{
+    if (outbounds.isEmpty()) {
+        // No proxy outbound could be produced for these servers; emitting only inbounds
+        // and routes would leave a config that starts the core with nothing to proxy
+        // through.
+        return {};
+    }
+
     QJsonObject root;
     root.insert(QStringLiteral("log"), buildLog(config, true));
     root.insert(QStringLiteral("inbounds"), buildInbounds(config));
-    const QJsonArray outbounds = buildOutbounds(config, server, groupPlan);
     root.insert(QStringLiteral("outbounds"), outbounds);
     const std::optional<RoutingItem> selectedRouting = RoutingConfigFragments::resolveSelectedRouting(config);
     const RoutingItem* selectedRoutingPtr = selectedRouting.has_value() ? &*selectedRouting : nullptr;
@@ -399,6 +425,20 @@ QJsonObject SingBoxCoreBackend::buildExperimental(const Config& config)
         experimental.insert(QStringLiteral("cache_file"), cacheFile);
     }
 
+    // Group activation only: the session's Clash API endpoint, so the front end can poll
+    // which member the urltest group is currently using. Single-node runs leave the port at
+    // zero and expose nothing.
+    if (config.clashApiPort > 0) {
+        QJsonObject clashApi;
+        clashApi.insert(
+            QStringLiteral("external_controller"),
+            QStringLiteral("127.0.0.1:%1").arg(config.clashApiPort));
+        if (!config.clashApiSecret.trimmed().isEmpty()) {
+            clashApi.insert(QStringLiteral("secret"), config.clashApiSecret);
+        }
+        experimental.insert(QStringLiteral("clash_api"), clashApi);
+    }
+
     return experimental;
 }
 
@@ -443,12 +483,12 @@ QJsonArray SingBoxCoreBackend::buildOutbounds(
             if (!validateServer(node).success) {
                 continue;
             }
-            QJsonObject outbound = SingBoxConfigFragments::buildPrimaryOutbound(config, node);
-            if (outbound.value(QStringLiteral("type")).toString().trimmed().isEmpty()) {
+            const QString tag = groupPlanUniqueNodeName(node, usedTags, position);
+            QJsonObject outbound = SingBoxConfigFragments::buildPrimaryOutbound(config, node, tag);
+            if (outbound.isEmpty()
+                || outbound.value(QStringLiteral("type")).toString().trimmed().isEmpty()) {
                 continue;
             }
-            const QString tag = groupPlanUniqueNodeName(node, usedTags, position);
-            outbound.insert(QStringLiteral("tag"), tag);
             outbounds.append(outbound);
             memberTags.append(tag);
         }
@@ -476,7 +516,46 @@ QJsonArray SingBoxCoreBackend::buildOutbounds(
     }
 
     QJsonArray outbounds;
-    outbounds.append(SingBoxConfigFragments::buildPrimaryOutbound(config, server));
+    const QJsonObject primaryOutbound =
+        SingBoxConfigFragments::buildPrimaryOutbound(config, server, QStringLiteral("proxy"));
+    if (primaryOutbound.isEmpty()) {
+        // No proxy outbound could be produced for this protocol; emitting only
+        // direct/block would silently route everything around the proxy.
+        return {};
+    }
+    outbounds.append(primaryOutbound);
+    outbounds.append(SingBoxConfigFragments::buildDirectOutbound());
+    outbounds.append(SingBoxConfigFragments::buildBlockOutbound());
+    return outbounds;
+}
+
+QJsonArray SingBoxCoreBackend::buildGroupOutbounds(const Config& config, const QList<VmessItem>& members)
+{
+    // The urltest group takes over the "proxy" tag the route names, and every member becomes
+    // its own tagged outbound the group references; direct/block stay last exactly as in a
+    // single-node start. A member with no outbound implementation is skipped with its tag, so
+    // the group never names a member that has no outbound.
+    QStringList memberTags;
+    QJsonArray memberOutbounds;
+    for (int i = 0; i < members.size(); ++i) {
+        const QString memberTag = proxyGroupMemberTag(i + 1);
+        const QJsonObject memberOutbound =
+            SingBoxConfigFragments::buildPrimaryOutbound(config, members.at(i), memberTag);
+        if (memberOutbound.isEmpty()) {
+            continue;
+        }
+        memberTags.append(memberTag);
+        memberOutbounds.append(memberOutbound);
+    }
+    if (memberOutbounds.isEmpty()) {
+        return {};
+    }
+
+    QJsonArray outbounds;
+    outbounds.append(SingBoxConfigFragments::buildUrlTestOutbound(memberTags));
+    for (const QJsonValue& memberOutbound : memberOutbounds) {
+        outbounds.append(memberOutbound);
+    }
     outbounds.append(SingBoxConfigFragments::buildDirectOutbound());
     outbounds.append(SingBoxConfigFragments::buildBlockOutbound());
     return outbounds;

@@ -218,6 +218,11 @@ $localizingHelpers = @{
 $messageHelpers = @(
     @{ File = 'src/persistence/JsonConfigRepository.cpp'; Function = 'describeWriteFailure' }
 
+    # TunSettingsPageWidget::udpRoutingHintText returns the sentence under the UDP Routing row.
+    # It is static so a test can assert the wording directly, and every branch is a translated
+    # literal -- but the return still reaches the user, so the helper has to be registered.
+    @{ File = 'src/ui/dialogs/TunSettingsPageWidget.cpp'; Function = 'udpRoutingHintText' }
+
     # SubscriptionUpdateService composes its "imported N server(s)" message as
     # `appendSkippedSummary(translate(...), report)`, so everything these three return is
     # appended to an OperationResult and lands in the log panel. The two append* helpers are

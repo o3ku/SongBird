@@ -80,6 +80,11 @@ public:
     // writing an empty file.
     void setShareLinksExportProvider(std::function<QString(const QStringList&)> provider);
     void setClashYamlExportProvider(std::function<QString(const QStringList&)> provider);
+    void setLocationGroupActivatableProvider(std::function<bool(const QString&)> provider);
+    // The location tab the server list is showing ("JP", "FAVORITE"); empty outside location
+    // mode. A server click is read against it: the same favorited node means its country group
+    // in the country tab and the Favorite group in the Favorite tab.
+    QString viewedLocationId() const;
     void setExistingCoreTypes(const QList<CoreType>& coreTypes);
     // Borrowed, never owned, and outlives this window: the composition root
     // declares it first so it is destroyed last. Leaving it unset is supported and
@@ -100,6 +105,7 @@ public:
     void setCoreStartupChecklist(const QStringList& items);
     void clearCoreStartupChecklist();
     void setBackgroundTaskRunning(bool running);
+    void setBackgroundTaskCancellable(bool cancellable);
     void setBackgroundTaskDescription(const QString& description);
     void setAvailableAppUpdateVersion(const QString& version);
     void clearAvailableAppUpdateVersion();
@@ -113,6 +119,9 @@ public:
     // warning/error lines so a failure is visible without opening the log.
     void showStatusMessage(const QString& text, LogSeverity severity = LogSeverity::Info);
     void applyRuntimeState(const RuntimeStateSnapshot& snapshot);
+    // Runs the toolbar proxy toggle exactly as a click would (same decision logic);
+    // the tray start/stop item routes here so the two never drift apart.
+    void triggerProxyToggle();
     void restoreUiState(const Config& config);
     void captureUiState(Config& config) const;
     bool selectSubscriptionTab(const QString& selectionId);
@@ -126,6 +135,7 @@ signals:
     void editServerRequested(const QString& indexId);
     void importFromClipboardRequested();
     void updateSubscriptionsRequested();
+    void cancelBackgroundTaskRequested();
     void updateCurrentSubscriptionRequested(const QString& subscriptionId);
     void updateCurrentSubscriptionViaProxyRequested(const QString& subscriptionId);
     void hideSubscriptionRequested(const QString& subscriptionId);
@@ -140,7 +150,9 @@ signals:
     void moveSubscriptionsRequested(const QStringList& subscriptionIds, int operation);
     void reorderSubscriptionsRequested(const QStringList& orderedSubscriptionIds);
     void setDefaultServerRequested(const QString& indexId);
+    void connectLocationGroupRequested(const QString& locationId);
     void setDefaultServerWithTunRequested(const QString& indexId);
+    void connectSoloServerRequested(const QString& indexId);
     void testServersRequested(const QStringList& indexIds);
     // Batch export. The window owns the selection and the file dialog; the composition root owns
     // the formatter, so the UI layer never depends on services/ExportService.
@@ -166,6 +178,9 @@ signals:
     void aboutRequested();
     void shortcutsRequested();
     void checkAppUpdateRequested();
+    // The Help menu's network check. The window only asks; AppBootstrap owns the probes and the
+    // report, so `ui/` never includes a service.
+    void networkCheckRequested();
     void downloadAppUpdateRequested();
     void uwpLoopbackRequested();
     void retryCoreStartupRequested();
@@ -320,6 +335,7 @@ private:
     QAction* testAction_ = nullptr;
     QAction* setDefaultServerAction_ = nullptr;
     QAction* setDefaultServerWithTunAction_ = nullptr;
+    QAction* connectSoloServerAction_ = nullptr;
     QAction* updateCurrentSubscriptionAction_ = nullptr;
     QAction* moveSubscriptionAction_ = nullptr;
     QAction* updateCurrentSubscriptionShortcutAction_ = nullptr;
@@ -327,6 +343,7 @@ private:
     QAction* aboutAction_ = nullptr;
     QAction* shortcutsAction_ = nullptr;
     QAction* checkAppUpdateAction_ = nullptr;
+    QAction* networkCheckAction_ = nullptr;
     QAction* uwpLoopbackAction_ = nullptr;
     QAction* proxyToggleAction_ = nullptr;
     QAction* tunToggleAction_ = nullptr;
@@ -343,11 +360,19 @@ private:
     bool hideToTrayEnabled_ = false;
     bool allowClose_ = false;
     ProxyUiState proxyUiState_ = ProxyUiState::Idle;
+    bool coreRunning_ = false;
+    bool coreReady_ = false;
+    bool systemProxyApplied_ = false;
+    bool outboundReachable_ = false;
+    // From the runtime snapshot: the session is up on a waived outbound check, so the
+    // title qualifies "Proxy ON" instead of claiming a verified exit.
+    bool exitUnverified_ = false;
     bool qrPreviewVisible_ = false;
     QString currentServerLocation_;
     QString currentServerWarning_;
     QString systemProxyUndoWarning_;
     bool backgroundTaskRunning_ = false;
+    bool backgroundTaskCancellable_ = false;
     bool coreStartupChecklistVisible_ = false;
     bool coreStartupChecklistFailed_ = false;
     QString backgroundTaskDescription_;
@@ -370,10 +395,15 @@ private:
     // menu reads it to draw its checkmark, toggling it updates the member and emits
     // autoSwitchInGroupChanged, and the composition root persists the value.
     bool autoSwitchInGroup_ = false;
+    // Group activation state from the runtime snapshot: the running group target ("" for
+    // single-node sessions) and the member the core's auto-select currently uses.
+    QString activeLocationGroupId_;
+    QString currentInCoreServerId_;
     QHash<QString, QString> subscriptionUpdateFailures_;
     std::function<QString(const QString&)> shareUrlResolver_;
     std::function<QString(const QStringList&)> shareLinksExportProvider_;
     std::function<QString(const QStringList&)> clashYamlExportProvider_;
+    std::function<bool(const QString&)> locationGroupActivatableProvider_;
     LogFileWriter* logFileWriter_ = nullptr;
     QList<CoreType> existingCoreTypes_;
     QString currentIndexId_;
@@ -382,7 +412,6 @@ private:
     QString routingSummary_;
     QString listenSummary_;
     bool tunEnabled_ = false;
-    bool systemProxyApplied_ = false;
     bool systemProxyExpected_ = false;
     bool initialCurrentServerRevealScheduled_ = false;
     bool initialCurrentServerRevealDone_ = false;

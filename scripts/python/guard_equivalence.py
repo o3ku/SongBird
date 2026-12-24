@@ -95,6 +95,17 @@ RULES = [
         ],
     },
     {
+        "name": "mirror-allowlist",
+        "ps1": "check-mirror-allowlist.ps1",
+        "py": "check_mirror_allowlist.py",
+        # The .ps1 takes -SourceRoot; the .py takes a positional source root.
+        "ps1_args": ["-SourceRoot", "{SRC}"],
+        "py_args": ["{SRC}"],
+        "mutations": [
+            m for m in SOURCE_TREE_CASES if m[1] == "check_mirror_allowlist.py"
+        ],
+    },
+    {
         "name": "q-os-include-scope",
         "ps1": "check-q-os-include-scope.ps1",
         "py": "check_q_os_include_scope.py",

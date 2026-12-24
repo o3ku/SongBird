@@ -21,6 +21,15 @@ struct ServerTableRow {
     // of the item, and favorite drives both the filter and the star decoration.
     QString locationOverride;
     bool favorite = false;
+
+    bool operator==(const ServerTableRow& other) const
+    {
+        return indexId == other.indexId && configType == other.configType
+            && displayName == other.displayName && address == other.address && port == other.port
+            && testResult == other.testResult && subId == other.subId
+            && locationOverride == other.locationOverride && favorite == other.favorite;
+    }
+    bool operator!=(const ServerTableRow& other) const { return !(*this == other); }
 };
 
 class ServerTableModel final : public QAbstractTableModel {
@@ -45,6 +54,10 @@ public:
     explicit ServerTableModel(QObject* parent = nullptr);
 
     void setItems(const QList<VmessItem>& items, QString currentIndexId = {});
+    // Moves the active-row mark without a model reset: a group session's in-core member
+    // changes while the server list itself does not, and re-running setItems would cost the
+    // view its selection and scroll position for a one-row highlight change.
+    void setActiveIndexId(const QString& indexId);
     bool updateTestResult(const QString& indexId, const QString& result);
     const ServerTableRow* itemAt(int row) const;
     const ServerTableRow* itemByIndexId(const QString& indexId) const;

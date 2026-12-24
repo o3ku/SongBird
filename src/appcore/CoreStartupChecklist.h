@@ -15,8 +15,13 @@ class CoreStartupChecklist final
 public:
     using UpdateCallback = std::function<void(const QStringList&)>;
     using ClearCallback = std::function<void()>;
+    // One line per abandoned clear, for the session log: a checklist that stays
+    // up with no step moving is otherwise indistinguishable from a hung start.
+    using DiagnosticCallback = std::function<void(const QString&)>;
 
     CoreStartupChecklist(QObject* timerContext, UpdateCallback updateCallback, ClearCallback clearCallback);
+
+    void setDiagnosticCallback(DiagnosticCallback callback);
 
     bool isEmpty() const;
     bool overlayRequested() const;
@@ -41,6 +46,7 @@ private:
     QObject* timerContext_ = nullptr;
     UpdateCallback updateCallback_;
     ClearCallback clearCallback_;
+    DiagnosticCallback diagnosticCallback_;
     QStringList steps_;
     QHash<QString, CoreStartupCheckpointStatus> stepStatus_;
     QHash<QString, QString> stepDetails_;

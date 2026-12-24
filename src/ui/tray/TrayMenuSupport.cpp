@@ -49,14 +49,20 @@ QString elidedText(QMenu* menu, const QString& text, int maximumWidth)
     return TextElision::elideRight(menu->fontMetrics(), text, maximumWidth);
 }
 
-QString coreStatusText(ProxyUiState state)
+QString coreStatusText(ProxyUiState state, bool exitUnverified)
 {
     switch (state) {
     case ProxyUiState::Active:
-        return trayText("Running");
+        // A waived outbound check means the exit was never verified; plain "Running"
+        // would claim otherwise. The qualifier only ever rides the Active text -- the
+        // flag can outlive the session, and a stopped core is just stopped.
+        return exitUnverified ? trayText("Running (exit unverified)") : trayText("Running");
     case ProxyUiState::Transitioning:
+        // Transitioning covers stopping as well as starting -- the state does
+        // not carry a direction -- so the text must not promise either.
+        return trayText("Working");
     case ProxyUiState::Inconsistent:
-        return trayText("Starting");
+        return trayText("Inconsistent");
     case ProxyUiState::Idle:
         break;
     }
@@ -115,7 +121,39 @@ QString trayRoutingSummaryText(const QString& routingSummary)
     return routing.trimmed();
 }
 
+// QMenu::clear() deletes the menu's actions but not the QActionGroup each rebuild parents to the
+// menu, so without this every rebuild (every window sync, every speed-test batch) left one more
+// empty group behind for the life of the process.
+void clearMenuForRebuild(QMenu* menu)
+{
+    const QList<QActionGroup*> groups = menu->findChildren<QActionGroup*>(QString(), Qt::FindDirectChildrenOnly);
+    qDeleteAll(groups);
+    menu->clear();
+}
+
 } // namespace
+
+QString TrayMenuSupport::proxyToggleActionText(ProxyUiState proxyUiState)
+{
+    switch (proxyUiState) {
+    case ProxyUiState::Active:
+    case ProxyUiState::Inconsistent:
+        return trayText("Stop Proxy");
+    case ProxyUiState::Transitioning:
+        // Neutral for the same reason as the status text: a transition can be
+        // a stop, and "Starting..." while stopping reads as the opposite of
+        // what the user just asked for.
+        return trayText("Working...");
+    case ProxyUiState::Idle:
+        break;
+    }
+    return trayText("Start Proxy");
+}
+
+bool TrayMenuSupport::proxyToggleActionEnabled(ProxyUiState proxyUiState)
+{
+    return proxyUiState != ProxyUiState::Transitioning;
+}
 
 QString TrayMenuSupport::formatTestResult(const QString& value)
 {
@@ -172,6 +210,7 @@ QString TrayMenuSupport::buildToolTip(
     const QString& appVersion,
     const QString& currentServerName,
     ProxyUiState proxyUiState,
+    bool exitUnverified,
     bool systemProxyApplied,
     bool autoRunEnabled,
     bool tunEnabled,
@@ -199,7 +238,7 @@ QString TrayMenuSupport::buildToolTip(
         lines.append(trayText("Routing: %1").arg(routing));
     }
     lines.append(trayText("Core %1 | Proxy %2 | Tun %3")
-                     .arg(coreStatusText(proxyUiState))
+                     .arg(coreStatusText(proxyUiState, exitUnverified))
                      .arg(proxyText)
                      .arg(tunEnabled ? trayText("ON") : trayText("OFF")));
     return lines.join(QChar('\n'));
@@ -394,7 +433,7 @@ void TrayMenuSupport::rebuildServerMenu(
         return;
     }
 
-    menu->clear();
+    clearMenuForRebuild(menu);
     if (servers.isEmpty()) {
         QAction* placeholder = menu->addAction(trayText("No servers"));
         placeholder->setEnabled(false);
@@ -432,7 +471,7 @@ void TrayMenuSupport::rebuildRoutingMenu(
         return;
     }
 
-    menu->clear();
+    clearMenuForRebuild(menu);
     if (routings.isEmpty()) {
         QAction* placeholder = menu->addAction(trayText("No routing entries"));
         placeholder->setEnabled(false);

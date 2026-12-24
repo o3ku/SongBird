@@ -111,6 +111,10 @@ MESSAGE_HELPERS = [
     ("src/services/SpeedTestServiceInternal.h", "formatUrlProbeResult"),
     ("src/services/SpeedTestUrlProbe.cpp", "normalizeUpstreamProxyErrorText"),
     ("src/ui/models/LogListModel.cpp", "normalizeLine"),
+    # The UDP Routing hint under the TUN settings row. Static on purpose (a test asserts the
+    # wording directly), and every branch is a translated literal, but the return is still a
+    # user-visible string, so the helper has to be registered to stay translated.
+    ("src/ui/dialogs/TunSettingsPageWidget.cpp", "udpRoutingHintText"),
     ("src/services/ServerService.cpp", "normalizedServerRemarks"),
 ]
 

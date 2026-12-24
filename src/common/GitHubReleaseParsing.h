@@ -10,8 +10,15 @@ namespace GitHubReleaseParsing {
 struct ReleaseAsset {
     QString name;
     QUrl downloadUrl;
-    // Bare lowercase SHA-256 hex from the asset's `digest` field, or empty
-    // when the release publishes none. See DownloadIntegrity.
+    // The `digest` the releases API returns for the asset ("sha256:<hex>"),
+    // verbatim. The checksum verification trusts this first: it comes with
+    // the metadata over the same TLS connection, and every GitHub-hosted
+    // asset has one whether or not the upstream publishes a checksum file
+    // beside it.
+    QString digest;
+    // The same digest parsed to bare lowercase SHA-256 hex, or empty when
+    // the release publishes none (or a malformed one). See
+    // DownloadIntegrity, which verifies package bytes against this form.
     QString sha256Digest;
     qint64 sizeBytes = 0;
 };

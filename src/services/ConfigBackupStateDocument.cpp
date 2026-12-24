@@ -17,24 +17,141 @@
 
 namespace {
 
-// The whole state document, embedded verbatim in the backup file.
+// The whole portable state document, embedded in the backup file.
 //
 // The merged ui/server fields below exist so a backup stays readable and an
 // older build can still restore the parts it knows about, but they are a
-// field whitelist and whitelists leak: favorite, locationOverride, the
-// group-by-location and terminal-proxy switches and both proxy snapshots
-// were silently dropped because nobody added them here when they were
-// added to the state file. Embedding the document whole makes the backup
-// carry every current and future state field by construction; extraction
-// prefers it and only falls back to the whitelist for backups written
-// before it existed.
+// field whitelist and whitelists leak: favorite, locationOverride and the
+// group-by-location and terminal-proxy switches were silently dropped
+// because nobody added them here when they were added to the state file.
+// Embedding the document whole makes the backup carry every current and
+// future portable state field by construction; extraction prefers it and
+// only falls back to the whitelist for backups written before it existed.
+// The one exception is machine-local state (the proxy snapshots and the
+// session ui keys listed below): that describes this machine's live
+// session, not the configuration, so it is stripped before embedding and
+// again on extraction, and restore keeps this machine's current values
+// instead (preserveMachineLocalState).
 const QString kEmbeddedStateKey = QStringLiteral("_songbirdStateDocument");
+
+// The state-only fields a backup carries inside the merged primary document. These lists are
+// the round-trip contract between mergeStateIntoPrimary and extractStateFromMergedRoot, and
+// they must cover everything portable the state file writes (JsonConfigStateSerialization): a
+// field missing here is silently lost on backup/restore, which is how favorite,
+// locationOverride and several ui keys used to disappear. Add a new state field here in the
+// same change that adds it to the state file. Deliberately absent:
+// - healthStrip: nothing collects health history in normal runtime yet, so there is nothing
+//   to carry.
+// - systemProxySnapshot and the machine-local ui keys below: they describe this machine's
+//   live session (or an update install this machine launched), not the user's
+//   configuration. A backup is portable, and restoring one must not import another
+//   machine's captured system proxy settings, resume its proxy/group session, or report
+//   its update outcome, so they are neither written into a backup nor read back out of
+//   one that already contains them. Restore keeps this machine's current values instead
+//   (preserveMachineLocalState).
+const QStringList& stateUiKeys()
+{
+    static const QStringList keys = {
+        QStringLiteral("mainLocationX"),
+        QStringLiteral("mainLocationY"),
+        QStringLiteral("mainSizeWidth"),
+        QStringLiteral("mainSizeHeight"),
+        QStringLiteral("mainServerSortColumn"),
+        QStringLiteral("mainServerSortOrder"),
+        QStringLiteral("mainSelectedSubscriptionId"),
+        QStringLiteral("mainGroupByLocation"),
+        QStringLiteral("mainSelectedLocationId"),
+        QStringLiteral("autoSwitchInGroup"),
+        QStringLiteral("settingsRoutingRuleTabKey"),
+        QStringLiteral("mainServerLogSplitPercent"),
+        QStringLiteral("mainServerQrSplitPercent"),
+        QStringLiteral("mainQrPreviewVisible"),
+        QStringLiteral("terminalProxyEnabled"),
+        QStringLiteral("showRealtimeTraffic"),
+        QStringLiteral("coreSetupPromptShown"),
+        QStringLiteral("udpRelayNoticeShown"),
+        QStringLiteral("mainColumnWidths")
+    };
+    return keys;
+}
+
+// The ui keys that belong to this machine rather than to the configuration:
+// mainProxyEnabled re-activates proxying at startup, activeLocationGroupId resumes the
+// location-group session, and the pendingAppUpdate pair records an update install this
+// machine launched whose outcome the next start must report. Everything else in the state
+// ui is a preference (autoSwitchInGroup included -- it is a toggle, not a session).
+const QStringList& machineLocalUiKeys()
+{
+    static const QStringList keys = {
+        QStringLiteral("activeLocationGroupId"),
+        QStringLiteral("mainProxyEnabled"),
+        QStringLiteral("pendingAppUpdateVersion"),
+        QStringLiteral("pendingAppUpdateStartedAtMs")
+    };
+    return keys;
+}
+
+const QStringList& serverStateKeys()
+{
+    static const QStringList keys = {
+        QStringLiteral("testResult"),
+        QStringLiteral("locationOverride"),
+        QStringLiteral("favorite")
+    };
+    return keys;
+}
+
+// The captured proxy settings of this machine's live session. Like the
+// machine-local ui keys, they never enter a backup and are never read back
+// out of one; restore preserves this machine's current copies instead.
+const QStringList& machineLocalSnapshotKeys()
+{
+    static const QStringList keys = {
+        QStringLiteral("systemProxySnapshot"),
+        QStringLiteral("terminalProxySnapshot")
+    };
+    return keys;
+}
+
+// `stateRoot` with every machine-local field removed: what a backup may
+// carry, and what extraction may hand back from a backup that already
+// contains machine-local fields.
+QJsonObject portableStateDocument(const QJsonObject& stateRoot)
+{
+    QJsonObject portable = stateRoot;
+    for (const QString& key : machineLocalSnapshotKeys()) {
+        portable.remove(key);
+    }
+    if (portable.contains(QStringLiteral("ui"))) {
+        QJsonObject ui = portable.value(QStringLiteral("ui")).toObject();
+        for (const QString& key : machineLocalUiKeys()) {
+            ui.remove(key);
+        }
+        if (ui.isEmpty()) {
+            portable.remove(QStringLiteral("ui"));
+        } else {
+            portable.insert(QStringLiteral("ui"), ui);
+        }
+    }
+    return portable;
+}
 
 } // namespace
 
-QString ConfigBackupStateDocument::stateConfigPathFor(const QString& configPath)
+QString ConfigBackupStateDocument::stateConfigPathFor(const QString& configPath,
+                                                      const QString& userStateDirectory)
 {
-    return JsonConfigStateSerialization::userStatePathFor(configPath);
+    const QFileInfo fileInfo(configPath);
+    const QString baseName = fileInfo.completeBaseName().trimmed().isEmpty()
+        ? QStringLiteral("songbird")
+        : fileInfo.completeBaseName();
+    const QString stateFileName = QStringLiteral("%1.state.json").arg(baseName);
+    if (userStateDirectory.trimmed().isEmpty()) {
+        // The production location: beside the primary config, matching
+        // JsonConfigStateSerialization::userStatePathFor.
+        return fileInfo.dir().filePath(stateFileName);
+    }
+    return QDir(userStateDirectory).filePath(stateFileName);
 }
 
 QString ConfigBackupStateDocument::runtimeStateConfigPathFor(
@@ -49,10 +166,11 @@ QString ConfigBackupStateDocument::runtimeStateConfigPathFor(
 
 QJsonObject ConfigBackupStateDocument::mergedStateDocumentFor(
     const QString& configPath,
-    const QString& runtimeDirectory)
+    const QString& runtimeDirectory,
+    const QString& userStateDirectory)
 {
     return JsonConfigStateSerialization::mergeDocuments(
-        readJsonObject(stateConfigPathFor(configPath)),
+        readJsonObject(stateConfigPathFor(configPath, userStateDirectory)),
         readJsonObject(runtimeStateConfigPathFor(configPath, runtimeDirectory)));
 }
 
@@ -106,14 +224,24 @@ OperationResult ConfigBackupStateDocument::writeJsonObject(const QString& path, 
 
 void ConfigBackupStateDocument::mergeStateIntoPrimary(QJsonObject& primaryRoot, const QJsonObject& stateRoot)
 {
-    if (!stateRoot.isEmpty()) {
-        primaryRoot.insert(kEmbeddedStateKey, stateRoot);
+    // The whole portable document rides along embedded (see
+    // kEmbeddedStateKey), and every portable state ui key also rides into
+    // the merged ui below, known or not: a key this build does not know is
+    // still recoverable from the backup file instead of being dropped at
+    // backup time. The machine-local keys are the exception -- they never
+    // enter a backup at all, and neither do the proxy snapshots, so a
+    // backup file carries nothing machine-specific to leak into a restore.
+    const QJsonObject portableState = portableStateDocument(stateRoot);
+    if (!portableState.isEmpty()) {
+        primaryRoot.insert(kEmbeddedStateKey, portableState);
     }
     if (stateRoot.contains(QStringLiteral("ui")) && stateRoot.value(QStringLiteral("ui")).isObject()) {
         QJsonObject ui = primaryRoot.value(QStringLiteral("ui")).toObject();
         const QJsonObject stateUi = stateRoot.value(QStringLiteral("ui")).toObject();
         for (auto it = stateUi.constBegin(); it != stateUi.constEnd(); ++it) {
-            ui.insert(it.key(), it.value());
+            if (!machineLocalUiKeys().contains(it.key())) {
+                ui.insert(it.key(), it.value());
+            }
         }
         if (!ui.isEmpty()) {
             primaryRoot.insert(QStringLiteral("ui"), ui);
@@ -147,9 +275,12 @@ void ConfigBackupStateDocument::mergeStateIntoPrimary(QJsonObject& primaryRoot, 
                 continue;
             }
 
-            for (auto it = stateObject.constBegin(); it != stateObject.constEnd(); ++it) {
-                if (it.key() != QStringLiteral("indexId")) {
-                    server.insert(it.key(), it.value());
+            // Only the known server-state fields merge into the server
+            // object itself; anything newer rides in the embedded
+            // document above instead of masquerading as a server field.
+            for (const QString& key : serverStateKeys()) {
+                if (stateObject.contains(key)) {
+                    server.insert(key, stateObject.value(key));
                 }
             }
             servers[i] = server;
@@ -171,30 +302,17 @@ QJsonObject ConfigBackupStateDocument::extractStateFromMergedRoot(QJsonObject& p
     if (primaryRoot.contains(QStringLiteral("ui")) && primaryRoot.value(QStringLiteral("ui")).isObject()) {
         QJsonObject ui = primaryRoot.value(QStringLiteral("ui")).toObject();
         QJsonObject stateUi;
-        const QStringList stateKeys = {
-            QStringLiteral("mainLocationX"),
-            QStringLiteral("mainLocationY"),
-            QStringLiteral("mainSizeWidth"),
-            QStringLiteral("mainSizeHeight"),
-            QStringLiteral("mainServerSortColumn"),
-            QStringLiteral("mainServerSortOrder"),
-            QStringLiteral("mainSelectedSubscriptionId"),
-            QStringLiteral("settingsRoutingRuleTabKey"),
-            QStringLiteral("mainServerLogSplitPercent"),
-            QStringLiteral("mainServerQrSplitPercent"),
-            QStringLiteral("mainQrPreviewVisible"),
-            QStringLiteral("mainProxyEnabled"),
-            QStringLiteral("mainGroupByLocation"),
-            QStringLiteral("mainSelectedLocationId"),
-            QStringLiteral("autoSwitchInGroup"),
-            QStringLiteral("terminalProxyEnabled"),
-            QStringLiteral("coreSetupPromptShown"),
-            QStringLiteral("mainColumnWidths")
-        };
-        for (const QString& key : stateKeys) {
+        for (const QString& key : stateUiKeys()) {
             if (ui.contains(key)) {
                 stateUi.insert(key, ui.take(key));
             }
+        }
+        // Machine-local keys a backup already contains (written before they were excluded,
+        // or by hand) are stripped, not restored: left in the primary ui they would still
+        // be read back -- JsonConfigUiSerialization reads mainProxyEnabled from there --
+        // and the restored session would resume after all.
+        for (const QString& key : machineLocalUiKeys()) {
+            ui.remove(key);
         }
         if (!stateUi.isEmpty()) {
             stateRoot.insert(QStringLiteral("ui"), stateUi);
@@ -220,9 +338,7 @@ QJsonObject ConfigBackupStateDocument::extractStateFromMergedRoot(QJsonObject& p
             if (!indexId.trimmed().isEmpty()) {
                 stateObject.insert(QStringLiteral("indexId"), indexId);
             }
-            for (const QString& key : {QStringLiteral("testResult"),
-                                       QStringLiteral("favorite"),
-                                       QStringLiteral("locationOverride")}) {
+            for (const QString& key : serverStateKeys()) {
                 if (server.contains(key)) {
                     stateObject.insert(key, server.take(key));
                 }
@@ -236,6 +352,15 @@ QJsonObject ConfigBackupStateDocument::extractStateFromMergedRoot(QJsonObject& p
         if (!serverStates.isEmpty()) {
             stateRoot.insert(QStringLiteral("serverStates"), serverStates);
         }
+    }
+
+    // Snapshots a backup already contains are dropped, not restored: they
+    // captured another machine's proxy settings, and importing them would
+    // make teardown "restore" settings this machine never had. They are
+    // still taken out of the primary document, where they were never
+    // fields.
+    for (const QString& key : machineLocalSnapshotKeys()) {
+        primaryRoot.remove(key);
     }
 
     if (embeddedState.isEmpty()) {
@@ -290,5 +415,34 @@ QJsonObject ConfigBackupStateDocument::extractStateFromMergedRoot(QJsonObject& p
         primaryRoot.insert(QStringLiteral("servers"), servers);
     }
 
-    return embeddedState;
+    // A backup written before machine-local fields were excluded embeds
+    // them too; they are stripped here for the same reason the whitelist
+    // pass above strips them from the merged fields.
+    return portableStateDocument(embeddedState);
+}
+
+void ConfigBackupStateDocument::preserveMachineLocalState(QJsonObject& restoredStateRoot,
+                                                          const QJsonObject& currentStateRoot)
+{
+    // Restore replaces the state file wholesale, so without this the current machine's
+    // snapshot -- the only record of the system proxy settings teardown must put back --
+    // would be destroyed by restoring an unrelated backup. The machine-local keys ride
+    // along for the same reason: restore changes the configuration, not this machine's
+    // live session or its pending update outcome.
+    for (const QString& key : machineLocalSnapshotKeys()) {
+        if (currentStateRoot.value(key).isObject()) {
+            restoredStateRoot.insert(key, currentStateRoot.value(key));
+        }
+    }
+
+    const QJsonObject currentUi = currentStateRoot.value(QStringLiteral("ui")).toObject();
+    QJsonObject restoredUi = restoredStateRoot.value(QStringLiteral("ui")).toObject();
+    for (const QString& key : machineLocalUiKeys()) {
+        if (currentUi.contains(key)) {
+            restoredUi.insert(key, currentUi.value(key));
+        }
+    }
+    if (!restoredUi.isEmpty()) {
+        restoredStateRoot.insert(QStringLiteral("ui"), restoredUi);
+    }
 }

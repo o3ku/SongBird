@@ -28,6 +28,9 @@ public:
     bool isAvailable() const;
     void setCurrentServerName(const QString& name);
     void setProxyUiState(ProxyUiState state);
+    // Qualifies the tooltip's "Running" while the session is up on a waived outbound
+    // check, so the tray never claims a verified exit that was never verified.
+    void setExitUnverified(bool exitUnverified);
     void setSystemProxyState(int mode, bool enabled);
     void setAutoRunEnabled(bool enabled);
     void setTunEnabled(bool enabled);
@@ -45,6 +48,9 @@ signals:
     void defaultServerRequested(const QString& indexId);
     void routingRequested(const QString& routingModeId);
     void autoRunToggled(bool enabled);
+    // The tray start/stop item; the composition root routes it to the same
+    // MainWindow toggle path as the toolbar button.
+    void proxyToggleRequested();
     void quitRequested();
 
 public slots:
@@ -63,6 +69,7 @@ private:
     QPointer<QAction> currentServerAction_;
     QPointer<QMenu> serversMenu_;
     QPointer<QMenu> routingsMenu_;
+    QPointer<QAction> proxyToggleAction_;
     QPointer<QAction> autoRunAction_;
     QPointer<QAction> quitAction_;
     QString currentServerName_;
@@ -72,6 +79,7 @@ private:
     QString currentServerId_;
     QString currentRoutingId_;
     ProxyUiState proxyUiState_ = ProxyUiState::Idle;
+    bool exitUnverified_ = false;
     bool backgroundTaskRunning_ = false;
     QString backgroundTaskDescription_;
     bool systemProxyApplied_ = false;

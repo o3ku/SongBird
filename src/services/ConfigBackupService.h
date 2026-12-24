@@ -7,7 +7,14 @@
 
 class ConfigBackupService {
 public:
-    explicit ConfigBackupService(QString configPath);
+    // `runtimeStateDirectory` matches JsonConfigRepository's second argument: where the
+    // runtime state file (proxy snapshots, testResult) lives, empty resolving to
+    // AppPaths::runtimeDirectory() under the local data directory. The user state file
+    // always sits beside the primary config, and the backups beside it too; only the
+    // runtime state is machine-local. Tests and the repository's corrupt-primary
+    // restore pass their runtime directory so a restore re-splits state into the same
+    // runtime file the load reads back.
+    explicit ConfigBackupService(QString configPath, QString runtimeStateDirectory = QString());
 
     QString configPath() const;
     QString backupDirectoryPath() const;
@@ -22,4 +29,5 @@ private:
     static QString buildBackupFileName();
 
     QString configPath_;
+    QString runtimeStateDirectory_;
 };

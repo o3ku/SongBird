@@ -1,4 +1,4 @@
-#include <QtTest>
+﻿#include <QtTest>
 
 #include <QDateTime>
 #include <QDir>
@@ -31,8 +31,12 @@ QString makeConfigPath(QTemporaryDir& tempDir)
 
 QString makeStatePath(QTemporaryDir& tempDir)
 {
-    // The companion state file is named after the primary file's base name
-    // (JsonConfigRepository::stateConfigPath), so "songbird.json" pairs with "songbird.state.json".
+    // The user state file is named after the primary file's base name
+    // (JsonConfigRepository::stateConfigPath), so "songbird.json" pairs with
+    // "songbird.state.json", and it lives beside the primary: ui preferences,
+    // favorite and locationOverride are hand-made data that travel with the
+    // portable config. Runtime/machine state (snapshots, testResult) is the
+    // part in the local runtime directory (makeRuntimeStateDirectory below).
     //
     // This literal used to read "SongBird.state.json", which only worked because the file systems
     // the suite had ever run on -- NTFS and APFS -- compare names case-insensitively: the helper
@@ -58,6 +62,23 @@ bool writeJsonFile(const QString& path, const QJsonObject& root)
     }
 
     return file.write(QJsonDocument(root).toJson(QJsonDocument::Indented)) >= 0;
+}
+
+bool writeTextFile(const QString& path, const QString& text)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        return false;
+    }
+
+    return file.write(text.toUtf8()) >= 0;
+}
+
+QString makeBackupPath(QTemporaryDir& tempDir, const QString& fileName)
+{
+    const QString backupDirectory = tempDir.filePath(QStringLiteral("backups"));
+    QDir().mkpath(backupDirectory);
+    return QDir(backupDirectory).filePath(fileName);
 }
 
 QJsonObject readJsonFile(const QString& path)
@@ -193,7 +214,6 @@ QJsonObject makeCanonicalRoot()
     tunModeItem.insert(QStringLiteral("mtu"), 1400);
     tunModeItem.insert(QStringLiteral("enableIPv6Address"), true);
     tunModeItem.insert(QStringLiteral("icmpRouting"), QStringLiteral("direct"));
-    tunModeItem.insert(QStringLiteral("udpRouting"), QStringLiteral("rule"));
     tunModeItem.insert(QStringLiteral("enableLegacyProtect"), true);
 
     QJsonObject serverObject;
@@ -295,6 +315,19 @@ QJsonObject makeCanonicalRoot()
     return root;
 }
 
+// A canonical root with the inbound local port swapped, so two backups (or a backup
+// and the primary) are distinguishable after a load. "inbound" is an array of one
+// object in the file, so the port is swapped inside its first element.
+QJsonObject makeRootWithLocalPort(int localPort)
+{
+    QJsonObject root = makeCanonicalRoot();
+    QJsonArray inboundArray = root.value(QStringLiteral("inbound")).toArray();
+    QJsonObject inbound = inboundArray.isEmpty() ? QJsonObject() : inboundArray.at(0).toObject();
+    inbound.insert(QStringLiteral("localPort"), localPort);
+    root.insert(QStringLiteral("inbound"), QJsonArray{inbound});
+    return root;
+}
+
 } // namespace
 
 class JsonConfigRepositoryTests : public QObject {
@@ -303,6 +336,8 @@ class JsonConfigRepositoryTests : public QObject {
 private slots:
     void loadMissingFileBuildsDefaultSongBirdConfig();
     void loadReadsCanonicalSongBirdStructure();
+    void loadReadsLegacyConfigWithoutUdpRoutingAsRule();
+    void loadKeepsExplicitDirectUdpRouting();
     void loadTreatsMissingServerConfigTypeAsVmess();
     void loadTrojanUsesTlsWhenSecurityIsMissing();
     void loadTrojanUsesTlsWhenSecurityIsEmpty();
@@ -314,6 +349,15 @@ private slots:
     void loadMergesStateFileWithoutBlockingOnMissingOrInvalidState();
     void loadIgnoresLegacyOnlyFields();
     void loadDropsPortOverridesThatDisagreeWithTheLocalPort();
+    void loadRestoresNewestBackupWhenPrimaryIsCorrupt();
+    void loadSkipsCorruptBackupForOlderUsableOne();
+    void loadReturnsEmptyWhenPrimaryAndBackupsAreCorrupt();
+    void loadPreservesCorruptPrimaryBeforeRestoringBackup();
+    void loadDoesNotPreserveCorruptPrimaryWhenNoBackupIsUsable();
+    void loadRestoresOldFormatBackupAndRecoversStateKeysLeftInPrimaryUi();
+    void loadRestoreKeepsCurrentSnapshotAndSessionOverBackups();
+    void loadWarnsAndSaveRefusesWhenSchemaVersionIsNewer();
+    void saveStateWritesOnlyTheStateFileAndSurvivesANewerSchema();
     void saveWritesCanonicalSongBirdStructure();
     void saveSkipsRewritingFilesWhoseContentDidNotChange();
     void saveRemovesEmptyStateFile();
@@ -321,6 +365,9 @@ private slots:
     void textImportFailureNamesTheProtocolsItCouldNotUse();
     void subscriptionFetchFailureNamesTheProtocolsItCouldNotUse();
     void locationStateRoundTripsThroughTheStateFile();
+    void groupActivationTargetRoundTripsThroughTheStateFile();
+    void loadMigratesLegacyGroupActivationTargets();
+    void udpRelayNoticeRoundTripsThroughTheStateFile();
     void subscriptionLastUpdatedRoundTripsAndDefaultsToNever();
     void saveReportsPrimaryConfigWriteFailure();
     void saveReportsStateWriteFailure();
@@ -346,7 +393,7 @@ void JsonConfigRepositoryTests::loadMissingFileBuildsDefaultSongBirdConfig()
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
 
-    JsonConfigRepository repository(makeConfigPath(tempDir));
+    JsonConfigRepository repository(makeConfigPath(tempDir), makeRuntimeStateDirectory(tempDir));
     const Config config = repository.load();
 
     QVERIFY(repository.lastLoadError().isEmpty());
@@ -365,9 +412,9 @@ void JsonConfigRepositoryTests::loadMissingFileBuildsDefaultSongBirdConfig()
     QCOMPARE(defaultInit.dns().directDns, QStringLiteral("https://223.5.5.5/dns-query"));
     QCOMPARE(defaultInit.dns().remoteDns, QStringLiteral("https://1.1.1.1/dns-query"));
     QCOMPARE(defaultInit.dns().bootstrapDns, QStringLiteral("https://223.5.5.5/dns-query"));
-    QVERIFY(defaultInit.dns().defaultAllowInsecure);
+    QVERIFY(!defaultInit.dns().defaultAllowInsecure);
     // `Config()` is the spelling the app's fallback paths use, so it has to carry the same default.
-    QVERIFY(Config().dns().defaultAllowInsecure);
+    QVERIFY(!Config().dns().defaultAllowInsecure);
     // The braced spellings are asserted too, and not for their own sake. Without the declared
     // constructor on DnsConfigState this toolchain (MSVC 19.29, /std:c++20, /Od /RTC1) puts the
     // three resolver stores one slot early for an empty brace list -- remoteDns took directDns's
@@ -381,12 +428,14 @@ void JsonConfigRepositoryTests::loadMissingFileBuildsDefaultSongBirdConfig()
     QCOMPARE(bracedDns.remoteDns, QStringLiteral("https://1.1.1.1/dns-query"));
     QCOMPARE(bracedDns.bootstrapDns, QStringLiteral("https://223.5.5.5/dns-query"));
     QVERIFY(config.dns().enableCacheFile4Sbox);
-    // On by default: a node whose certificate does not verify must not read as a dead node to a
-    // user who has no reason to look here. The key is only written when it is turned off.
-    QVERIFY(config.dns().defaultAllowInsecure);
+    // Off by default: TLS verification stays on unless the user opts in. The key is only
+    // written when it is turned on.
+    QVERIFY(!config.dns().defaultAllowInsecure);
     QVERIFY(!config.ui().mainProxyEnabled);
     QCOMPARE(config.tun().tunModeItem.icmpRouting, QStringLiteral("rule"));
-    QCOMPARE(config.tun().tunModeItem.udpRouting, QStringLiteral("direct"));
+    // "rule", not "direct": TUN mode with UDP pinned to direct leaked the real public address
+    // through WebRTC and QUIC, so the compatibility default was the wrong default.
+    QCOMPARE(config.tun().tunModeItem.udpRouting, QStringLiteral("rule"));
     QVERIFY(!config.tun().tunModeItem.enableIPv6Address);
     QVERIFY(config.policy().coreTypeItems.size() > 0);
     QVERIFY(RoutingProfiles::routingItems(config.collection()).size() >= 3);
@@ -402,7 +451,7 @@ void JsonConfigRepositoryTests::loadReadsCanonicalSongBirdStructure()
     const QString configPath = makeConfigPath(tempDir);
     QVERIFY(writeJsonFile(configPath, makeCanonicalRoot()));
 
-    JsonConfigRepository repository(configPath);
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
     const Config config = repository.load();
 
     QVERIFY(repository.lastLoadError().isEmpty());
@@ -500,6 +549,47 @@ void JsonConfigRepositoryTests::loadReadsCanonicalSongBirdStructure()
     QCOMPARE(config.policy().coreTypeItems.constFirst().coreType, static_cast<int>(CoreType::SingBox));
 }
 
+// The UDP routing key is only written when it is not the default, so every file written before
+// the default changed has no such key at all. Reading it as "rule" is the deliberate flip that
+// closes the WebRTC/QUIC leak; this test is the one that says the flip was intended rather than
+// an oversight.
+void JsonConfigRepositoryTests::loadReadsLegacyConfigWithoutUdpRoutingAsRule()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    QJsonObject root = makeCanonicalRoot();
+    QJsonObject tun = root.value(QStringLiteral("tunModeItem")).toObject();
+    tun.remove(QStringLiteral("udpRouting"));
+    QVERIFY(!tun.contains(QStringLiteral("udpRouting")));
+    root.insert(QStringLiteral("tunModeItem"), tun);
+
+    const QString configPath = makeConfigPath(tempDir);
+    QVERIFY(writeJsonFile(configPath, root));
+
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
+    const Config config = repository.load();
+    QCOMPARE(config.tun().tunModeItem.udpRouting, QStringLiteral("rule"));
+}
+
+void JsonConfigRepositoryTests::loadKeepsExplicitDirectUdpRouting()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    QJsonObject root = makeCanonicalRoot();
+    QJsonObject tun = root.value(QStringLiteral("tunModeItem")).toObject();
+    tun.insert(QStringLiteral("udpRouting"), QStringLiteral("direct"));
+    root.insert(QStringLiteral("tunModeItem"), tun);
+
+    const QString configPath = makeConfigPath(tempDir);
+    QVERIFY(writeJsonFile(configPath, root));
+
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
+    const Config config = repository.load();
+    QCOMPARE(config.tun().tunModeItem.udpRouting, QStringLiteral("direct"));
+}
+
 void JsonConfigRepositoryTests::loadTreatsMissingServerConfigTypeAsVmess()
 {
     QTemporaryDir tempDir;
@@ -517,7 +607,7 @@ void JsonConfigRepositoryTests::loadTreatsMissingServerConfigTypeAsVmess()
     root.insert(QStringLiteral("servers"), QJsonArray{server});
     QVERIFY(writeJsonFile(configPath, root));
 
-    JsonConfigRepository repository(configPath);
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
     const Config config = repository.load();
 
     QCOMPARE(config.collection().servers.size(), 1);
@@ -574,7 +664,7 @@ void JsonConfigRepositoryTests::verifyServerSecurityRoundTrip(
     const QString configPath = makeConfigPath(tempDir);
     QVERIFY(writeJsonFile(configPath, QJsonObject{{QStringLiteral("servers"), QJsonArray{server}}}));
 
-    JsonConfigRepository repository(configPath);
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
     const Config config = repository.load();
     QCOMPARE(config.collection().servers.size(), 1);
     const VmessItem loaded = config.collection().servers.constFirst();
@@ -604,7 +694,7 @@ void JsonConfigRepositoryTests::loadAndSavePreservesMihomoServerCoreType()
     root.insert(QStringLiteral("servers"), QJsonArray{server});
     QVERIFY(writeJsonFile(configPath, root));
 
-    JsonConfigRepository repository(configPath);
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
     Config config = repository.load();
 
     QCOMPARE(config.collection().servers.size(), 1);
@@ -662,6 +752,14 @@ void JsonConfigRepositoryTests::loadMergesStateFileWithoutBlockingOnMissingOrInv
     QVERIFY(repository.lastLoadError().isEmpty());
     QCOMPARE(config.currentIndexId, QStringLiteral("server-1"));
     QVERIFY(config.collection().servers.size() == 1);
+    QVERIFY(!repository.lastLoadWarning().isEmpty());
+    QVERIFY(repository.save(config));
+    const QStringList backups = QDir(tempDir.path()).entryList(
+        QStringList{QFileInfo(makeStatePath(tempDir)).fileName() + QStringLiteral(".corrupt-*")}, QDir::Files);
+    QCOMPARE(backups.size(), 1);
+    QFile backup(QDir(tempDir.path()).filePath(backups.constFirst()));
+    QVERIFY(backup.open(QIODevice::ReadOnly));
+    QCOMPARE(backup.readAll(), QByteArray("{invalid-json"));
 }
 
 void JsonConfigRepositoryTests::loadIgnoresLegacyOnlyFields()
@@ -689,7 +787,7 @@ void JsonConfigRepositoryTests::loadIgnoresLegacyOnlyFields()
     root.insert(QStringLiteral("routings"), QJsonArray{QJsonObject{{QStringLiteral("remarks"), QStringLiteral("legacy-route")}}});
     QVERIFY(writeJsonFile(configPath, root));
 
-    JsonConfigRepository repository(configPath);
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
     const Config config = repository.load();
 
     QVERIFY(repository.lastLoadError().isEmpty());
@@ -773,6 +871,340 @@ void JsonConfigRepositoryTests::loadDropsPortOverridesThatDisagreeWithTheLocalPo
     QVERIFY(!written.contains(QStringLiteral("localLocationProbePort")));
 }
 
+void JsonConfigRepositoryTests::loadRestoresNewestBackupWhenPrimaryIsCorrupt()
+{
+    // A corrupt primary used to load as an empty config, which the next save would persist
+    // over the user's data. The newest backup is restored onto the primary path instead,
+    // the load reports no error, and the recovery is recorded as a warning.
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString configPath = makeConfigPath(tempDir);
+    QVERIFY(writeTextFile(configPath, QStringLiteral("{ not json")));
+    QVERIFY(writeJsonFile(
+        makeBackupPath(tempDir, QStringLiteral("songbird_2026_11_18_10_00_00_000.json")),
+        makeRootWithLocalPort(10811)));
+    QVERIFY(writeJsonFile(
+        makeBackupPath(tempDir, QStringLiteral("songbird_2026_11_18_11_00_00_000.json")),
+        makeRootWithLocalPort(10812)));
+
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
+    const Config config = repository.load();
+
+    QVERIFY(repository.lastLoadError().isEmpty());
+    QCOMPARE(config.localPort, 10812);
+    QVERIFY2(!repository.lastLoadWarning().isEmpty(), qPrintable(repository.lastLoadWarning()));
+    QVERIFY2(repository.lastLoadWarning().contains(QStringLiteral("songbird_2026_11_18_11_00_00_000.json")),
+             qPrintable(repository.lastLoadWarning()));
+    // The restore is on disk, not just in memory: a fresh load reads the backup's config.
+    JsonConfigRepository reloaded(configPath);
+    QCOMPARE(reloaded.load().localPort, 10812);
+    QVERIFY(reloaded.lastLoadError().isEmpty());
+}
+
+void JsonConfigRepositoryTests::loadSkipsCorruptBackupForOlderUsableOne()
+{
+    // Backups are tried newest-first and a corrupt one is skipped, not fatal.
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString configPath = makeConfigPath(tempDir);
+    QVERIFY(writeTextFile(configPath, QStringLiteral("{ not json")));
+    QVERIFY(writeJsonFile(
+        makeBackupPath(tempDir, QStringLiteral("songbird_2026_11_18_10_00_00_000.json")),
+        makeRootWithLocalPort(10811)));
+    QVERIFY(writeTextFile(
+        makeBackupPath(tempDir, QStringLiteral("songbird_2026_11_18_11_00_00_000.json")),
+        QStringLiteral("{ not json either")));
+
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
+    const Config config = repository.load();
+
+    QVERIFY(repository.lastLoadError().isEmpty());
+    QCOMPARE(config.localPort, 10811);
+    QVERIFY(!repository.lastLoadWarning().isEmpty());
+}
+
+void JsonConfigRepositoryTests::loadReturnsEmptyWhenPrimaryAndBackupsAreCorrupt()
+{
+    // No usable backup: the load still fails with the primary's error, not a backup's,
+    // and the config stays empty rather than half-restored.
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString configPath = makeConfigPath(tempDir);
+    QVERIFY(writeTextFile(configPath, QStringLiteral("{ not json")));
+    QVERIFY(writeTextFile(
+        makeBackupPath(tempDir, QStringLiteral("songbird_2026_11_18_10_00_00_000.json")),
+        QStringLiteral("{ not json either")));
+
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
+    const Config config = repository.load();
+
+    QVERIFY(!repository.lastLoadError().isEmpty());
+    QVERIFY(config.collection().servers.isEmpty());
+    QVERIFY(repository.lastLoadWarning().isEmpty());
+}
+
+void JsonConfigRepositoryTests::loadPreservesCorruptPrimaryBeforeRestoringBackup()
+{
+    // The automatic restore overwrites the corrupt primary, which until then is the only
+    // copy of whatever the user had -- a truncated write, a hand edit, a newer schema.
+    // It is copied aside first, with the state file's ".corrupt-<uuid>" naming, and the
+    // warning names the copy so the user can find it.
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString configPath = makeConfigPath(tempDir);
+    QVERIFY(writeTextFile(configPath, QStringLiteral("{ not json")));
+    QVERIFY(writeJsonFile(
+        makeBackupPath(tempDir, QStringLiteral("songbird_2026_11_18_10_00_00_000.json")),
+        makeRootWithLocalPort(10811)));
+
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
+    const Config config = repository.load();
+
+    QVERIFY(repository.lastLoadError().isEmpty());
+    QCOMPARE(config.localPort, 10811);
+
+    const QStringList preserved = QDir(tempDir.path()).entryList(
+        QStringList{QStringLiteral("songbird.json.corrupt-*")}, QDir::Files);
+    QCOMPARE(preserved.size(), 1);
+    QFile preservedFile(QDir(tempDir.path()).filePath(preserved.constFirst()));
+    QVERIFY(preservedFile.open(QIODevice::ReadOnly));
+    QCOMPARE(preservedFile.readAll(), QByteArray("{ not json"));
+    QVERIFY2(repository.lastLoadWarning().contains(preserved.constFirst()),
+             qPrintable(repository.lastLoadWarning()));
+}
+
+void JsonConfigRepositoryTests::loadDoesNotPreserveCorruptPrimaryWhenNoBackupIsUsable()
+{
+    // With no usable backup nothing overwrites the primary, so nothing is copied aside
+    // either: preserving unconditionally would leave a fresh copy on every start for as
+    // long as the primary stays corrupt.
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString configPath = makeConfigPath(tempDir);
+    QVERIFY(writeTextFile(configPath, QStringLiteral("{ not json")));
+    QVERIFY(writeTextFile(
+        makeBackupPath(tempDir, QStringLiteral("songbird_2026_11_18_10_00_00_000.json")),
+        QStringLiteral("{ not json either")));
+
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
+    const Config config = repository.load();
+
+    QVERIFY(!repository.lastLoadError().isEmpty());
+    QVERIFY(config.collection().servers.isEmpty());
+    QVERIFY(QDir(tempDir.path())
+                .entryList(QStringList{QStringLiteral("songbird.json.corrupt-*")}, QDir::Files)
+                .isEmpty());
+    QFile primary(configPath);
+    QVERIFY(primary.open(QIODevice::ReadOnly));
+    QCOMPARE(primary.readAll(), QByteArray("{ not json"));
+}
+
+void JsonConfigRepositoryTests::loadRestoresOldFormatBackupAndRecoversStateKeysLeftInPrimaryUi()
+{
+    // A backup written before favorite/locationOverride were carried and before the
+    // portable ui keys were extracted: it still restores, the portable ui keys merged into
+    // its primary document are recovered into the state file, and the fields it never
+    // carried are simply absent rather than fatal. The session key it merged is stripped,
+    // not recovered -- session state does not travel with a restore.
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString configPath = makeConfigPath(tempDir);
+    QVERIFY(writeTextFile(configPath, QStringLiteral("{ not json")));
+
+    QJsonObject backupRoot = makeRootWithLocalPort(10813);
+    QJsonObject ui = backupRoot.value(QStringLiteral("ui")).toObject();
+    ui.insert(QStringLiteral("mainGroupByLocation"), true);
+    ui.insert(QStringLiteral("activeLocationGroupId"), QStringLiteral("US"));
+    backupRoot.insert(QStringLiteral("ui"), ui);
+    QJsonArray servers = backupRoot.value(QStringLiteral("servers")).toArray();
+    QJsonObject server = servers.at(0).toObject();
+    server.insert(QStringLiteral("testResult"), QStringLiteral("42ms"));
+    servers[0] = server;
+    backupRoot.insert(QStringLiteral("servers"), servers);
+    QVERIFY(writeJsonFile(
+        makeBackupPath(tempDir, QStringLiteral("songbird_2026_11_18_10_00_00_000.json")),
+        backupRoot));
+
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
+    const Config config = repository.load();
+
+    QVERIFY(repository.lastLoadError().isEmpty());
+    QCOMPARE(config.localPort, 10813);
+    QVERIFY(config.ui().mainGroupByLocation);
+    QVERIFY(config.ui().activeLocationGroupId.isEmpty());
+
+    const QJsonObject stateRoot = readJsonFile(makeStatePath(tempDir));
+    QVERIFY(!stateRoot.value(QStringLiteral("ui")).toObject()
+                 .contains(QStringLiteral("activeLocationGroupId")));
+    // testResult is runtime state: the recovered value lands in the
+    // runtime state file, not the user state file beside the config.
+    QVERIFY(!stateRoot.contains(QStringLiteral("systemProxySnapshot")));
+    const QJsonObject runtimeRoot = readJsonFile(repository.runtimeStateConfigPath());
+    QCOMPARE(runtimeRoot.value(QStringLiteral("serverStates")).toArray().at(0).toObject()
+                 .value(QStringLiteral("testResult")).toString(),
+             QStringLiteral("42ms"));
+
+    const QJsonObject restoredPrimary = readJsonFile(configPath);
+    QVERIFY(!restoredPrimary.value(QStringLiteral("ui")).toObject()
+                 .contains(QStringLiteral("activeLocationGroupId")));
+    QVERIFY(!restoredPrimary.contains(QStringLiteral("systemProxySnapshot")));
+}
+
+void JsonConfigRepositoryTests::loadRestoreKeepsCurrentSnapshotAndSessionOverBackups()
+{
+    // The snapshot and the session keys describe this machine's live session, so a restore
+    // neither imports the backup's nor destroys the current ones: the state file is
+    // replaced wholesale, and without preservation the captured system proxy settings
+    // teardown needs would be lost to an unrelated backup.
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString configPath = makeConfigPath(tempDir);
+    QVERIFY(writeTextFile(configPath, QStringLiteral("{ not json")));
+
+    QJsonObject currentUi;
+    currentUi.insert(QStringLiteral("mainProxyEnabled"), true);
+    currentUi.insert(QStringLiteral("activeLocationGroupId"), QStringLiteral("JP"));
+    QJsonObject currentSnapshot;
+    currentSnapshot.insert(QStringLiteral("enabled"), true);
+    currentSnapshot.insert(QStringLiteral("server"), QStringLiteral("127.0.0.1:8080"));
+    QJsonObject currentState;
+    currentState.insert(QStringLiteral("ui"), currentUi);
+    currentState.insert(QStringLiteral("systemProxySnapshot"), currentSnapshot);
+    QVERIFY(writeJsonFile(makeStatePath(tempDir), currentState));
+
+    QJsonObject backupRoot = makeRootWithLocalPort(10814);
+    QJsonObject backupUi = backupRoot.value(QStringLiteral("ui")).toObject();
+    backupUi.insert(QStringLiteral("mainProxyEnabled"), true);
+    backupUi.insert(QStringLiteral("activeLocationGroupId"), QStringLiteral("US"));
+    backupUi.insert(QStringLiteral("mainGroupByLocation"), true);
+    backupRoot.insert(QStringLiteral("ui"), backupUi);
+    QJsonObject backupSnapshot;
+    backupSnapshot.insert(QStringLiteral("enabled"), true);
+    backupSnapshot.insert(QStringLiteral("server"), QStringLiteral("10.0.0.9:3128"));
+    backupRoot.insert(QStringLiteral("systemProxySnapshot"), backupSnapshot);
+    QVERIFY(writeJsonFile(
+        makeBackupPath(tempDir, QStringLiteral("songbird_2026_11_18_10_00_00_000.json")),
+        backupRoot));
+
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
+    const Config config = repository.load();
+
+    QVERIFY(repository.lastLoadError().isEmpty());
+    QCOMPARE(config.localPort, 10814);
+    // Portable preferences come from the backup; the session stays this machine's.
+    QVERIFY(config.ui().mainGroupByLocation);
+    QVERIFY(config.ui().mainProxyEnabled);
+    QCOMPARE(config.ui().activeLocationGroupId, QStringLiteral("JP"));
+    QVERIFY(config.systemProxySnapshot().valid);
+    QCOMPARE(config.systemProxySnapshot().server.value_or(QString()),
+             QStringLiteral("127.0.0.1:8080"));
+
+    // The preserved snapshot lands in the runtime state file, not the
+    // user state file beside the config.
+    const QJsonObject stateRoot = readJsonFile(makeStatePath(tempDir));
+    QVERIFY(!stateRoot.contains(QStringLiteral("systemProxySnapshot")));
+    const QJsonObject runtimeRoot = readJsonFile(repository.runtimeStateConfigPath());
+    QCOMPARE(runtimeRoot.value(QStringLiteral("systemProxySnapshot")).toObject(), currentSnapshot);
+    const QJsonObject restoredPrimary = readJsonFile(configPath);
+    QVERIFY(!restoredPrimary.contains(QStringLiteral("systemProxySnapshot")));
+    QVERIFY(!restoredPrimary.value(QStringLiteral("ui")).toObject()
+                 .contains(QStringLiteral("mainProxyEnabled")));
+}
+
+void JsonConfigRepositoryTests::loadWarnsAndSaveRefusesWhenSchemaVersionIsNewer()
+{
+    // A config written by a newer build loads -- the known fields still read -- but the
+    // warning is recorded and the whole save is refused, so the unknown fields are never
+    // silently dropped by an overwrite.
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString configPath = makeConfigPath(tempDir);
+    QJsonObject root = makeCanonicalRoot();
+    root.insert(QStringLiteral("schemaVersion"), 99);
+    QVERIFY(writeJsonFile(configPath, root));
+
+    QFile beforeFile(configPath);
+    QVERIFY(beforeFile.open(QIODevice::ReadOnly));
+    const QByteArray beforeBytes = beforeFile.readAll();
+    beforeFile.close();
+
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
+    const Config config = repository.load();
+
+    QVERIFY(repository.lastLoadError().isEmpty());
+    QCOMPARE(config.localPort, 10809);
+    QVERIFY2(repository.lastLoadWarning().contains(QStringLiteral("99")),
+             qPrintable(repository.lastLoadWarning()));
+
+    QVERIFY(!repository.save(config));
+    QVERIFY2(repository.lastSaveError().contains(QStringLiteral("newer"), Qt::CaseInsensitive),
+             qPrintable(repository.lastSaveError()));
+    QVERIFY2(repository.lastSaveError().contains(QStringLiteral("99")),
+             qPrintable(repository.lastSaveError()));
+
+    QFile afterFile(configPath);
+    QVERIFY(afterFile.open(QIODevice::ReadOnly));
+    QCOMPARE(afterFile.readAll(), beforeBytes);
+}
+
+void JsonConfigRepositoryTests::saveStateWritesOnlyTheStateFileAndSurvivesANewerSchema()
+{
+    // The pending app update marker lives in the state file and must stay
+    // writable -- and clearable -- when the primary cannot be saved: recording
+    // it is what lets the next start report a failed install, clearing it is
+    // what makes that report happen exactly once. A primary written by a
+    // newer build refuses save() outright, so saveState() must not be gated
+    // on the same refusal, and must not touch the primary bytes.
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString configPath = makeConfigPath(tempDir);
+    QJsonObject root = makeCanonicalRoot();
+    root.insert(QStringLiteral("schemaVersion"), 99);
+    QVERIFY(writeJsonFile(configPath, root));
+
+    QFile beforeFile(configPath);
+    QVERIFY(beforeFile.open(QIODevice::ReadOnly));
+    const QByteArray beforeBytes = beforeFile.readAll();
+    beforeFile.close();
+
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
+    Config config = repository.load();
+    QVERIFY(!repository.save(config));
+
+    config.ui().pendingAppUpdateVersion = QStringLiteral("v9.9.9");
+    config.ui().pendingAppUpdateStartedAtMs = 1767225600123LL;
+    QVERIFY2(repository.saveState(config), qPrintable(repository.lastSaveError()));
+
+    QFile afterFile(configPath);
+    QVERIFY(afterFile.open(QIODevice::ReadOnly));
+    QCOMPARE(afterFile.readAll(), beforeBytes);
+
+    // A fresh repository reads the marker back, and clearing it through the
+    // same path removes it -- the record/clear pair the update flow relies on.
+    JsonConfigRepository reread(configPath, makeRuntimeStateDirectory(tempDir));
+    Config reloaded = reread.load();
+    QCOMPARE(reloaded.ui().pendingAppUpdateVersion, QStringLiteral("v9.9.9"));
+    QCOMPARE(reloaded.ui().pendingAppUpdateStartedAtMs, 1767225600123LL);
+
+    reloaded.ui().pendingAppUpdateVersion.clear();
+    reloaded.ui().pendingAppUpdateStartedAtMs = 0;
+    QVERIFY2(reread.saveState(reloaded), qPrintable(reread.lastSaveError()));
+
+    JsonConfigRepository cleared(configPath, makeRuntimeStateDirectory(tempDir));
+    const Config clearedConfig = cleared.load();
+    QVERIFY(clearedConfig.ui().pendingAppUpdateVersion.isEmpty());
+    QCOMPARE(clearedConfig.ui().pendingAppUpdateStartedAtMs, qint64{0});
+}
+
 void JsonConfigRepositoryTests::subscriptionLastUpdatedRoundTripsAndDefaultsToNever()
 {
     // The refresh time is what the tab hover text and the subscriptions table report, so it has to
@@ -789,7 +1221,7 @@ void JsonConfigRepositoryTests::subscriptionLastUpdatedRoundTripsAndDefaultsToNe
     Config config;
     config.collection().subscriptions = {item};
 
-    JsonConfigRepository repository(makeConfigPath(tempDir));
+    JsonConfigRepository repository(makeConfigPath(tempDir), makeRuntimeStateDirectory(tempDir));
     QVERIFY(repository.save(config));
 
     const Config reloaded = repository.load();
@@ -807,6 +1239,138 @@ void JsonConfigRepositoryTests::subscriptionLastUpdatedRoundTripsAndDefaultsToNe
     file.close();
     QVERIFY2(!raw.contains("lastUpdatedAtMs"), raw.constData());
     QCOMPARE(repository.load().collection().subscriptions.at(0).lastUpdatedAtMs, qint64(0));
+}
+
+void JsonConfigRepositoryTests::groupActivationTargetRoundTripsThroughTheStateFile()
+{
+    // The group activation target is session state like mainProxyEnabled: it lives in the
+    // state file so a restart restores the group session, and never leaks into the primary
+    // config.
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    Config config;
+    config.collection().servers = {makeServer()};
+    config.ui().mainProxyEnabled = true;
+    config.ui().activeLocationGroupId = QStringLiteral("US");
+
+    JsonConfigRepository repository(makeConfigPath(tempDir), makeRuntimeStateDirectory(tempDir));
+    QVERIFY(repository.save(config));
+
+    const QJsonObject stateUi = readJsonFile(makeStatePath(tempDir)).value(QStringLiteral("ui")).toObject();
+    QCOMPARE(stateUi.value(QStringLiteral("activeLocationGroupId")).toString(), QStringLiteral("US"));
+    QVERIFY(!QJsonDocument(readJsonFile(makeConfigPath(tempDir))).toJson().contains("activeLocationGroupId"));
+
+    const Config reloaded = repository.load();
+    QCOMPARE(reloaded.ui().activeLocationGroupId, QStringLiteral("US"));
+
+    // Clearing the target (single-node activation) removes the key, so a stale group id can
+    // never resurrect group mode after the user switched back to a node.
+    Config cleared = reloaded;
+    cleared.ui().activeLocationGroupId.clear();
+    QVERIFY(repository.save(cleared));
+    QVERIFY(!readJsonFile(makeStatePath(tempDir))
+                 .value(QStringLiteral("ui"))
+                 .toObject()
+                 .contains(QStringLiteral("activeLocationGroupId")));
+}
+
+void JsonConfigRepositoryTests::loadMigratesLegacyGroupActivationTargets()
+{
+    // A state file written by an older version may name OTHER as the activation target, in any
+    // case. OTHER is never a group, so the load drops the target (the restored session is the
+    // current node on its own); a known id in another case is canonicalised so the membership
+    // predicate (case-sensitive) finds its members; an empty or unknown id must not crash and
+    // leaves nothing that reads as OTHER.
+    struct Case {
+        QString persisted;
+        QString expected;
+    };
+    const QList<Case> cases{
+        {QStringLiteral("OTHER"), QString()},
+        {QStringLiteral("other"), QString()},
+        {QStringLiteral(" Other "), QString()},
+        {QStringLiteral("us"), QStringLiteral("US")},
+        {QStringLiteral("favorite"), QStringLiteral("FAVORITE")},
+        {QStringLiteral("FAVORITE"), QStringLiteral("FAVORITE")},
+        {QString(), QString()},
+        {QStringLiteral("XX"), QStringLiteral("XX")},
+    };
+    for (const Case& testCase : cases) {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+
+        Config config;
+        config.collection().servers = {makeServer()};
+        config.ui().mainProxyEnabled = true;
+        config.ui().activeLocationGroupId = QStringLiteral("US");
+        JsonConfigRepository repository(makeConfigPath(tempDir), makeRuntimeStateDirectory(tempDir));
+        QVERIFY(repository.save(config));
+
+        QJsonObject state = readJsonFile(makeStatePath(tempDir));
+        QJsonObject ui = state.value(QStringLiteral("ui")).toObject();
+        ui.insert(QStringLiteral("activeLocationGroupId"), testCase.persisted);
+        state.insert(QStringLiteral("ui"), ui);
+        QVERIFY(writeJsonFile(makeStatePath(tempDir), state));
+
+        const Config reloaded = repository.load();
+        QVERIFY2(reloaded.ui().activeLocationGroupId == testCase.expected,
+            qPrintable(QStringLiteral("'%1' loaded as '%2'")
+                           .arg(testCase.persisted, reloaded.ui().activeLocationGroupId)));
+        QVERIFY(reloaded.ui().mainProxyEnabled);
+    }
+}
+
+void JsonConfigRepositoryTests::udpRelayNoticeRoundTripsThroughTheStateFile()
+{
+    // "The UDP notice has been shown" is history about this machine, not about a node: it belongs
+    // in the .state.json beside the other UI state, so a config file copied to another machine
+    // starts with the notice unspent.
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    Config config;
+    config.collection().servers = {makeServer()};
+    config.ui().udpRelayNoticeShown = true;
+    config.ui().pendingAppUpdateVersion = QStringLiteral("v9.9.9");
+    config.ui().pendingAppUpdateStartedAtMs = 1765684800000;
+
+    JsonConfigRepository repository(makeConfigPath(tempDir), makeRuntimeStateDirectory(tempDir));
+    QVERIFY(repository.save(config));
+
+    QVERIFY(readJsonFile(makeStatePath(tempDir))
+                .value(QStringLiteral("ui"))
+                .toObject()
+                .value(QStringLiteral("udpRelayNoticeShown"))
+                .toBool());
+    QVERIFY(!QJsonDocument(readJsonFile(makeConfigPath(tempDir)))
+                 .toJson()
+                 .contains("udpRelayNoticeShown"));
+
+    const Config reloaded = repository.load();
+    QVERIFY(reloaded.ui().udpRelayNoticeShown);
+    // The pending-update marker is machine-local state too: it round-trips through the
+    // state file and never appears in the primary config.
+    QCOMPARE(reloaded.ui().pendingAppUpdateVersion, QStringLiteral("v9.9.9"));
+    QCOMPARE(reloaded.ui().pendingAppUpdateStartedAtMs, qint64{1765684800000});
+    QVERIFY(!QJsonDocument(readJsonFile(makeConfigPath(tempDir)))
+                 .toJson()
+                 .contains("pendingAppUpdateVersion"));
+
+    // Unspent writes no key at all, so a profile that never saw the failure keeps a state file
+    // without this field and reads back false.
+    Config cleared = reloaded;
+    cleared.ui().udpRelayNoticeShown = false;
+    cleared.ui().pendingAppUpdateVersion.clear();
+    cleared.ui().pendingAppUpdateStartedAtMs = 0;
+    QVERIFY(repository.save(cleared));
+    QVERIFY(!readJsonFile(makeStatePath(tempDir))
+                 .value(QStringLiteral("ui"))
+                 .toObject()
+                 .contains(QStringLiteral("udpRelayNoticeShown")));
+    QVERIFY(!repository.load().ui().udpRelayNoticeShown);
+    QVERIFY(repository.load().ui().pendingAppUpdateVersion.isEmpty());
+    QCOMPARE(repository.load().ui().pendingAppUpdateStartedAtMs, qint64{0});
 }
 
 void JsonConfigRepositoryTests::locationStateRoundTripsThroughTheStateFile()
@@ -903,7 +1467,7 @@ void JsonConfigRepositoryTests::saveWritesCanonicalSongBirdStructure()
     config.dns().domainStrategyForFreedom = QStringLiteral("UseIPv4");
     config.dns().domainStrategyForProxy = QStringLiteral("UseIPv6");
     config.dns().dnsHosts = QStringLiteral("example.com 127.0.0.1");
-    config.dns().defaultAllowInsecure = false;
+    config.dns().defaultAllowInsecure = true;
     config.ignoreGeoUpdateCore = true;
     config.systemProxyAdvancedProtocol = QStringLiteral("socks");
     config.checkPreReleaseUpdate = true;
@@ -930,8 +1494,11 @@ void JsonConfigRepositoryTests::saveWritesCanonicalSongBirdStructure()
     config.tun().tunModeItem.mtu = 1500;
     config.tun().tunModeItem.enableIPv6Address = true;
     config.tun().tunModeItem.icmpRouting = QStringLiteral("direct");
-    config.tun().tunModeItem.udpRouting = QStringLiteral("rule");
+    config.tun().tunModeItem.udpRouting = QStringLiteral("direct");
     config.tun().tunModeItem.enableLegacyProtect = true;
+    config.tun().tunModeItem.routeExcludeAddress = QStringList{
+        QStringLiteral("192.168.0.0/16"),
+        QStringLiteral("not-a-cidr")};
     config.collection().servers = {makeServer()};
     config.collection().servers[0].testResult = QStringLiteral("123 ms");
     config.collection().subscriptions = {makeSubscription()};
@@ -945,7 +1512,7 @@ void JsonConfigRepositoryTests::saveWritesCanonicalSongBirdStructure()
     const QJsonObject savedState = readJsonFile(makeStatePath(tempDir));
     QVERIFY(!savedRoot.isEmpty());
     QVERIFY(!savedState.isEmpty());
-    QCOMPARE(savedRoot.value(QStringLiteral("schemaVersion")).toInt(), 7);
+    QCOMPARE(savedRoot.value(QStringLiteral("schemaVersion")).toInt(), 8);
     QVERIFY(savedRoot.contains(QStringLiteral("defaults")));
     QVERIFY(savedRoot.contains(QStringLiteral("ui")));
     QVERIFY(savedRoot.contains(QStringLiteral("tunModeItem")));
@@ -975,11 +1542,11 @@ void JsonConfigRepositoryTests::saveWritesCanonicalSongBirdStructure()
     QVERIFY(!savedRoot.contains(QStringLiteral("hosts")));
     QVERIFY(!savedRoot.contains(QStringLiteral("defAllowInsecure")));
     // The inverse of the default, and the only value that is written at all: turning the setting
-    // off is a deliberate act, so it has to survive a round trip, while leaving it on writes
+    // on is a deliberate act, so it has to survive a round trip, while leaving it off writes
     // nothing and is what an absent key now means. `contains` matters here -- reading a missing
-    // key as false would make this pass on a repository that had simply dropped the field.
+    // key as true would make this pass on a repository that had simply dropped the field.
     QVERIFY(savedRoot.contains(QStringLiteral("defaultAllowInsecure")));
-    QCOMPARE(savedRoot.value(QStringLiteral("defaultAllowInsecure")).toBool(), false);
+    QCOMPARE(savedRoot.value(QStringLiteral("defaultAllowInsecure")).toBool(), true);
     QVERIFY(!savedRoot.contains(QStringLiteral("domainStrategy4Singbox")));
     QVERIFY(!savedRoot.contains(QStringLiteral("languageCode")));
 
@@ -1005,7 +1572,11 @@ void JsonConfigRepositoryTests::saveWritesCanonicalSongBirdStructure()
     QCOMPARE(savedDefaults.value(QStringLiteral("ieProxyExceptions")).toString(), QStringLiteral("localhost;127.*"));
 
     const QJsonObject savedTunModeItem = savedRoot.value(QStringLiteral("tunModeItem")).toObject();
-    QCOMPARE(savedTunModeItem.value(QStringLiteral("udpRouting")).toString(), QStringLiteral("rule"));
+    // "direct" is the one value the writer still emits: "rule" is the default and writes no key.
+    QCOMPARE(savedTunModeItem.value(QStringLiteral("udpRouting")).toString(), QStringLiteral("direct"));
+    // Only valid CIDRs are persisted; an empty list writes no key at all.
+    QCOMPARE(savedTunModeItem.value(QStringLiteral("routeExcludeAddress")).toArray(),
+             QJsonArray{QStringLiteral("192.168.0.0/16")});
 
     const QJsonObject savedServer = savedRoot.value(QStringLiteral("servers")).toArray().at(0).toObject();
     QCOMPARE(savedServer.value(QStringLiteral("configType")).toInt(), static_cast<int>(ConfigType::Trojan));
@@ -1033,6 +1604,7 @@ void JsonConfigRepositoryTests::saveWritesCanonicalSongBirdStructure()
     const Config reloaded = repository.load();
     QVERIFY(reloaded.routeOnly);
     QCOMPARE(reloaded.ui().mainSelectedSubId, QStringLiteral("sub-1"));
+    QCOMPARE(reloaded.tun().tunModeItem.routeExcludeAddress, QStringList{QStringLiteral("192.168.0.0/16")});
     QVERIFY(reloaded.ui().coreSetupPromptShown);
     QCOMPARE(reloaded.collection().servers.size(), 1);
     QCOMPARE(reloaded.collection().servers.constFirst().subId, QStringLiteral("sub-1"));
@@ -1046,7 +1618,7 @@ void JsonConfigRepositoryTests::saveSkipsRewritingFilesWhoseContentDidNotChange(
 
     const QString configPath = makeConfigPath(tempDir);
     const QString statePath = makeStatePath(tempDir);
-    JsonConfigRepository repository(configPath);
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
 
     Config config;
     config.collection().servers = {makeServer()};
@@ -1111,7 +1683,7 @@ void JsonConfigRepositoryTests::saveReplacesExistingRootInsteadOfMerging()
     legacyRoot.insert(QStringLiteral("uiItem"), QJsonObject{{QStringLiteral("mainProxyEnabled"), true}});
     QVERIFY(writeJsonFile(configPath, legacyRoot));
 
-    JsonConfigRepository repository(configPath);
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
     Config config;
     config.ui().languageCode = QStringLiteral("en-US");
     config.ui().mainProxyEnabled = true;
@@ -1139,7 +1711,7 @@ void JsonConfigRepositoryTests::saveReportsPrimaryConfigWriteFailure()
     // same failure a read-only or locked target produces.
     QVERIFY(QDir().mkpath(configPath));
 
-    JsonConfigRepository repository(configPath);
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
     Config config;
     config.ui().languageCode = QStringLiteral("en-US");
 
@@ -1590,7 +2162,7 @@ void JsonConfigRepositoryTests::textImportFailureNamesTheProtocolsItCouldNotUse(
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
 
-    JsonConfigRepository repository(makeConfigPath(tempDir));
+    JsonConfigRepository repository(makeConfigPath(tempDir), makeRuntimeStateDirectory(tempDir));
     SubscriptionService subscriptionService(repository);
     QNetworkAccessManager networkAccessManager;
     SubscriptionUpdateService updateService(repository, subscriptionService, networkAccessManager);
@@ -1663,7 +2235,7 @@ void JsonConfigRepositoryTests::subscriptionFetchFailureNamesTheProtocolsItCould
         }
     });
 
-    JsonConfigRepository repository(makeConfigPath(tempDir));
+    JsonConfigRepository repository(makeConfigPath(tempDir), makeRuntimeStateDirectory(tempDir));
     SubscriptionService subscriptionService(repository);
     QNetworkAccessManager networkAccessManager;
     SubscriptionUpdateService updateService(repository, subscriptionService, networkAccessManager);

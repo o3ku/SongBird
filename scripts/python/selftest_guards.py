@@ -121,6 +121,36 @@ def _palette_is_exempt(tree: Path) -> None:
     )
 
 
+def _mirror_leak(tree: Path) -> None:
+    # An unallowlisted mirror host in a download URL: ghproxy.org is not one of the three
+    # intentional mirrors, so the allowlist guard must fail the tree.
+    (tree / "common/SelftestMirrorLeak.cpp").write_text(
+        'const char* kSelftestMirror = "https://ghproxy.org/https://github.com/example.invalid/x.zip";\n',
+        encoding="utf-8",
+    )
+
+
+def _allowlisted_mirror_is_exempt(tree: Path) -> None:
+    # The three intentional mirrors are ON the allowlist: a tree that only routes a
+    # download through ghfast.top must still pass. A guard that rejects every mirror
+    # host cannot satisfy it.
+    (tree / "common/SelftestMirrorLeak.cpp").write_text(
+        'const char* kSelftestMirror = "https://ghfast.top/https://github.com/example.invalid/x.zip";\n',
+        encoding="utf-8",
+    )
+
+
+def _mirror_in_comment_is_exempt(tree: Path) -> None:
+    # This case asserts the OPPOSITE direction: a host named in a comment is history being
+    # explained, not a download being routed, so a tree where only comments name one must
+    # still pass. A guard that scans raw text cannot satisfy it.
+    target = tree / "common/GitHubMirrorHelper.h"
+    target.write_text(
+        target.read_text(encoding="utf-8") + "\n// ghfast.top used to be a mirror prefix here.\n",
+        encoding="utf-8",
+    )
+
+
 def _bare_sink_literal(tree: Path) -> None:
     (tree / "services/SelftestLocalizationLeak.cpp").write_text(
         "OperationResult f() {\n    return OperationResult::fail(QStringLiteral(\"the update failed \"\n"
@@ -179,6 +209,25 @@ def _plausible_version_fallback(tree: Path) -> None:
     target.write_text(updated, encoding="utf-8")
 
 
+def _macos_framework_link_removed(tree: Path) -> None:
+    # The shape that broke both macOS architectures after PR #6: the sources still use
+    # CoreFoundation, but the link is gone.
+    import re
+
+    path = tree / "src/CMakeLists.txt"
+    text = path.read_text(encoding="utf-8")
+    updated = re.sub(
+        r'\s*target_link_libraries\(songbird_shared_objs PUBLIC "-framework CoreFoundation"\)\n',
+        "\n",
+        text,
+    )
+    if updated == text:
+        raise AssertionError(
+            "selftest fixture is stale: no CoreFoundation link matched in src/CMakeLists.txt"
+        )
+    path.write_text(updated, encoding="utf-8")
+
+
 def _missing_readme_image(tree: Path) -> None:
     (tree / "README.md").write_text("# Title\n\n![shot](docs/screenshots/missing.png)\n", encoding="utf-8")
 
@@ -208,12 +257,15 @@ SOURCE_TREE_CASES = [
     ("async-owners: a worker thread lambda capturing this with no guard", "check_async_owners.py", _async_leak),
     ("async-owners: an invokeMethod continuation posted elsewhere while capturing this", "check_async_owners.py", _invoke_leak),
     ("hardcoded-colors: a hex colour in a stylesheet literal outside the palette", "check_hardcoded_colors.py", _color_leak),
+    ("mirror-allowlist: an unallowlisted mirror host in a download URL", "check_mirror_allowlist.py", _mirror_leak),
 ]
 
 # Cases whose expected result is GREEN: they pin an exemption, so a guard that rejects
 # everything cannot pass the suite.
 GREEN_SOURCE_TREE_CASES = [
     ("hardcoded-colors: a palette file is allowed to name colours", "check_hardcoded_colors.py", _palette_is_exempt),
+    ("mirror-allowlist: an allowlisted mirror host in a download URL is allowed", "check_mirror_allowlist.py", _allowlisted_mirror_is_exempt),
+    ("mirror-allowlist: a mirror host named in a comment is allowed", "check_mirror_allowlist.py", _mirror_in_comment_is_exempt),
 ]
 
 LOCALIZATION_CASES = [
@@ -229,6 +281,10 @@ VERSION_CASES = [
     ("version-consistency: a display version that does not compose from project(VERSION) is rejected", _display_version_not_composed, []),
     ("version-consistency: a release tag that disagrees with project(VERSION) is rejected", lambda tree: None, ["--tag", "v999.0.0"]),
     ("version-consistency: a plausible version fallback in main.cpp is rejected", _plausible_version_fallback, []),
+]
+
+MACOS_CASES = [
+    ("macos-frameworks: a CoreFoundation link removed from src/CMakeLists.txt is rejected", _macos_framework_link_removed),
 ]
 
 README_CASES = [
@@ -274,6 +330,7 @@ def main(argv) -> int:
             "check_appbootstrap_member_order.py",
             "check_async_owners.py",
             "check_hardcoded_colors.py",
+            "check_mirror_allowlist.py",
         ]:
             if run_guard(guard, [str(clean_tree)]) != 0:
                 failures.append(f"{guard}: reported a violation in an unmodified copy of the tree")
@@ -355,6 +412,32 @@ def main(argv) -> int:
             )
         else:
             print("  green on the clean tree: check_version_consistency.py")
+
+        # --- macos-frameworks: operates on the build files, not on src/ --------------
+        for index, (name, mutation) in enumerate(MACOS_CASES):
+            tree = temp_root_path / f"mac{index}"
+            tree.mkdir()
+            shutil.copy(REPO_ROOT / "CMakeLists.txt", tree / "CMakeLists.txt")
+            shutil.copytree(REPO_ROOT / "src", tree / "src")
+            (tree / "scripts").mkdir()
+            mutation(tree)
+            exit_code = run_guard("check_macos_frameworks.py", ["--repo-root", str(tree)])
+            if exit_code == 0:
+                failures.append(f"{name}: the guard still reported success on a tree that violates it")
+            else:
+                print(f"  red as expected: {name}")
+
+        clean_macos_tree = temp_root_path / "mac-clean"
+        clean_macos_tree.mkdir()
+        shutil.copy(REPO_ROOT / "CMakeLists.txt", clean_macos_tree / "CMakeLists.txt")
+        shutil.copytree(REPO_ROOT / "src", clean_macos_tree / "src")
+        (clean_macos_tree / "scripts").mkdir()
+        if run_guard("check_macos_frameworks.py", ["--repo-root", str(clean_macos_tree)]) != 0:
+            failures.append(
+                "check_macos_frameworks.py: reported a violation in an unmodified copy of the build files"
+            )
+        else:
+            print("  green on the clean tree: check_macos_frameworks.py")
 
         # --- readme-assets: its own scratch tree ------------------------------------
         for index, (name, mutation, readme) in enumerate(README_CASES):

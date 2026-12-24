@@ -5,7 +5,8 @@
 #include <QStandardPaths>
 #include <QString>
 
-// The application's on-disk layout: installation, per-user data and runtime state.
+// The application's on-disk layout: installation, per-user data and the
+// machine-local runtime state.
 //
 // Everything the application derives from its own location or the platform's data
 // directories resolves through here. Keeping it in one place means which files move

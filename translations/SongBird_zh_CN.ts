@@ -370,6 +370,10 @@
 <context>
     <name>AppBootstrap</name>
     <message>
+        <source>TUN traffic is down</source>
+        <translation>TUN 流量已中断</translation>
+    </message>
+    <message>
         <source>Auto switch skipped: the current group has no other node.</source>
         <translation>自动切换跳过：当前分组没有其它节点。</translation>
     </message>
@@ -400,6 +404,48 @@
     <message>
         <source>Auto switch stopped: every node in the group has failed. Switching resumes after a successful connection.</source>
         <translation>分组内自动切换已停止：组内全部节点均已失败。成功连接后将恢复自动切换。</translation>
+    </message>
+    <message>
+        <source>Stopping core because the active location group is now empty.</source>
+        <translation>活动位置分组已为空，正在停止内核。</translation>
+    </message>
+    <message>
+        <source>The active location group no longer has any server; the single active server will be used.</source>
+        <translation>活动位置分组已无任何服务器，将使用当前单节点。</translation>
+    </message>
+    <message>
+        <source>The active location group target was cleared because it cannot run.</source>
+        <translation>活动位置分组目标无法运行，已清除。</translation>
+    </message>
+    <message>
+        <source>Location Group Unavailable</source>
+        <translation>位置分组不可用</translation>
+    </message>
+    <message>
+        <source>The location group '%1' cannot run as an auto-select group:
+%2
+
+Switch to subscription grouping and connect the current server as a single node?</source>
+        <translation>位置分组“%1”无法作为自动选择分组运行：
+%2
+
+切换到订阅分组并以当前服务器单节点连接？</translation>
+    </message>
+    <message>
+        <source>No server is selected; pick a single server to connect.</source>
+        <translation>未选择服务器；请选择一个服务器单节点连接。</translation>
+    </message>
+    <message>
+        <source>Restored the system proxy settings captured before the previous session.</source>
+        <translation>已恢复上次会话前捕获的系统代理设置。</translation>
+    </message>
+    <message>
+        <source>Removed a leftover system proxy pointing at %1; nothing was listening on that port, so it was turned off.</source>
+        <translation>已移除指向 %1 的残留系统代理；该端口上没有任何程序在监听，因此已将其关闭。</translation>
+    </message>
+    <message>
+        <source>Could not remove the leftover system proxy pointing at %1; the system proxy still points at a port nothing is listening on.</source>
+        <translation>无法移除指向 %1 的残留系统代理；系统代理仍指向一个没有任何程序监听的端口。</translation>
     </message>
     <message>
         <source>Administrator Permission</source>
@@ -438,6 +484,10 @@ Restart SongBird as administrator now to apply the saved TUN setting?</source>
     <message>
         <source>Failed to open the requested link.</source>
         <translation>打开链接失败。</translation>
+    </message>
+    <message>
+        <source>Failed to open the downloaded package.</source>
+        <translation>无法打开已下载的安装包。</translation>
     </message>
     <message>
         <source>Restart Required</source>
@@ -620,6 +670,14 @@ Restart SongBird as administrator now to apply the saved TUN setting?</source>
         <translation>代理正在启动。</translation>
     </message>
     <message>
+        <source>Proxy UI state inconsistent: phase=%1 coreProcessRunning=%2 coreReady=%3 systemProxyApplied=%4 outboundReachable=%5 currentServerLocation="%6" systemProxyMode=%7</source>
+        <translation>代理 UI 状态不一致：phase=%1 coreProcessRunning=%2 coreReady=%3 systemProxyApplied=%4 outboundReachable=%5 currentServerLocation="%6" systemProxyMode=%7</translation>
+    </message>
+    <message>
+        <source>The system proxy was turned off outside the app while the session is running.</source>
+        <translation>系统代理在会话运行期间被应用外关闭。</translation>
+    </message>
+    <message>
         <source>%1 is already running. Please wait for it to finish.</source>
         <translation>%1 正在进行，请等待其完成。</translation>
     </message>
@@ -644,8 +702,24 @@ Restart SongBird now and apply the update automatically?</source>
         <translation>启动更新脚本失败。</translation>
     </message>
     <message>
+        <source>Could not record the pending update; if the install fails, the next start may not report it.</source>
+        <translation>无法记录待完成的更新；如果安装失败，下次启动可能不会报告。</translation>
+    </message>
+    <message>
         <source>Update Failed</source>
         <translation>更新失败</translation>
+    </message>
+    <message>
+        <source>Automatic update check failed: %1</source>
+        <translation>自动检查更新失败：%1</translation>
+    </message>
+    <message>
+        <source>The update to SongBird %1 failed: %2</source>
+        <translation>更新到 SongBird %1 失败：%2</translation>
+    </message>
+    <message>
+        <source>The update to SongBird %1 did not complete. See updates/update-songbird.log for details.</source>
+        <translation>更新到 SongBird %1 未完成。详情见 updates/update-songbird.log。</translation>
     </message>
     <message>
         <source>Check for Updates</source>
@@ -710,6 +784,14 @@ Restart SongBird and use the downloaded package to update to the new version.</s
         <translation>已下载包：%1</translation>
     </message>
     <message>
+        <source>Downloaded package: %1
+
+Open the package now? It will mount in Finder — drag SongBird to Applications to update, then relaunch SongBird.</source>
+        <translation>已下载安装包：%1
+
+现在打开安装包吗？它会在 Finder 中挂载——将 SongBird 拖到“应用程序”中完成更新，然后重新启动 SongBird。</translation>
+    </message>
+    <message>
         <source>Testing %1 (%2/%3)</source>
         <translation>正在测试 %1（%2/%3）</translation>
     </message>
@@ -762,6 +844,22 @@ Restart SongBird and use the downloaded package to update to the new version.</s
         <translation>切换默认服务器后正在重启核心。</translation>
     </message>
     <message>
+        <source>Reloading core after switching the location group.</source>
+        <translation>切换位置分组后重新加载核心。</translation>
+    </message>
+    <message>
+        <source>The proxy is starting; the selection will be applied once it finishes.</source>
+        <translation>代理正在启动；所选目标将在启动完成后应用。</translation>
+    </message>
+    <message>
+        <source>Location group &apos;%1&apos; set as the activation target.</source>
+        <translation>位置分组“%1”已设为激活目标。</translation>
+    </message>
+    <message>
+        <source>%1 group, %2 node(s)</source>
+        <translation>%1 分组，%2 个节点</translation>
+    </message>
+    <message>
         <source>Reloading core after removing the active server.</source>
         <translation>移除当前服务器后正在重启核心。</translation>
     </message>
@@ -772,6 +870,10 @@ Restart SongBird and use the downloaded package to update to the new version.</s
     <message>
         <source>Reloading core after editing the active server.</source>
         <translation>编辑当前服务器后正在重启核心。</translation>
+    </message>
+    <message>
+        <source>Reloading core after editing a member of the active location group.</source>
+        <translation>编辑活动位置分组成员后正在重启核心。</translation>
     </message>
     <message>
         <source>Reloading core after updating subscriptions.</source>
@@ -906,6 +1008,10 @@ Restart SongBird and use the downloaded package to update to the new version.</s
         <translation>由于已清除系统代理，正在停止活动核心。</translation>
     </message>
     <message>
+        <source>System proxy was turned off outside the app while the session is running. Traffic is no longer going through the proxy. Stop the session, then start it again to restore the proxy.</source>
+        <translation>系统代理在会话运行期间被应用外关闭，流量已不再经过代理。请先停止会话，再重新启动以恢复代理。</translation>
+    </message>
+    <message>
         <source>System proxy mode set to %1.</source>
         <translation>系统代理模式已设置为 %1。</translation>
     </message>
@@ -976,6 +1082,18 @@ Restart SongBird and use the downloaded package to update to the new version.</s
     <message>
         <source>No core executable was installed. Use Settings &gt; Core to download one later.</source>
         <translation>尚未安装内核可执行文件。可稍后通过「设置 &gt; 内核」下载。</translation>
+    </message>
+    <message>
+        <source>Starting the check...</source>
+        <translation>正在开始检查……</translation>
+    </message>
+    <message>
+        <source>Cancelling the subscription update to start the proxy.</source>
+        <translation>正在取消订阅更新以启动代理。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled.</source>
+        <translation>订阅导入已取消。</translation>
     </message>
 </context>
 <context>
@@ -1087,12 +1205,56 @@ Restart SongBird and use the downloaded package to update to the new version.</s
         <source>SongBird update downloaded: %1</source>
         <translation>SongBird 更新已下载：%1</translation>
     </message>
+    <message>
+        <source>SHA-256 checksum mismatch for SongBird %1: the downloaded update does not match the published checksum (expected %2, got %3). The update was not saved.</source>
+        <translation>SongBird %1 的 SHA-256 校验和不匹配：下载的更新与已发布的校验和不一致（应为 %2，实际为 %3）。更新未保存。</translation>
+    </message>
+    <message>
+        <source>No SHA-256 checksum is available for SongBird %1, so the downloaded update cannot be verified. The update was not saved; download it manually from the releases page if this persists.</source>
+        <translation>没有可用的 SongBird %1 的 SHA-256 校验和，因此无法验证下载的更新。更新未保存；如果问题持续，请从发布页面手动下载。</translation>
+    </message>
+    <message>
+        <source>Warning: GitHub was unreachable, so this update was verified against a checksum from a download mirror only. A mirror can serve any bytes it chooses, so install it only if you trust the mirror that served it.</source>
+        <translation>警告：无法访问 GitHub，因此本次更新仅通过下载镜像提供的校验和进行了验证。镜像可以提供任意内容，只有在你信任提供该文件的镜像时才安装。</translation>
+    </message>
 </context>
 <context>
     <name>ClientConfigWriter</name>
     <message>
         <source>%1 cannot generate a runtime config for %2 servers.</source>
         <translation>%1 无法为 %2 服务器生成运行时配置。</translation>
+    </message>
+    <message>
+        <source>Cannot generate a runtime config for server %2 (%1).</source>
+        <translation>无法为服务器 %2（%1）生成运行时配置。</translation>
+    </message>
+    <message>
+        <source>%1 cannot generate a runtime config for server %3 (%2).</source>
+        <translation>%1 无法为服务器 %3（%2）生成运行时配置。</translation>
+    </message>
+    <message>
+        <source>Cannot generate a group config without members.</source>
+        <translation>没有成员，无法生成分组配置。</translation>
+    </message>
+    <message>
+        <source>No member of the group can run on %1.</source>
+        <translation>分组中没有任何成员能在 %1 上运行。</translation>
+    </message>
+    <message>
+        <source>No member of the group can run on a core with a native auto-select group.</source>
+        <translation>分组中没有任何成员能在具备原生自动选择组的核心上运行。</translation>
+    </message>
+    <message>
+        <source>No member of the group can run on a core with a native auto-select group (%1).</source>
+        <translation>分组中没有任何成员能在具备原生自动选择组的核心上运行（%1）。</translation>
+    </message>
+    <message>
+        <source>%1 cannot generate an auto-select group for these servers.</source>
+        <translation>%1 无法为这些服务器生成自动选择分组。</translation>
+    </message>
+    <message>
+        <source>Skipped %1 member(s) not supported by the core: %2.</source>
+        <translation>已跳过 %1 个核心不支持的成员：%2。</translation>
     </message>
     <message>
         <source>Cannot generate config for an empty server address.</source>
@@ -1731,6 +1893,30 @@ The running core will be stopped before installation if needed.</source>
         <source>The gzip package name is invalid.</source>
         <translation>gzip 包名无效。</translation>
     </message>
+    <message>
+        <source>SHA-256 checksum mismatch for %1 %2 in release %3: the downloaded package does not match the published checksum (expected %4, got %5). The package was not installed.</source>
+        <translation>%3 版本中 %1 %2 的 SHA-256 校验和不匹配：下载的安装包与已发布的校验和不一致（应为 %4，实际为 %5）。安装包未安装。</translation>
+    </message>
+    <message>
+        <source>Warning: no SHA-256 checksum is available for %1 %2, so the downloaded package could not be verified. Installing anyway because no core is installed yet; install a core manually if this is unexpected.</source>
+        <translation>警告：没有可用的 %1 %2 的 SHA-256 校验和，因此无法验证下载的安装包。由于尚未安装核心，将继续安装；如非预期，请手动安装核心。</translation>
+    </message>
+    <message>
+        <source>No SHA-256 checksum is available for %1 %2 in release %3, so the downloaded package cannot be verified. The package was not installed.</source>
+        <translation>%3 版本中没有可用的 %1 %2 的 SHA-256 校验和，因此无法验证下载的安装包。安装包未安装。</translation>
+    </message>
+    <message>
+        <source>Verified the SHA-256 checksum for %1 %2.</source>
+        <translation>已验证 %1 %2 的 SHA-256 校验和。</translation>
+    </message>
+    <message>
+        <source>Warning: GitHub was unreachable, so %1 %2 was verified against a checksum from a download mirror only. A mirror can serve any bytes it chooses, so keep the core only if you trust the mirror that served it.</source>
+        <translation>警告：无法访问 GitHub，因此 %1 %2 仅通过下载镜像提供的校验和进行了验证。镜像可以提供任意内容，只有在你信任提供该文件的镜像时才保留此核心。</translation>
+    </message>
+    <message>
+        <source>Warning: GitHub was unreachable, so this core was verified against a checksum from a download mirror only.</source>
+        <translation>警告：无法访问 GitHub，因此此核心仅通过下载镜像提供的校验和进行了验证。</translation>
+    </message>
 </context>
 <context>
     <name>CustomServerDialog</name>
@@ -2043,6 +2229,38 @@ The running core will be stopped before installation if needed.</source>
         <source>No download source for geo file %1.</source>
         <translation>Geo 文件 %1 没有下载源。</translation>
     </message>
+    <message>
+        <source>Geo file %1 cannot be verified: %2 The file was not saved.</source>
+        <translation>无法验证 Geo 文件 %1：%2 文件未保存。</translation>
+    </message>
+    <message>
+        <source>No repository is known for geo file %1.</source>
+        <translation>未知 Geo 文件 %1 所属的仓库。</translation>
+    </message>
+    <message>
+        <source>No SHA-256 checksum is available for %1 in the latest %2 release.</source>
+        <translation>最新 %2 版本中没有可用的 %1 的 SHA-256 校验和。</translation>
+    </message>
+    <message>
+        <source>SHA-256 checksum mismatch for geo file %1: the downloaded file does not match the checksum published for %2 (expected %3, got %4). The file was not saved.</source>
+        <translation>Geo 文件 %1 的 SHA-256 校验和不匹配：下载的文件与为 %2 发布的校验和不一致（应为 %3，实际为 %4）。文件未保存。</translation>
+    </message>
+    <message>
+        <source>Warning: GitHub was unreachable, so %1 was verified against a checksum from a download mirror only. A mirror can serve any bytes it chooses, so keep the file only if you trust the mirror that served it.</source>
+        <translation>警告：无法访问 GitHub，因此 %1 仅通过下载镜像提供的校验和进行了验证。镜像可以提供任意内容，只有在你信任提供该文件的镜像时才保留此文件。</translation>
+    </message>
+    <message>
+        <source>Warning: GitHub was unreachable, so this file was verified against a checksum from a download mirror only.</source>
+        <translation>警告：无法访问 GitHub，因此此文件仅通过下载镜像提供的校验和进行了验证。</translation>
+    </message>
+    <message>
+        <source>Warning: no SHA-256 checksum is published for %1, so the downloaded file could not be verified. Saving it anyway because the release publishes no checksum for this file; keep it only if you trust the source it was downloaded from.</source>
+        <translation>警告：没有为 %1 发布 SHA-256 校验和，因此无法验证下载的文件。仍会保存，因为该版本没有为此文件发布校验和；只有在你信任下载来源时才保留此文件。</translation>
+    </message>
+    <message>
+        <source>Warning: no SHA-256 checksum is published for this file, so it could not be verified.</source>
+        <translation>警告：没有为此文件发布 SHA-256 校验和，因此无法验证。</translation>
+    </message>
 </context>
 <context>
     <name>JsonConfigRepository</name>
@@ -2061,6 +2279,14 @@ The running core will be stopped before installation if needed.</source>
     <message>
         <source>The configuration state file was corrupt and has been set aside: %1. Saved proxy state and test results were not restored.</source>
         <translation>配置状态文件已损坏，已另行保存：%1。已保存的代理状态和测试结果未恢复。</translation>
+    </message>
+    <message>
+        <source>The configuration state file could not be read: %1. The original system proxy settings may not be recoverable.</source>
+        <translation>无法读取配置状态文件：%1。可能无法恢复原来的系统代理设置。</translation>
+    </message>
+    <message>
+        <source>The configuration state file is invalid: %1. The original system proxy settings may not be recoverable.</source>
+        <translation>配置状态文件无效：%1。可能无法恢复原来的系统代理设置。</translation>
     </message>
     <message>
         <source>Configuration file root must be a JSON object: %1</source>
@@ -2087,12 +2313,55 @@ The running core will be stopped before installation if needed.</source>
         <translation>写入%1失败：%2</translation>
     </message>
     <message>
+        <source>No secret store is available on this platform, so proxy credentials are stored in plain text in the configuration file.</source>
+        <translation>此平台没有可用的密钥存储，因此代理凭据以明文保存在配置文件中。</translation>
+    </message>
+    <message>
+        <source>Some stored proxy credentials could not be decrypted and were ignored. Re-enter the credentials for the affected servers or re-import them.</source>
+        <translation>部分已保存的代理凭据无法解密，已忽略。请重新输入受影响服务器的凭据，或重新导入这些服务器。</translation>
+    </message>
+    <message>
+        <source>Some proxy credentials could not be encrypted and are stored in plain text in the configuration file.</source>
+        <translation>部分代理凭据无法加密，以明文保存在配置文件中。</translation>
+    </message>
+    <message>
+        <source>Stored proxy credentials could not be re-saved encrypted; they remain in plain text in the configuration file.</source>
+        <translation>已保存的代理凭据无法重新加密保存，仍以明文保存在配置文件中。</translation>
+    </message>
+    <message>
+        <source>Configuration file was corrupt; restored from backup %1.</source>
+        <translation>配置文件已损坏，已从备份 %1 恢复。</translation>
+    </message>
+    <message>
+        <source>Configuration file was corrupt; restored from backup %1. The corrupt file was preserved as %2.</source>
+        <translation>配置文件已损坏，已从备份 %1 恢复。损坏的文件已保留为 %2。</translation>
+    </message>
+    <message>
+        <source>Configuration file was written by a newer version of SongBird (schema version %1); it will not be overwritten.</source>
+        <translation>配置文件由更新版本的 SongBird 写入（架构版本 %1），不会被覆盖。</translation>
+    </message>
+    <message>
+        <source>Refusing to save the configuration file because it was written by a newer version of SongBird (schema version %1).</source>
+        <translation>拒绝保存配置文件，因为它由更新版本的 SongBird 写入（架构版本 %1）。</translation>
+    </message>
+    <message>
         <source>configuration file</source>
         <translation>配置文件</translation>
     </message>
     <message>
         <source>configuration state file</source>
         <translation>配置状态文件</translation>
+    </message>
+</context>
+<context>
+    <name>LocationGroupLaunch</name>
+    <message>
+        <source>Favorite</source>
+        <translation>收藏</translation>
+    </message>
+    <message>
+        <source>Other</source>
+        <translation>其它</translation>
     </message>
 </context>
 <context>
@@ -2302,6 +2571,10 @@ The running core will be stopped before installation if needed.</source>
         <translation>设为当前并开启 TUN</translation>
     </message>
     <message>
+        <source>Connect as Single Server</source>
+        <translation>以单节点连接</translation>
+    </message>
+    <message>
         <source>Test</source>
         <translation>测试</translation>
     </message>
@@ -2381,6 +2654,34 @@ The running core will be stopped before installation if needed.</source>
         <source>Exported %1 server(s).</source>
         <translation>已导出 %1 个节点。</translation>
     </message>
+    <message>
+        <source>Network Check</source>
+        <translation>网络检查</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Cancel the current task</source>
+        <translation>取消当前任务</translation>
+    </message>
+    <message>
+        <source>Unavailable while another background task is running.</source>
+        <translation>另一个后台任务运行期间不可用。</translation>
+    </message>
+    <message>
+        <source>Unavailable while %1 is running.</source>
+        <translation>%1 运行期间不可用。</translation>
+    </message>
+    <message>
+        <source>Unavailable while the proxy is starting.</source>
+        <translation>代理启动期间不可用。</translation>
+    </message>
+    <message>
+        <source>Unavailable while the proxy state is inconsistent.</source>
+        <translation>代理状态不一致期间不可用。</translation>
+    </message>
 </context>
 <context>
     <name>MihomoCoreBackend</name>
@@ -2391,6 +2692,10 @@ The running core will be stopped before installation if needed.</source>
     <message>
         <source>Mihomo config generation does not support tcp headerType %1 yet.</source>
         <translation>Mihomo 配置生成尚不支持 tcp headerType %1。</translation>
+    </message>
+    <message>
+        <source>Server %1 (%2) is not supported by the Mihomo generator.</source>
+        <translation>服务器 %1（%2）不受 Mihomo 生成器支持。</translation>
     </message>
     <message>
         <source>The selected server type is not supported by the current Mihomo generator.</source>
@@ -2461,8 +2766,92 @@ The running core will be stopped before installation if needed.</source>
         <translation>Core 配置验证通过。</translation>
     </message>
     <message>
+        <source>Auxiliary core stopped; TUN traffic is down. Restarting it automatically...</source>
+        <translation>辅助核心已停止，TUN 流量已中断。正在自动重启…</translation>
+    </message>
+    <message>
+        <source>The auxiliary core cannot be restarted automatically: its launch configuration is no longer available.</source>
+        <translation>无法自动重启辅助核心：其启动配置已不可用。</translation>
+    </message>
+    <message>
+        <source>TUN adapter cleanup failed before the auxiliary core could restart.</source>
+        <translation>辅助核心重启前的 TUN 适配器清理失败。</translation>
+    </message>
+    <message>
+        <source>The auxiliary core failed to restart: %1</source>
+        <translation>辅助核心重启失败：%1</translation>
+    </message>
+    <message>
+        <source>Auxiliary core restarted; TUN traffic is back.</source>
+        <translation>辅助核心已重启，TUN 流量已恢复。</translation>
+    </message>
+    <message>
+        <source>Auxiliary core stopped and could not be restarted automatically; TUN traffic is down. Restart the proxy or check the node.</source>
+        <translation>辅助核心已停止且无法自动重启，TUN 流量已中断。请重启代理或检查节点。</translation>
+    </message>
+    <message>
+        <source>Startup checklist clear skipped: a newer activation superseded it.</source>
+        <translation>跳过清除启动清单：已被更新的启动取代。</translation>
+    </message>
+    <message>
+        <source>Startup checklist clear skipped: the session is no longer proxying.</source>
+        <translation>跳过清除启动清单：会话已不在代理状态。</translation>
+    </message>
+    <message>
+        <source>Left the proxying phase for %1.</source>
+        <translation>已离开代理阶段，进入 %1。</translation>
+    </message>
+    <message>
+        <source>TUN adapter cleanup started.</source>
+        <translation>TUN 适配器清理已开始。</translation>
+    </message>
+    <message>
+        <source>TUN adapter cleanup finished in %1 ms (success=%2).</source>
+        <translation>TUN 适配器清理完成，耗时 %1 ms（success=%2）。</translation>
+    </message>
+    <message>
+        <source>Outbound location result discarded: %1.</source>
+        <translation>出口位置结果已丢弃：%1。</translation>
+    </message>
+    <message>
+        <source>the session is shutting down</source>
+        <translation>会话正在关闭</translation>
+    </message>
+    <message>
+        <source>the session is no longer proxying</source>
+        <translation>会话已不在代理状态</translation>
+    </message>
+    <message>
+        <source>the core is no longer running</source>
+        <translation>核心已停止运行</translation>
+    </message>
+    <message>
+        <source>the core was restarted</source>
+        <translation>核心已重启</translation>
+    </message>
+    <message>
+        <source>the active server changed</source>
+        <translation>当前节点已变更</translation>
+    </message>
+    <message>
+        <source>the session changed while reporting the location</source>
+        <translation>报告位置期间会话已变更</translation>
+    </message>
+    <message>
+        <source>Outbound location detected: %1</source>
+        <translation>已检测到出口位置：%1</translation>
+    </message>
+    <message>
         <source>Outbound check skipped</source>
         <translation>已跳过出站检查</translation>
+    </message>
+    <message>
+        <source>Location group &apos;%1&apos; has no server this core can embed in an auto-select group.</source>
+        <translation>位置分组“%1”没有任何可嵌入自动选择分组的服务器。</translation>
+    </message>
+    <message>
+        <source>%1 group (%2 nodes, auto-select)</source>
+        <translation>%1 分组（%2 个节点，自动选择）</translation>
     </message>
     <message>
         <source>Outbound check passed</source>
@@ -2515,6 +2904,14 @@ The running core will be stopped before installation if needed.</source>
     <message>
         <source>Activating %1 | %2</source>
         <translation>正在激活 %1 | %2</translation>
+    </message>
+    <message>
+        <source>Location group &apos;%1&apos; has %2 server(s); the auto-select group is capped at %3.</source>
+        <translation>位置分组“%1”共 %2 个服务器；自动选择组上限为 %3。</translation>
+    </message>
+    <message>
+        <source>Could not reserve a local port for the group status API; the member in use will not be shown.</source>
+        <translation>无法为分组状态 API 保留本地端口；将不显示当前使用的成员。</translation>
     </message>
     <message>
         <source>Environment cleanup</source>
@@ -2613,8 +3010,8 @@ The running core will be stopped before installation if needed.</source>
         <translation>TUN 兼容模式需要 %1，但未找到兼容的 %1 可执行文件。</translation>
     </message>
     <message>
-        <source>Validating TUN compatibility relay.</source>
-        <translation>正在校验 TUN 兼容中继。</translation>
+        <source>Runtime config written. The core checks it as it starts.</source>
+        <translation>运行时配置已生成，核心启动时会自行校验。</translation>
     </message>
     <message>
         <source>Starting TUN compatibility relay core.</source>
@@ -2861,6 +3258,14 @@ Switch this protocol to %3?</source>
         <translation>辅助核心退出（代码=%1）。</translation>
     </message>
     <message>
+        <source>Warning: the auxiliary core (sing-box) has stopped, so TUN traffic is down. Its automatic restart cannot run while the main core is still running; restart the proxy to bring it back.</source>
+        <translation>警告：辅助核心（sing-box）已停止，因此 TUN 流量已中断。主核心仍在运行时无法执行自动重启；请重启代理以恢复辅助核心。</translation>
+    </message>
+    <message>
+        <source>Auxiliary core stopped; TUN traffic is down.</source>
+        <translation>辅助核心已停止；TUN 流量已中断。</translation>
+    </message>
+    <message>
         <source>%1 Auto-restart disabled after %2 consecutive failures.</source>
         <translation>%1 连续失败 %2 次后已禁用自动重启。</translation>
     </message>
@@ -2883,6 +3288,26 @@ Switch this protocol to %3?</source>
     <message>
         <source>Node reachable again; clearing the availability warning.</source>
         <translation>节点已恢复，清除可用性警告。</translation>
+    </message>
+    <message>
+        <source>SOCKS inbound</source>
+        <translation>SOCKS 入站</translation>
+    </message>
+    <message>
+        <source>HTTP inbound</source>
+        <translation>HTTP 入站</translation>
+    </message>
+    <message>
+        <source>location probe</source>
+        <translation>位置探测</translation>
+    </message>
+    <message>
+        <source>Local port %1 (%2) is already in use by another program. Change the local port in Settings or stop the program using it, then try again.</source>
+        <translation>本地端口 %1（%2）已被其他程序占用。请在设置中更改本地端口，或停止占用该端口的程序，然后重试。</translation>
+    </message>
+    <message>
+        <source>Validating TUN compatibility relay.</source>
+        <translation>正在校验 TUN 兼容中继。</translation>
     </message>
 </context>
 <context>
@@ -2952,6 +3377,10 @@ Switch this protocol to %3?</source>
         <translation>代理开</translation>
     </message>
     <message>
+        <source>Proxy ON (exit unverified)</source>
+        <translation>代理开（出口未验证）</translation>
+    </message>
+    <message>
         <source>Proxy OFF</source>
         <translation>代理关</translation>
     </message>
@@ -2982,6 +3411,22 @@ Switch this protocol to %3?</source>
     <message>
         <source>Proxy state is inconsistent. Check logs.</source>
         <translation>代理状态不一致。请检查日志。</translation>
+    </message>
+    <message>
+        <source>System proxy is off while the core is running. Stop the session, then start it again to restore the proxy.</source>
+        <translation>系统代理已关闭，但核心仍在运行。请先停止会话，再重新启动以恢复代理。</translation>
+    </message>
+    <message>
+        <source>Outbound is unreachable. Check the server and network, then stop and restart the session.</source>
+        <translation>出站连接不可达。请检查服务器和网络，然后停止并重新启动会话。</translation>
+    </message>
+    <message>
+        <source>Core is not running. Stop the session, then start it again.</source>
+        <translation>核心未运行。请先停止会话，再重新启动。</translation>
+    </message>
+    <message>
+        <source>Core is running but not ready yet. If it stays like this, stop the session and check the logs.</source>
+        <translation>核心正在运行但尚未就绪。如果长时间保持此状态，请停止会话并检查日志。</translation>
     </message>
     <message>
         <source>Stop the running core and clear system proxy.</source>
@@ -3098,6 +3543,10 @@ Switch this protocol to %3?</source>
     <message>
         <source>Copy Subscription Url</source>
         <translation>复制订阅 URL</translation>
+    </message>
+    <message>
+        <source>Connect as Auto-Select Group</source>
+        <translation>作为自动选择分组连接</translation>
     </message>
     <message>
         <source>Test servers</source>
@@ -3551,6 +4000,10 @@ Switch this protocol to %3?</source>
         <source>Failed to save the configuration file.</source>
         <translation>保存配置文件失败。</translation>
     </message>
+    <message>
+        <source>Failed to save the configuration state file.</source>
+        <translation>保存配置状态文件失败。</translation>
+    </message>
 </context>
 <context>
     <name>ServerTableModel</name>
@@ -3592,6 +4045,12 @@ Switch this protocol to %3?</source>
     <message>
         <source>Auto Switch in Group on Failure</source>
         <translation>失败时在分组内自动切换</translation>
+    </message>
+    <message>
+        <source>In-group switching is handled by the auto-select group while it runs.
+This setting still controls the fallback when the whole group fails.</source>
+        <translation>组内切换由运行中的自动选择组负责。
+本设置仍控制整组失败后的回退。</translation>
     </message>
 </context>
 <context>
@@ -3661,8 +4120,8 @@ Switch this protocol to %3?</source>
 <context>
     <name>SingBoxCoreBackend</name>
     <message>
-        <source>The selected server type is not supported by the current sing-box generator.</source>
-        <translation>当前 sing-box 生成器不支持所选的服务器类型。</translation>
+        <source>Server %1 (%2) is not supported by the sing-box generator.</source>
+        <translation>服务器 %1（%2）不受 sing-box 生成器支持。</translation>
     </message>
     <message>
         <source>sing-box config generation does not support network %1 yet.</source>
@@ -3671,6 +4130,10 @@ Switch this protocol to %3?</source>
     <message>
         <source>sing-box does not support %1 transport for %2 nodes.</source>
         <translation>sing-box 不支持 %2 节点的 %1 传输方式。</translation>
+    </message>
+    <message>
+        <source>The selected server type is not supported by the current sing-box generator.</source>
+        <translation>当前 sing-box 生成器不支持所选的服务器类型。</translation>
     </message>
 </context>
 <context>
@@ -3765,6 +4228,9 @@ Switch this protocol to %3?</source>
         <source>skipped %1 node(s): %2</source>
         <translation>已跳过 %1 个节点：%2</translation>
     </message>
+</context>
+<context>
+    <name>SubscriptionContentParser</name>
     <message>
         <source>(no type)</source>
         <translation>（无类型）</translation>
@@ -3784,6 +4250,34 @@ Switch this protocol to %3?</source>
     <message>
         <source>(unclosed quoted value) here</source>
         <translation>（引号未闭合）此处</translation>
+    </message>
+    <message>
+        <source>anchor (&amp;name)</source>
+        <translation>锚点（&amp;name）</translation>
+    </message>
+    <message>
+        <source>alias (*name)</source>
+        <translation>别名（*name）</translation>
+    </message>
+    <message>
+        <source>merge key (&lt;&lt;)</source>
+        <translation>合并键（&lt;&lt;）</translation>
+    </message>
+    <message>
+        <source>block scalar (| or &gt;)</source>
+        <translation>块标量（| 或 &gt;）</translation>
+    </message>
+    <message>
+        <source>tag (!name)</source>
+        <translation>标签（!name）</translation>
+    </message>
+    <message>
+        <source>second document (---)</source>
+        <translation>第二个文档（---）</translation>
+    </message>
+    <message>
+        <source>Unsupported YAML feature (%1) on line %2.</source>
+        <translation>不支持的 YAML 特性（%1），位于第 %2 行。</translation>
     </message>
 </context>
 <context>
@@ -3951,6 +4445,14 @@ Switch this protocol to %3?</source>
         <translation>订阅 URL 无效。</translation>
     </message>
     <message>
+        <source>Subscription URL is not allowed: use https, or http only for a loopback host (127.0.0.1, localhost, ::1).</source>
+        <translation>不允许使用该订阅 URL：请使用 https，或仅对回环地址（127.0.0.1、localhost、::1）使用 http。</translation>
+    </message>
+    <message>
+        <source>Subscription response exceeds the 10 MiB limit.</source>
+        <translation>订阅响应超过 10 MiB 限制。</translation>
+    </message>
+    <message>
         <source>Subscription download cancelled.</source>
         <translation>订阅下载已取消。</translation>
     </message>
@@ -4010,6 +4512,62 @@ Switch this protocol to %3?</source>
         <source>No supported share URL or subscription payload was detected.</source>
         <translation>未检测到受支持的分享链接或订阅内容。</translation>
     </message>
+    <message>
+        <source>%1 update cancelled by user.</source>
+        <translation>%1 更新已由用户取消。</translation>
+    </message>
+    <message>
+        <source>%1 update cancelled to start the proxy.</source>
+        <translation>%1 更新已取消，以启动代理。</translation>
+    </message>
+    <message>
+        <source>%1 update cancelled by shutdown.</source>
+        <translation>%1 更新已因退出而取消。</translation>
+    </message>
+    <message>
+        <source>Subscription download cancelled by user.</source>
+        <translation>订阅下载已由用户取消。</translation>
+    </message>
+    <message>
+        <source>Subscription download cancelled to start the proxy.</source>
+        <translation>订阅下载已取消，以启动代理。</translation>
+    </message>
+    <message>
+        <source>Subscription download cancelled by shutdown.</source>
+        <translation>订阅下载已因退出而取消。</translation>
+    </message>
+    <message>
+        <source>Subscription update cancelled by user.</source>
+        <translation>订阅更新已由用户取消。</translation>
+    </message>
+    <message>
+        <source>Subscription update cancelled to start the proxy.</source>
+        <translation>订阅更新已取消，以启动代理。</translation>
+    </message>
+    <message>
+        <source>Subscription update cancelled by shutdown.</source>
+        <translation>订阅更新已因退出而取消。</translation>
+    </message>
+    <message>
+        <source>Subscription update cancelled.</source>
+        <translation>订阅更新已取消。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled by user.</source>
+        <translation>订阅导入已由用户取消。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled to start the proxy.</source>
+        <translation>订阅导入已取消，以启动代理。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled by shutdown.</source>
+        <translation>订阅导入已因退出而取消。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled.</source>
+        <translation>订阅导入已取消。</translation>
+    </message>
 </context>
 <context>
     <name>SubscriptionUpdateTime</name>
@@ -4052,6 +4610,26 @@ Switch this protocol to %3?</source>
         <source>Subscriptions were imported but saving the configuration failed.</source>
         <translation>订阅已导入，但保存配置失败。</translation>
     </message>
+    <message>
+        <source>Imported %1 subscription URL(s).</source>
+        <translation>已导入 %1 个订阅链接。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled by user.</source>
+        <translation>订阅导入已由用户取消。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled to start the proxy.</source>
+        <translation>订阅导入已取消，以启动代理。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled by shutdown.</source>
+        <translation>订阅导入已因退出而取消。</translation>
+    </message>
+    <message>
+        <source>Subscription import cancelled.</source>
+        <translation>订阅导入已取消。</translation>
+    </message>
 </context>
 <context>
     <name>TrayController</name>
@@ -4060,8 +4638,16 @@ Switch this protocol to %3?</source>
         <translation>运行中</translation>
     </message>
     <message>
-        <source>Starting</source>
-        <translation>启动中</translation>
+        <source>Running (exit unverified)</source>
+        <translation>运行中（出口未验证）</translation>
+    </message>
+    <message>
+        <source>Working</source>
+        <translation>处理中</translation>
+    </message>
+    <message>
+        <source>Inconsistent</source>
+        <translation>不一致</translation>
     </message>
     <message>
         <source>Stopped</source>
@@ -4116,6 +4702,18 @@ Switch this protocol to %3?</source>
         <translation>退出</translation>
     </message>
     <message>
+        <source>Start Proxy</source>
+        <translation>启动代理</translation>
+    </message>
+    <message>
+        <source>Stop Proxy</source>
+        <translation>停止代理</translation>
+    </message>
+    <message>
+        <source>Working...</source>
+        <translation>处理中...</translation>
+    </message>
+    <message>
         <source>No servers</source>
         <translation>没有服务器</translation>
     </message>
@@ -4126,6 +4724,29 @@ Switch this protocol to %3?</source>
     <message>
         <source>Routing %1</source>
         <translation>路由 %1</translation>
+    </message>
+    <message>
+        <source>Starting</source>
+        <translation>启动中</translation>
+    </message>
+</context>
+<context>
+    <name>UdpRelayDiagnosisCoordinator</name>
+    <message>
+        <source>UDP relay check</source>
+        <translation>UDP 转发检查</translation>
+    </message>
+    <message>
+        <source>UDP relay check failed after %1 ms (%2): %3</source>
+        <translation>UDP 转发检查在 %1 毫秒后失败（%2）：%3</translation>
+    </message>
+    <message>
+        <source>UDP relay check passed: %1 answered in %2 ms.</source>
+        <translation>UDP 转发检查通过：%1 在 %2 毫秒内应答。</translation>
+    </message>
+    <message>
+        <source>UDP Routing is set to "rule", but this node did not relay a UDP probe. Voice and video calls to servers outside China, games and QUIC will likely fail; domestic meetings (Tencent Meeting, DingTalk) and other China-hosted UDP keep going direct. Switch to a node that supports UDP, or set UDP Routing back to "direct" -- that makes your real public address readable by WebRTC and QUIC again.</source>
+        <translation>UDP 路由设置为 "rule"，但当前节点未能转发 UDP 探测。境外的语音/视频通话、游戏和 QUIC 很可能失败；境内会议（腾讯会议、钉钉）及其它国内 UDP 仍走直连。请切换到支持 UDP 的节点，或把 UDP 路由改回 "direct"——那会让 WebRTC 和 QUIC 再次读到你的真实公网地址。</translation>
     </message>
 </context>
 <context>
@@ -4173,6 +4794,30 @@ Switch this protocol to %3?</source>
     <message>
         <source>UDP Routing</source>
         <translation>UDP 路由</translation>
+    </message>
+    <message>
+        <source>Exclude subnets from TUN (one CIDR per line):</source>
+        <translation>排除网段（不进虚拟网卡，每行一个 CIDR）：</translation>
+    </message>
+    <message>
+        <source>IPv4/IPv6 CIDR only, e.g. 192.168.0.0/16 or fd00::/8. Applies only with auto route. DNS queries to excluded subnets are no longer hijacked; if you use a VPN (10.x / 100.64.x), narrow the subnets as needed.</source>
+        <translation>仅支持 IPv4/IPv6 CIDR，例如 192.168.0.0/16 或 fd00::/8。仅在自动路由开启时生效。排除后这些网段的 DNS 查询不再被劫持；如有 VPN（10.x / 100.64.x），请按需缩小网段。</translation>
+    </message>
+    <message>
+        <source>These entries are not valid CIDRs and will be ignored:</source>
+        <translation>以下条目不是有效的 CIDR，将被忽略：</translation>
+    </message>
+    <message>
+        <source>UDP bypasses the proxy: WebRTC and QUIC use your real public address, so a site can read your actual location even while TUN is on. Choose "rule" unless the node cannot relay UDP.</source>
+        <translation>UDP 绕过代理：WebRTC 与 QUIC 会使用你的真实公网地址，即使开启了 TUN，站点也能读出你的实际位置。除非节点无法转发 UDP，否则请选择 "rule"。</translation>
+    </message>
+    <message>
+        <source>UDP follows the routing rules. This is the only policy that keeps your real address private while TUN is enabled.</source>
+        <translation>UDP 跟随路由规则。这是 TUN 开启时唯一能保护你真实地址不被暴露的策略。</translation>
+    </message>
+    <message>
+        <source>UDP other than DNS is blocked: voice calls, games and QUIC will fail.</source>
+        <translation>除 DNS 外的 UDP 将被阻断：语音通话、游戏和 QUIC 会失败。</translation>
     </message>
 </context>
 <context>
@@ -4255,12 +4900,16 @@ Switch this protocol to %3?</source>
 <context>
     <name>XrayCoreBackend</name>
     <message>
-        <source>The selected server type is not supported by the current Xray generator.</source>
-        <translation>当前 Xray 生成器不支持所选的服务器类型。</translation>
+        <source>Server %1 (%2) is not supported by the Xray generator.</source>
+        <translation>服务器 %1（%2）不受 Xray 生成器支持。</translation>
     </message>
     <message>
         <source>Xray config generation does not support network %1 yet.</source>
         <translation>Xray 配置生成尚不支持 network %1。</translation>
+    </message>
+    <message>
+        <source>The selected server type is not supported by the current Xray generator.</source>
+        <translation>当前 Xray 生成器不支持所选的服务器类型。</translation>
     </message>
 </context>
 <context>
@@ -4395,6 +5044,25 @@ Fix the reason above, then import again. The log panel below has the full report
     </message>
 </context>
 <context>
+    <name>ServerActionsController</name>
+    <message>
+        <source>Select a server first.</source>
+        <translation>请先选择服务器。</translation>
+    </message>
+    <message>
+        <source>Select exactly one server.</source>
+        <translation>请选择恰好一台服务器。</translation>
+    </message>
+    <message>
+        <source>The selected servers have no shareable form.</source>
+        <translation>所选服务器没有可分享的形式。</translation>
+    </message>
+    <message>
+        <source>Add another server to reorder.</source>
+        <translation>再添加一台服务器后才能排序。</translation>
+    </message>
+</context>
+<context>
     <name>ShortcutsCheatSheetDialog</name>
     <message>
         <source>Action</source>
@@ -4403,6 +5071,10 @@ Fix the reason above, then import again. The log panel below has the full report
     <message>
         <source>Alt+1 .. Alt+9</source>
         <translation>Alt+1 .. Alt+9</translation>
+    </message>
+    <message>
+        <source>Alt+P</source>
+        <translation>Alt+P</translation>
     </message>
     <message>
         <source>Alt+T</source>
@@ -4435,6 +5107,10 @@ Fix the reason above, then import again. The log panel below has the full report
     <message>
         <source>Ctrl+R</source>
         <translation>Ctrl+R</translation>
+    </message>
+    <message>
+        <source>Ctrl+Shift+T</source>
+        <translation>Ctrl+Shift+T</translation>
     </message>
     <message>
         <source>Ctrl+Shift+R</source>
@@ -4509,8 +5185,16 @@ Fix the reason above, then import again. The log panel below has the full report
         <translation>主窗口中可用的快捷键。</translation>
     </message>
     <message>
+        <source>Start or stop the proxy</source>
+        <translation>启动或停止代理</translation>
+    </message>
+    <message>
         <source>Speed test the selected servers</source>
         <translation>对所选服务器测速</translation>
+    </message>
+    <message>
+        <source>Toggle TUN mode</source>
+        <translation>切换 TUN 模式</translation>
     </message>
     <message>
         <source>Switch to subscription tab 1-9</source>
@@ -4547,6 +5231,283 @@ Fix the reason above, then import again. The log panel below has the full report
     <message>
         <source>Toggle auto-switch in group</source>
         <translation>切换分组自动切换</translation>
+    </message>
+</context>
+<context>
+    <name>NetworkCheckCoordinator</name>
+    <message>
+        <source>Asking what the resolver tells the authorities…</source>
+        <translation>正在询问解析器对外声明了什么……</translation>
+    </message>
+    <message>
+        <source>Measuring the UDP exit…</source>
+        <translation>正在测量 UDP 出口……</translation>
+    </message>
+    <message>
+        <source>Measuring the direct baseline…</source>
+        <translation>正在测量直连基线……</translation>
+    </message>
+    <message>
+        <source>Measuring the proxy exit…</source>
+        <translation>正在测量代理出口……</translation>
+    </message>
+    <message>
+        <source>The trace answer carried no address.</source>
+        <translation>trace 应答里没有地址。</translation>
+    </message>
+    <message>
+        <source>The whoami answer carried neither an address nor a subnet.</source>
+        <translation>whoami 应答里既没有地址也没有网段。</translation>
+    </message>
+    <message>
+        <source>Looking up whose address the UDP exit is…</source>
+        <translation>正在查询 UDP 出口属于谁……</translation>
+    </message>
+</context>
+<context>
+    <name>NetworkCheckDialog</name>
+    <message>
+        <source>%1 edge</source>
+        <translation>%1 边缘节点</translation>
+    </message>
+    <message>
+        <source>%1, %2 ms</source>
+        <translation>%1，%2 毫秒</translation>
+    </message>
+    <message>
+        <source>Channel</source>
+        <translation>通道</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Copy report</source>
+        <translation>复制报告</translation>
+    </message>
+    <message>
+        <source>DNS declaration</source>
+        <translation>DNS 声明</translation>
+    </message>
+    <message>
+        <source>Direct baseline</source>
+        <translation>直连基线</translation>
+    </message>
+    <message>
+        <source>Finished. Compare the three addresses below; findings list what they imply.</source>
+        <translation>已完成。对比下面三个地址；结论列出它们意味着什么。</translation>
+    </message>
+    <message>
+        <source>Measured</source>
+        <translation>实测</translation>
+    </message>
+    <message>
+        <source>Network Check</source>
+        <translation>网络检查</translation>
+    </message>
+    <message>
+        <source>Not run yet.</source>
+        <translation>尚未运行。</translation>
+    </message>
+    <message>
+        <source>Note</source>
+        <translation>说明</translation>
+    </message>
+    <message>
+        <source>Proxy exit</source>
+        <translation>代理出口</translation>
+    </message>
+    <message>
+        <source>Resolver %1</source>
+        <translation>解析器 %1</translation>
+    </message>
+    <message>
+        <source>Run again</source>
+        <translation>重新检查</translation>
+    </message>
+    <message>
+        <source>This machine, no proxy</source>
+        <translation>本机，未设代理</translation>
+    </message>
+    <message>
+        <source>UDP exit</source>
+        <translation>UDP 出口</translation>
+    </message>
+</context>
+<context>
+    <name>NetworkCheckPolicy</name>
+    <message>
+        <source>Browsers with their own proxy settings, UWP apps, games and almost all UDP traffic are not controlled.</source>
+        <translation>自带代理设置的浏览器、UWP 应用、游戏以及几乎所有 UDP 流量都不受控。</translation>
+    </message>
+    <message>
+        <source>DNS advertises %1</source>
+        <translation>DNS 对外声明 %1</translation>
+    </message>
+    <message>
+        <source>DNS advertises the proxy subnet</source>
+        <translation>DNS 声明的是代理网段</translation>
+    </message>
+    <message>
+        <source>DNS tells authoritative servers the real subnet</source>
+        <translation>DNS 把真实网段告诉了权威服务器</translation>
+    </message>
+    <message>
+        <source>Either the host process is not excluded from the tunnel (the process-name rule did not match), or nothing is proxied at all. Read every result below as "direct = proxy".</source>
+        <translation>要么宿主进程没有被排除在隧道之外（进程名规则未命中），要么根本没有走代理。下面的结果请按“直连 = 代理”理解。</translation>
+    </message>
+    <message>
+        <source>Every probe failed; that is not evidence of no leak.</source>
+        <translation>所有探测都失败；这不能当作“没有泄露”的证据。</translation>
+    </message>
+    <message>
+        <source>Found %1. Without a TUN IPv6 address, IPv6 traffic bypasses the tunnel. Enable IPv6 in the TUN settings, or disable IPv6 on this machine.</source>
+        <translation>检测到 %1。未启用 TUN 的 IPv6 地址时，IPv6 流量会绕过隧道。请在 TUN 设置里启用 IPv6，或在本机关闭 IPv6。</translation>
+    </message>
+    <message>
+        <source>Make sure TUN carries IPv6 and covers the v6 routes: %1</source>
+        <translation>确认 TUN 已启用 IPv6 并覆盖 v6 路由：%1</translation>
+    </message>
+    <message>
+        <source>No address was measured</source>
+        <translation>没有测量到任何地址</translation>
+    </message>
+    <message>
+        <source>Non-DNS UDP follows the direct rules, so WebRTC and QUIC use the real public address. Setting the TUN UDP Routing to rule closes this channel.</source>
+        <translation>非 DNS 的 UDP 按直连规则出网，WebRTC 与 QUIC 会使用真实公网地址。把 TUN 的 UDP 路由改成 rule 可以关闭这条通道。</translation>
+    </message>
+    <message>
+        <source>STUN saw %1 as the sender, the same as the direct baseline and not the proxy exit %2. Browser WebRTC and QUIC can read that address.</source>
+        <translation>STUN 看到的发送方是 %1，与直连基线相同、而不是代理出口 %2。浏览器 WebRTC 与 QUIC 能读到这个地址。</translation>
+    </message>
+    <message>
+        <source>STUN saw %1; the proxy exit is %2 and the direct baseline is %3. A node with its own UDP egress address looks like this.</source>
+        <translation>STUN 看到 %1；代理出口是 %2，直连基线是 %3。节点拥有独立 UDP 出口地址时就是这个样子。</translation>
+    </message>
+    <message>
+        <source>STUN saw the proxy exit %1 (%2 ms via %3).</source>
+        <translation>STUN 看到的是代理出口 %1（经 %3，%2 毫秒）。</translation>
+    </message>
+    <message>
+        <source>TUN is off: only programs that honour the system proxy are proxied</source>
+        <translation>未启用 TUN：只有遵循系统代理的程序走代理</translation>
+    </message>
+    <message>
+        <source>That is a valid privacy choice; the cost is that voice calls, games and QUIC fail.</source>
+        <translation>这是合理的隐私选择；代价是语音通话、游戏和 QUIC 会失败。</translation>
+    </message>
+    <message>
+        <source>That is neither the direct baseline's /24 nor the proxy exit's; usually a public resolver's own transit network.</source>
+        <translation>既不是直连基线的 /24，也不是代理出口的 /24；通常是公共解析器自己的中转网段。</translation>
+    </message>
+    <message>
+        <source>The DNS declaration is unavailable</source>
+        <translation>取不到 DNS 声明</translation>
+    </message>
+    <message>
+        <source>The STUN probe failed: %1</source>
+        <translation>STUN 探测失败：%1</translation>
+    </message>
+    <message>
+        <source>The UDP exit matches neither known address</source>
+        <translation>UDP 出口与两个已知地址都不同</translation>
+    </message>
+    <message>
+        <source>The direct baseline equals the proxy exit; this check cannot judge anything</source>
+        <translation>直连基线与代理出口相同，本次检查无法判定</translation>
+    </message>
+    <message>
+        <source>The direct baseline is unavailable</source>
+        <translation>取不到直连基线</translation>
+    </message>
+    <message>
+        <source>The probe through the local inbound failed: %1</source>
+        <translation>经由本机入口的探测失败：%1</translation>
+    </message>
+    <message>
+        <source>The probe through the local inbound got no answer.</source>
+        <translation>经由本机入口的探测没有得到应答。</translation>
+    </message>
+    <message>
+        <source>The proxy exit is unavailable</source>
+        <translation>取不到代理出口</translation>
+    </message>
+    <message>
+        <source>The resolver advertises %1, the same /24 as the direct baseline; an authoritative server for a foreign domain can infer the city from that.</source>
+        <translation>解析器对外声明 %1，与直连基线同 /24；境外域名的权威服务器可以据此推断出城市。</translation>
+    </message>
+    <message>
+        <source>The resolver advertises %1, the same /24 as the proxy exit; the local subnet stays hidden.</source>
+        <translation>解析器对外声明 %1，与代理出口同 /24；本机网段没有暴露。</translation>
+    </message>
+    <message>
+        <source>The unproxied probe failed: %1</source>
+        <translation>未设代理的探测失败：%1</translation>
+    </message>
+    <message>
+        <source>The unproxied probe got no answer.</source>
+        <translation>未设代理的探测没有得到应答。</translation>
+    </message>
+    <message>
+        <source>This machine has global IPv6, but TUN only carries IPv4</source>
+        <translation>本机有全局 IPv6，但 TUN 只接管 IPv4</translation>
+    </message>
+    <message>
+        <source>This machine has global IPv6: %1</source>
+        <translation>本机有全局 IPv6：%1</translation>
+    </message>
+    <message>
+        <source>UDP did not answer: this node most likely cannot relay UDP</source>
+        <translation>UDP 没有应答：当前节点很可能不支持 UDP 转发</translation>
+    </message>
+    <message>
+        <source>UDP goes through the proxy too</source>
+        <translation>UDP 也走代理</translation>
+    </message>
+    <message>
+        <source>UDP leaves with the real public address</source>
+        <translation>UDP 以真实公网地址出网</translation>
+    </message>
+    <message>
+        <source>UDP routing is %1: non-DNS UDP is deliberately blocked</source>
+        <translation>UDP 路由为 %1：非 DNS 的 UDP 被主动阻断</translation>
+    </message>
+    <message>
+        <source>UDP routing is direct: UDP bypasses the proxy</source>
+        <translation>UDP 路由为 direct：UDP 绕过代理</translation>
+    </message>
+    <message>
+        <source>Voice and video calls to servers outside China, games and QUIC will fail; China-hosted UDP still goes direct.</source>
+        <translation>对境外服务器的语音/视频通话、游戏和 QUIC 会失败；境内目标的 UDP 仍然直连。</translation>
+    </message>
+    <message>
+        <source>STUN saw %1 (%2, %3), while the proxy exits in %4 (%5). The datagram did not come back through the tunnel. Check the TUN UDP routing policy, and whether a second uplink or a carrier-grade NAT can carry UDP out.</source>
+        <translation>STUN 看到的发送方是 %1（%2，%3），而代理出口在 %4（%5）。这个报文没有从隧道回来。请检查 TUN 的 UDP 路由策略，并确认是否存在第二条上行线路或运营商级 NAT 能让 UDP 绕出去。</translation>
+    </message>
+    <message>
+        <source>STUN saw %1 (%2, %3); the proxy exit is %4. A node that relays UDP from its own address looks like this.</source>
+        <translation>STUN 看到 %1（%2，%3）；代理出口是 %4。节点用自己的地址转发 UDP 时就是这个样子。</translation>
+    </message>
+    <message>
+        <source>STUN saw %1; the proxy exit is %2 and the direct baseline is %3. Two explanations: the node relays UDP from a separate address, or the datagram left outside the tunnel. Set the TUN UDP Routing to drop and run the check again -- an answer that survives proves the second.</source>
+        <translation>STUN 看到 %1；代理出口是 %2，直连基线是 %3。两种可能：节点用独立地址转发 UDP，或这个报文压根没有进隧道。把 TUN 的 UDP 路由临时改成 drop 再跑一次——仍然有应答就证明是后者。</translation>
+    </message>
+    <message>
+        <source>TUN strict route is off</source>
+        <translation>TUN 严格路由未开启</translation>
+    </message>
+    <message>
+        <source>The UDP exit is a third address inside the proxy's country</source>
+        <translation>UDP 出口是第三个地址，但与代理出口同属一个国家</translation>
+    </message>
+    <message>
+        <source>UDP leaves from a different country than the proxy</source>
+        <translation>UDP 从与代理出口不同的国家出网</translation>
+    </message>
+    <message>
+        <source>Without it sing-box installs no rules that force traffic into the tunnel, so a program that binds to an interface can leave directly.</source>
+        <translation>未开启时 sing-box 不会安装强制流量进入隧道的规则，绑定网卡的程序可以直连出网。</translation>
     </message>
 </context>
 </TS>

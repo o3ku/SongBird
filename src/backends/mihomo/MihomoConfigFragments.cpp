@@ -8,7 +8,9 @@
 #include "backends/singbox/SingBoxOutboundConfigSupport.h"
 #include "common/LocalInboundPorts.h"
 #include "common/RoutingValuePattern.h"
+#include "common/TunRouteExclusion.h"
 #include "runtime/ProtocolConfigMapper.h"
+#include "runtime/ProxyGroupTags.h"
 #include "runtime/RoutingConfigFragments.h"
 #include "runtime/TunAdapterNames.h"
 
@@ -234,6 +236,11 @@ QJsonObject buildTun(const Config& config)
     tunConfig.insert(QStringLiteral("strict-route"), tun.strictRoute);
     tunConfig.insert(QStringLiteral("mtu"), tun.mtu > 0 ? tun.mtu : 9000);
     tunConfig.insert(QStringLiteral("dns-hijack"), QJsonArray{QStringLiteral("any:53")});
+    // Same meaning as sing-box's route_exclude_address; only applied with auto-route.
+    const QStringList excluded = TunRouteExclusion::normalizedCidrList(tun.routeExcludeAddress);
+    if (tun.autoRoute && !excluded.isEmpty()) {
+        tunConfig.insert(QStringLiteral("route-exclude-address"), QJsonArray::fromStringList(excluded));
+    }
     return tunConfig;
 }
 
@@ -381,15 +388,108 @@ void appendRoutingRules(QJsonArray& rules, const Config& config, const QString& 
 
 namespace MihomoConfigFragments {
 
+QJsonObject buildBaseClientRoot(const Config& config);
+void appendRules(QJsonObject& root, const Config& config, const QString& groupName);
+
 QJsonObject buildClientRoot(const Config& config, const VmessItem& server)
 {
-    return buildClientRoot(config, server, std::nullopt);
+    const QJsonObject primaryProxy = buildPrimaryProxy(config, server, kPrimaryProxyName);
+    if (primaryProxy.isEmpty()) {
+        // No proxy could be produced for this protocol; emitting only the group would
+        // leave the rules pointing at a proxy that does not exist.
+        return {};
+    }
+    QJsonObject root = buildBaseClientRoot(config);
+    root.insert(QStringLiteral("proxies"), QJsonArray{primaryProxy});
+    root.insert(QStringLiteral("proxy-groups"), QJsonArray{buildProxyGroup()});
+    appendRules(root, config, kProxyGroupName);
+    return root;
 }
 
 QJsonObject buildClientRoot(
     const Config& config,
     const VmessItem& server,
     const std::optional<GroupPlan>& groupPlan)
+{
+    if (!groupPlan.has_value() || !groupPlan->isValid()) {
+        return buildClientRoot(config, server);
+    }
+    const GroupPlan& plan = groupPlan.value();
+    // DIRECT and REJECT are mihomo's built-in policies: a member proxy
+    // rendered under either name collides with the built-in, so seed
+    // them as used and let groupPlanUniqueNodeName suffix such nodes.
+    QSet<QString> usedNames{
+        plan.resolvedGroupName(),
+        QStringLiteral("DIRECT"),
+        QStringLiteral("REJECT")};
+    QJsonArray proxies;
+    QJsonArray memberNames;
+    int position = 0;
+    for (const VmessItem& node : plan.nodes) {
+        ++position;
+        if (normalizeClashType(node.configType).isEmpty()) {
+            continue;
+        }
+        const QString name = groupPlanUniqueNodeName(node, usedNames, position);
+        const QJsonObject memberProxy = buildPrimaryProxy(config, node, name);
+        if (memberProxy.isEmpty()) {
+            continue;
+        }
+        proxies.append(memberProxy);
+        memberNames.append(name);
+    }
+    if (memberNames.size() < 2) {
+        // Fewer than two usable members: exactly the fixed-mode root.
+        return buildClientRoot(config, server);
+    }
+    QJsonObject root = buildBaseClientRoot(config);
+    root.insert(QStringLiteral("proxies"), proxies);
+    root.insert(
+        QStringLiteral("proxy-groups"),
+        QJsonArray{buildUrlTestGroup(plan, memberNames)});
+    appendRules(root, config, plan.resolvedGroupName());
+    return root;
+}
+
+QJsonObject buildClientGroupRoot(const Config& config, const QList<VmessItem>& members)
+{
+    if (members.isEmpty()) {
+        return {};
+    }
+
+    // The url-test group takes over the "proxy" group name the rules already reference; every
+    // member becomes its own named proxy. url/interval/tolerance stay unset so mihomo's
+    // defaults apply (generate_204 / 300s / none), matching sing-box's group behavior. A
+    // member with no proxy implementation is skipped with its name, so the group never
+    // names a member that has no proxy.
+    QJsonArray proxies;
+    QJsonArray memberNames;
+    for (int i = 0; i < members.size(); ++i) {
+        const QString memberName = proxyGroupMemberTag(i + 1);
+        const QJsonObject memberProxy = buildPrimaryProxy(config, members.at(i), memberName);
+        if (memberProxy.isEmpty()) {
+            continue;
+        }
+        memberNames.append(memberName);
+        proxies.append(memberProxy);
+    }
+    if (proxies.isEmpty()) {
+        return {};
+    }
+
+    QJsonObject group;
+    group.insert(QStringLiteral("name"), kProxyGroupName);
+    group.insert(QStringLiteral("type"), QStringLiteral("url-test"));
+    group.insert(QStringLiteral("proxies"), memberNames);
+
+    QJsonObject root = buildBaseClientRoot(config);
+    root.insert(QStringLiteral("proxies"), proxies);
+    root.insert(QStringLiteral("proxy-groups"), QJsonArray{group});
+    appendRules(root, config, kProxyGroupName);
+    return root;
+}
+
+QJsonObject buildBaseClientRoot(const Config& config)
 {
     QJsonObject root;
     root.insert(QStringLiteral("log-level"), normalizedLogLevel(config.logLevel));
@@ -425,51 +525,36 @@ QJsonObject buildClientRoot(
         root.insert(QStringLiteral("dns"), buildDns(config));
     }
 
-    QString groupName = kProxyGroupName;
-    bool renderedGroup = false;
-    if (groupPlan.has_value() && groupPlan->isValid()) {
-        const GroupPlan& plan = groupPlan.value();
-        // DIRECT and REJECT are mihomo's built-in policies: a member proxy
-        // rendered under either name collides with the built-in, so seed
-        // them as used and let groupPlanUniqueNodeName suffix such nodes.
-        QSet<QString> usedNames{
-            plan.resolvedGroupName(),
-            QStringLiteral("DIRECT"),
-            QStringLiteral("REJECT")};
-        QJsonArray proxies;
-        QJsonArray memberNames;
-        int position = 0;
-        for (const VmessItem& node : plan.nodes) {
-            ++position;
-            if (normalizeClashType(node.configType).isEmpty()) {
-                continue;
-            }
-            const QString name = groupPlanUniqueNodeName(node, usedNames, position);
-            proxies.append(buildPrimaryProxy(config, node, name));
-            memberNames.append(name);
+    // Group activation only: the session's Clash API endpoint, so the front end can poll
+    // which member the url-test group is currently using.
+    if (config.clashApiPort > 0) {
+        root.insert(QStringLiteral("external-controller"),
+            QStringLiteral("127.0.0.1:%1").arg(config.clashApiPort));
+        if (!config.clashApiSecret.trimmed().isEmpty()) {
+            root.insert(QStringLiteral("secret"), config.clashApiSecret);
         }
-        if (memberNames.size() >= 2) {
-            groupName = plan.resolvedGroupName();
-            root.insert(QStringLiteral("proxies"), proxies);
-            root.insert(
-                QStringLiteral("proxy-groups"),
-                QJsonArray{buildUrlTestGroup(plan, memberNames)});
-            renderedGroup = true;
-        }
-    }
-    if (!renderedGroup) {
-        root.insert(QStringLiteral("proxies"), QJsonArray{buildPrimaryProxy(config, server, kPrimaryProxyName)});
-        root.insert(QStringLiteral("proxy-groups"), QJsonArray{buildProxyGroup()});
     }
 
+    return root;
+}
+
+void appendRules(QJsonObject& root, const Config& config, const QString& groupName)
+{
     QJsonArray rules;
     appendRoutingRules(rules, config, groupName);
     root.insert(QStringLiteral("rules"), rules);
-    return root;
 }
 
 QJsonObject buildPrimaryProxy(const Config& config, const VmessItem& server, const QString& name)
 {
+    // This core has no proxy implementation for the protocol. Returning an empty object
+    // makes the caller fail with a clear message instead of emitting a bare proxy with an
+    // empty type that the core then rejects cryptically -- the same shape Xray's
+    // fragment already uses.
+    if (normalizeClashType(server.configType).isEmpty()) {
+        return {};
+    }
+
     QJsonObject proxy;
     proxy.insert(QStringLiteral("name"), name);
     proxy.insert(QStringLiteral("type"), normalizeClashType(server.configType));

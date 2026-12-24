@@ -25,6 +25,8 @@ public:
         const VmessItem& server,
         const std::optional<GroupPlan>& groupPlan,
         const std::optional<LoopbackControlEndpoint::Endpoint>& controlEndpoint) const override;
+    QJsonObject buildClientGroupRoot(const Config& config, const QList<VmessItem>& members) const override;
+    bool hasNativeAutoSelectGroup() const override { return true; }
     QUrl releasesApiUrl() const override;
     CoreUpdateAssetPolicy updateAssetPolicy(CoreAssetPlatform platform) const override;
     int scoreReleaseAssetName(const QString& assetName, CoreAssetPlatform platform) const override;

@@ -6,6 +6,7 @@
 
 #include "common/LocalInboundPorts.h"
 #include "domain/models/RoutingProfiles.h"
+#include "appcore/LocationGroupLaunch.h"
 #include "appcore/ProxyUiStateDecision.h"
 
 RuntimeStateSnapshotBuilder::RuntimeStateSnapshotBuilder(Callbacks callbacks)
@@ -13,20 +14,46 @@ RuntimeStateSnapshotBuilder::RuntimeStateSnapshotBuilder(Callbacks callbacks)
 {
 }
 
+// In group mode the segment the window, tray and status bar show is the group and the node
+// the core currently uses, not the anchor the config records. Until the first Clash-API
+// answer arrives the group is still named, so a group session never displays as a bare node.
+QString RuntimeStateSnapshotBuilder::displayServerName(const Inputs& inputs) const
+{
+    if (inputs.activeLocationGroupId.trimmed().isEmpty()) {
+        return inputs.currentServerName;
+    }
+
+    const QString groupName = LocationGroupLaunch::displayName(inputs.activeLocationGroupId);
+    const QString withGroup = QCoreApplication::translate("AppBootstrap", "%1 group, %2 node(s)")
+        .arg(groupName)
+        .arg(inputs.activeLocationGroupMemberCount);
+    return inputs.currentInCoreServerName.trimmed().isEmpty()
+        ? withGroup
+        : QStringLiteral("%1 | %2").arg(withGroup, inputs.currentInCoreServerName);
+}
+
 RuntimeStateSnapshot RuntimeStateSnapshotBuilder::buildSnapshot(const Inputs& inputs)
 {
     RuntimeStateSnapshot snapshot;
-    snapshot.currentServerName = inputs.currentServerName;
+    snapshot.currentServerName = displayServerName(inputs);
     snapshot.currentServerLocation = inputs.currentServerLocation;
     snapshot.currentServerWarning = inputs.currentServerWarning;
+    snapshot.activeLocationGroupId = inputs.activeLocationGroupId;
+    snapshot.activeLocationGroupMemberCount = inputs.activeLocationGroupMemberCount;
+    snapshot.currentInCoreServerId = inputs.currentInCoreServerId;
+    snapshot.currentInCoreServerName = inputs.currentInCoreServerName;
     snapshot.systemProxyUndoWarning = inputs.systemProxyUndoWarning;
     if (inputs.config != nullptr) {
         snapshot.routingSummary = buildRoutingSummaryText(*inputs.config);
         snapshot.listenSummary = buildListenSummaryText(*inputs.config);
     }
     snapshot.proxyUiState = computeProxyUiState(inputs);
+    snapshot.exitUnverified = inputs.exitUnverified;
     snapshot.systemProxyMode = inputs.systemProxyMode;
     snapshot.systemProxyApplied = inputs.systemProxyApplied;
+    snapshot.coreRunning = inputs.coreRunning;
+    snapshot.coreReady = inputs.coreReady;
+    snapshot.outboundReachable = inputs.outboundReachable;
     snapshot.autoRunEnabled = inputs.autoRunEnabled;
     logProxySyncDiagnostic(inputs, snapshot);
     return snapshot;
@@ -102,7 +129,8 @@ void RuntimeStateSnapshotBuilder::logProxySyncDiagnostic(const Inputs& inputs, c
         return;
     }
 
-    const QString diagnostic = QStringLiteral(
+    const QString diagnostic = QCoreApplication::translate(
+        "AppBootstrap",
         "Proxy UI state inconsistent: phase=%1 coreProcessRunning=%2 coreReady=%3 "
         "systemProxyApplied=%4 outboundReachable=%5 currentServerLocation=\"%6\" systemProxyMode=%7")
         .arg(inputs.proxyPhaseName)
@@ -116,5 +144,14 @@ void RuntimeStateSnapshotBuilder::logProxySyncDiagnostic(const Inputs& inputs, c
     lastProxyUiStateLogged_ = ProxyUiState::Inconsistent;
     if (callbacks_.appendLog) {
         callbacks_.appendLog(diagnostic);
+        // Name the cause in plain language when it is the known one: the core
+        // is still running but the system proxy is off, so somebody turned it
+        // off outside the app while the session was active. The other
+        // Inconsistent shapes keep only the diagnostic above.
+        if (inputs.coreRunning && !snapshot.systemProxyApplied) {
+            callbacks_.appendLog(QCoreApplication::translate(
+                "AppBootstrap",
+                "The system proxy was turned off outside the app while the session is running."));
+        }
     }
 }

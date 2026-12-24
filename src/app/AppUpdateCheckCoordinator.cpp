@@ -113,6 +113,12 @@ void AppUpdateCheckCoordinator::checkAppUpdates(bool manual)
             if (!result.success) {
                 if (manual) {
                     self->deps_.feedback->showOperationMessage(title, result, messageParent);
+                } else {
+                    // No dialog or tray noise for a check nobody asked for -- but not
+                    // silence either: the log line is how a user who never sees an
+                    // update prompt finds out the checks have been failing.
+                    self->deps_.feedback->appendLog(QCoreApplication::translate(
+                        "AppBootstrap", "Automatic update check failed: %1").arg(result.message));
                 }
                 return;
             }
@@ -181,14 +187,19 @@ void AppUpdateCheckCoordinator::downloadAppUpdate(const AppUpdateCheckResult& up
         ? deps_.applicationDirectory()
         : AppPaths::applicationDirectory();
     const QString updateDirectory = QDir(appDir).filePath(QStringLiteral("updates"));
-    const QString assetName = AppUpdateCheckPresentation::resolveDownloadAssetName(updateResult.assetName);
+    // The running executable cannot be overwritten on Windows, so the download lands under a
+    // different local name; verification still uses the published asset name.
+    AppUpdateCheckResult downloadResult = updateResult;
+    downloadResult.downloadFileName =
+        AppUpdateCheckPresentation::resolveDownloadAssetName(updateResult.assetName);
     const QString startMessage = QCoreApplication::translate("AppBootstrap", "Downloading SongBird %1...")
                                      .arg(updateResult.latestVersion);
     deps_.feedback->appendLog(startMessage);
 
     QPointer<QObject> uiContext(deps_.feedback->uiContext());
     QPointer<AppUpdateCheckCoordinator> self(this);
-    runInBackground([self, updateResult, updateDirectory, assetName, title, dialogParent, token, uiContext]() {
+    const QString latestVersion = updateResult.latestVersion;
+    runInBackground([self, downloadResult, updateDirectory, title, dialogParent, token, uiContext, latestVersion]() {
         OperationResult result;
         QString savedPath;
         if (self.isNull()) {
@@ -196,28 +207,29 @@ void AppUpdateCheckCoordinator::downloadAppUpdate(const AppUpdateCheckResult& up
         }
 
         if (self->deps_.downloadUpdate) {
+            // downloadResult is updateResult with the local file name resolved;
+            // the published digest+size are passed explicitly as well, so the
+            // download is still verified against both.
             result = self->deps_.downloadUpdate(
-                updateResult.assetDownloadUrl,
-                assetName,
+                downloadResult,
                 updateDirectory,
                 &savedPath,
-                updateResult.assetSha256Digest,
-                updateResult.assetSizeBytes);
+                downloadResult.assetSha256Digest,
+                downloadResult.assetSizeBytes);
         } else {
             AppUpdateService service;
             result = service.downloadUpdate(
-                updateResult.assetDownloadUrl,
-                assetName,
+                downloadResult,
                 updateDirectory,
                 &savedPath,
-                updateResult.assetSha256Digest,
-                updateResult.assetSizeBytes);
+                downloadResult.assetSha256Digest,
+                downloadResult.assetSizeBytes);
         }
 
         QObject* target = uiContext.isNull()
             ? static_cast<QObject*>(QCoreApplication::instance())
             : uiContext.data();
-        self->invokeOnUiThread(target, [self, result, savedPath, title, dialogParent, token]() {
+        self->invokeOnUiThread(target, [self, result, savedPath, title, dialogParent, token, latestVersion]() {
             if (self.isNull() || self->deps_.backgroundTasks == nullptr) {
                 return;
             }
@@ -237,16 +249,26 @@ void AppUpdateCheckCoordinator::downloadAppUpdate(const AppUpdateCheckResult& up
                 return;
             }
 
-            if (!savedPath.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive)) {
-                const QString message = AppUpdateCheckPresentation::buildDownloadedPackageMessage(savedPath, result);
-                self->deps_.feedback->showInformation(
-                    messageParent,
-                    QCoreApplication::translate("AppBootstrap", "Update Downloaded"),
-                    message);
+            if (savedPath.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive)) {
+                self->deps_.feedback->promptRestartForDownloadedAppUpdate(
+                    savedPath, latestVersion, messageParent);
                 return;
             }
 
-            self->deps_.feedback->promptRestartForDownloadedAppUpdate(savedPath, messageParent);
+            if (savedPath.endsWith(QStringLiteral(".dmg"), Qt::CaseInsensitive)) {
+                // A disk image is not an executable to swap in, so the restart-and-apply path
+                // cannot install it. Offer to open it instead: Finder mounts it and the user
+                // drags SongBird to Applications. The generic branch below would only report
+                // the download, which is the dead end issue #5 reported.
+                self->deps_.feedback->promptOpenDownloadedAppUpdatePackage(savedPath, messageParent);
+                return;
+            }
+
+            const QString message = AppUpdateCheckPresentation::buildDownloadedPackageMessage(savedPath, result);
+            self->deps_.feedback->showInformation(
+                messageParent,
+                QCoreApplication::translate("AppBootstrap", "Update Downloaded"),
+                message);
         });
     });
 }

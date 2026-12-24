@@ -12,6 +12,10 @@
 #include "appcore/ProxySession.h"
 #include "app/DefaultServerSwitchCoordinator.h"
 #include "appcore/IUserFeedback.h"
+#include "appcore/AppRuntimeResolver.h"
+#include "appcore/LocationGroupLaunch.h"
+#include "appcore/LocationCatalog.h"
+#include "appcore/LocationGroupScan.h"
 #include "app/AutoSwitchCoordinator.h"
 #include "app/SpeedTestCoordinator.h"
 #include "common/AppDataMigration.h"
@@ -23,6 +27,7 @@
 #include "services/ServerService.h"
 #include "services/SpeedTestController.h"
 #include "subscription/ShareUrlBuilder.h"
+#include "runtime/ClientConfigWriter.h"
 #include "ui/mainwindow/MainWindow.h"
 #include "ui/tray/TrayController.h"
 
@@ -77,6 +82,20 @@ void AppBootstrap::wireUiObjects()
         }
         return exportService_.exportClashYaml(servers);
     });
+    // Group activation from a location tab: the menu asks "would this group actually activate"
+    // and gets the activation's own plan -- the same member resolution, anchor choice, member
+    // filter and cap the session runs, against the installed-core snapshot a start would use.
+    // It never asks the shared writer, whose runtime core is whatever the last session ran.
+    objects_->mainWindow->setLocationGroupActivatableProvider(
+        [this](const QString& locationId) -> bool {
+            if (objects_->appRuntimeResolver == nullptr
+                || !LocationGroupLaunch::canActivateAsGroup(locationId)) {
+                return false;
+            }
+            return !LocationGroupLaunch::plan(
+                *objects_->appRuntimeResolver, config_, locationId, existingCoreTypes_)
+                .members.isEmpty();
+        });
     objects_->trayController = std::make_unique<TrayController>(objects_->mainWindow.get());
     objects_->speedTestCoordinator = std::make_unique<SpeedTestCoordinator>(
         SpeedTestCoordinator::Dependencies{
@@ -160,8 +179,12 @@ void AppBootstrap::wireUiObjects()
     userFeedback->openExternalUrlFn = [this](const QString& url) {
         openExternalUrl(url);
     };
-    userFeedback->promptRestartForDownloadedAppUpdateFn = [this](const QString& path, QWidget* parent) {
-        return promptRestartForDownloadedAppUpdate(path, parent);
+    userFeedback->promptRestartForDownloadedAppUpdateFn =
+        [this](const QString& path, const QString& version, QWidget* parent) {
+            return promptRestartForDownloadedAppUpdate(path, version, parent);
+        };
+    userFeedback->promptOpenDownloadedAppUpdatePackageFn = [this](const QString& path, QWidget* parent) {
+        return promptOpenDownloadedAppUpdatePackage(path, parent);
     };
     objects_->userFeedback = std::move(userFeedback);
 
@@ -171,9 +194,20 @@ void AppBootstrap::wireUiObjects()
     objects_->autoSwitchCoordinator = std::make_unique<AutoSwitchCoordinator>(
         AutoSwitchCoordinator::Dependencies{
             [this]() { return config_.ui().autoSwitchInGroup; },
-            // The tab on screen, not the last checkpoint-saved selection:
-            // switching location tabs takes effect immediately.
-            [this]() { return currentSelectedLocationId(); },
+            // The group the session auto-switches *within* -- the running target, never the tab
+            // the user happens to be browsing. Group mode: the persisted activation target.
+            // Single-node mode: the active node's own location group. The old wiring read
+            // ui().mainSelectedLocationId (the location view's selection), so a user who
+            // navigated to another tab silently disabled the feature -- the failed node is not a
+            // member of the group being looked at, and the scan returned failedIndex -1.
+            [this]() -> QString {
+                const QString groupTarget = LocationCatalog::groupTargetId(config_.ui().activeLocationGroupId);
+                if (!groupTarget.isEmpty()) {
+                    return groupTarget;
+                }
+                const VmessItem* active = findServerById(config_.currentIndexId);
+                return active != nullptr ? LocationGroupScan::locationIdOfServer(*active) : QString();
+            },
             [this]() { return config_.currentIndexId; },
             [this]() { return config_.collection().servers; },
             [this]() {

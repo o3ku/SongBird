@@ -14,6 +14,9 @@ struct AppUpdateReleaseAsset {
     // release publishes no digest. See DownloadIntegrity.
     QString sha256Digest;
     qint64 sizeBytes = 0;
+    // The raw `digest` the releases API returns for the asset
+    // ("sha256:<hex>"), as ReleaseChecksum consumes it.
+    QString digest;
 };
 
 struct AppUpdateRelease {

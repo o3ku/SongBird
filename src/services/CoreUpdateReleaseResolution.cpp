@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 
+#include "common/DownloadIntegrity.h"
 #include "common/GitHubMirrorHelper.h"
 #include "common/UserAgent.h"
 #include "runtime/core/CoreAssetPlatform.h"
@@ -16,11 +17,13 @@ namespace InstallFiles = CoreUpdateInstallFiles;
 
 CoreUpdateReleaseResolution::ReleaseResolutionResult resolvedRelease(
     const ReleaseMetadata::GitHubRelease& release,
-    CoreAssetPlatform platform)
+    CoreAssetPlatform platform,
+    bool fromBuiltInFallback = false)
 {
     CoreUpdateReleaseResolution::ReleaseResolutionResult result;
     result.release = release;
     result.platform = platform;
+    result.fromBuiltInFallback = fromBuiltInFallback;
     return result;
 }
 
@@ -64,7 +67,7 @@ CoreUpdateReleaseResolution::ReleaseResolutionResult CoreUpdateReleaseResolution
                 .arg(displayName)
                 .arg(builtInFallbackRelease.assets.constFirst().name)
                 .arg(builtInFallbackRelease.tagName));
-        return resolvedRelease(builtInFallbackRelease, platform);
+        return resolvedRelease(builtInFallbackRelease, platform, /*fromBuiltInFallback=*/true);
     }
 
     if (directLatestDownloadUrl.isValid() && !directLatestAssetName.isEmpty()) {
@@ -78,7 +81,7 @@ CoreUpdateReleaseResolution::ReleaseResolutionResult CoreUpdateReleaseResolution
             QCoreApplication::translate("CoreUpdateService", "Using direct latest %1 package: %2")
                 .arg(displayName)
                 .arg(directLatestAssetName));
-        return resolvedRelease(release, platform);
+        return resolvedRelease(release, platform, /*fromBuiltInFallback=*/true);
     }
 
     ReleaseMetadata::GitHubRelease release;
@@ -88,9 +91,12 @@ CoreUpdateReleaseResolution::ReleaseResolutionResult CoreUpdateReleaseResolution
         QCoreApplication::translate("CoreUpdateService", "Checking the latest %1 release...")
             .arg(displayName));
 
-    // Metadata origin-first: it carries the digests package verification
-    // anchors on. Mirrors remain as fallback and are flagged as such.
-    const QList<QUrl> releaseUrls = buildGitHubMetadataCandidateUrls(backend.releasesApiUrl());
+    // Release metadata decides whether the checksum anchor can be trusted at all, so it
+    // is fetched official-first: GitHub first, the mirrors only if GitHub does not
+    // answer. A mirror that answered first could hand us a digest and checksum URLs it
+    // chose itself, which no later check could tell apart from GitHub's own.
+    bool metadataFromOfficial = false;
+    const QList<QUrl> releaseUrls = buildGitHubOfficialFirstCandidateUrls(backend.releasesApiUrl());
     for (const QUrl& candidateUrl : releaseUrls) {
         if (UpdateOps::isCancellationRequested(request.cancelCheck)) {
             return failedResolution(UpdateOps::cancelledResult(), platform);
@@ -130,7 +136,8 @@ CoreUpdateReleaseResolution::ReleaseResolutionResult CoreUpdateReleaseResolution
                 &release,
                 &parseError,
                 nullptr)) {
-            release.metadataFromMirror = !isGitHubOriginUrl(candidateUrl);
+            metadataFromOfficial = isGitHubOriginUrl(candidateUrl);
+            release.metadataFromMirror = !metadataFromOfficial;
             lastError.clear();
             break;
         }
@@ -142,9 +149,11 @@ CoreUpdateReleaseResolution::ReleaseResolutionResult CoreUpdateReleaseResolution
                 .arg(lastError));
     }
 
+    bool usedBuiltInFallback = false;
     if (release.tagName.trimmed().isEmpty()
         && !builtInFallbackRelease.tagName.trimmed().isEmpty()) {
         release = builtInFallbackRelease;
+        usedBuiltInFallback = true;
         UpdateOps::reportProgress(
             request.progressHandler,
             QCoreApplication::translate(
@@ -166,5 +175,8 @@ CoreUpdateReleaseResolution::ReleaseResolutionResult CoreUpdateReleaseResolution
             platform);
     }
 
-    return resolvedRelease(release, platform);
+    CoreUpdateReleaseResolution::ReleaseResolutionResult result =
+        resolvedRelease(release, platform, usedBuiltInFallback);
+    result.metadataFromOfficial = metadataFromOfficial;
+    return result;
 }

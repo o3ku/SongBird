@@ -136,6 +136,33 @@ ProxyCrashRestartPolicy::Decision ProxyCrashRestartPolicy::decide(
         auxiliary};
 }
 
+ProxyCrashRestartPolicy::Decision ProxyCrashRestartPolicy::decideAuxiliaryRecoveryFailure(
+    const QString& reason)
+{
+    int& count = crashCount(true);
+    ++count;
+    if (count > kMaxCrashRestarts) {
+        return Decision{
+            Action::DisableRestart,
+            QCoreApplication::translate(
+                "ProxySession", "%1 Auto-restart disabled after %2 consecutive failures.")
+                .arg(reason)
+                .arg(count),
+            0,
+            true};
+    }
+    const int delayMs = std::min(3000 * count, 30000);
+    return Decision{
+        Action::ScheduleRestart,
+        QCoreApplication::translate("ProxySession", "%1 Restarting in %2s... (attempt %3/%4)")
+            .arg(reason)
+            .arg(delayMs / 1000)
+            .arg(count)
+            .arg(kMaxCrashRestarts),
+        delayMs,
+        true};
+}
+
 int ProxyCrashRestartPolicy::crashCount(bool auxiliary) const
 {
     return auxiliary ? auxiliaryCrashRestartCount_ : coreCrashRestartCount_;

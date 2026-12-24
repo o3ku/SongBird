@@ -64,10 +64,41 @@ OperationResult importCustomConfigTextWithService(
     }
     file.close();
 
+    // Same commit-point rule as the other import paths: a cancel that landed
+    // while the temp file was being written must not add the server anyway.
+    if (QThread::currentThread()->isInterruptionRequested()) {
+        QFile::remove(tempFilePath);
+        return OperationResult::cancel(QCoreApplication::translate(
+            "AppBootstrap", "Subscription import cancelled."));
+    }
+
     item.address = tempFilePath;
     const OperationResult result = serverService.addServer(config, item);
     QFile::remove(tempFilePath);
     return result;
+}
+
+SubscriptionUpdateService::CancellationReasonProvider cancellationReasonProvider(
+    const std::shared_ptr<std::atomic<int>>& reasonState)
+{
+    return [reasonState]() {
+        return reasonState == nullptr
+            ? SubscriptionUpdateService::CancellationReason::None
+            : static_cast<SubscriptionUpdateService::CancellationReason>(reasonState->load());
+    };
+}
+
+// The same reason state, mapped onto the URL import service's own enum (it
+// sits below services/ and cannot include SubscriptionUpdateService.h). The
+// enumerators are declared in the same order in both.
+SubscriptionUrlImportService::CancellationReasonProvider urlImportCancellationReasonProvider(
+    const std::shared_ptr<std::atomic<int>>& reasonState)
+{
+    return [reasonState]() {
+        return reasonState == nullptr
+            ? SubscriptionUrlImportService::CancellationReason::None
+            : static_cast<SubscriptionUrlImportService::CancellationReason>(reasonState->load());
+    };
 }
 
 } // namespace
@@ -112,13 +143,15 @@ void SubscriptionWorkflowCoordinator::importClipboard(const QString& text)
     QObject* uiContext = resolvedUiContext();
     const std::weak_ptr<char> lifetimeGuard = resolvedLifetimeGuard();
     QPointer<SubscriptionWorkflowCoordinator> self(this);
-    QThread* thread = launchBackgroundThread([self, text, configPath, customConfigDirectory, uiContext, token, lifetimeGuard]() {
+    const CancellationReasonState cancellationReason = makeCancellationReasonState();
+    QThread* thread = launchBackgroundThread([self, text, configPath, customConfigDirectory, uiContext, token, lifetimeGuard, cancellationReason]() {
         JsonConfigRepository repository(configPath);
         SubscriptionService subscriptionService(repository);
         ServerService serverService(repository, customConfigDirectory);
         QNetworkAccessManager networkAccessManager;
         SubscriptionUpdateService subscriptionUpdateService(repository, subscriptionService, networkAccessManager);
         subscriptionUpdateService.setRawBackupDirectory(ConfigBackupService::backupDirectoryPathFor(configPath));
+        subscriptionUpdateService.setCancellationReasonProvider(cancellationReasonProvider(cancellationReason));
         Config workerConfig = repository.load();
         // A corrupt config parses to an empty Config; persisting that would
         // wipe the user's data, so abort the import instead.
@@ -133,8 +166,12 @@ void SubscriptionWorkflowCoordinator::importClipboard(const QString& text)
             return;
         }
 
+        // importFromText checks cancellation itself -- at entry and again
+        // before its save -- and words the result by reason, so there is no
+        // separate pre-check here to drift from it.
         OperationResult result = subscriptionUpdateService.importFromText(workerConfig, text);
-        if (!result.success) {
+        if (!result.success && !result.cancelled
+            && !QThread::currentThread()->isInterruptionRequested()) {
             const OperationResult customImportResult =
                 importCustomConfigTextWithService(text, workerConfig, serverService);
             if (customImportResult.success) {
@@ -153,6 +190,7 @@ void SubscriptionWorkflowCoordinator::importClipboard(const QString& text)
             }
         }, Qt::QueuedConnection);
     }, threadCallbacks_.trackBackgroundThread);
+    registerActiveWorker(thread, token, cancellationReason);
     thread->start();
 }
 
@@ -182,18 +220,22 @@ void SubscriptionWorkflowCoordinator::importSubscriptionUrls(const QString& text
     QObject* uiContext = resolvedUiContext();
     const std::weak_ptr<char> lifetimeGuard = resolvedLifetimeGuard();
     QPointer<SubscriptionWorkflowCoordinator> self(this);
-    QThread* thread = launchBackgroundThread([self, text, configPath, activeSubscriptionId, uiContext, token, lifetimeGuard]() {
+    const CancellationReasonState cancellationReason = makeCancellationReasonState();
+    QThread* thread = launchBackgroundThread([self, text, configPath, activeSubscriptionId, uiContext, token, lifetimeGuard, cancellationReason]() {
         JsonConfigRepository repository(configPath);
         SubscriptionService subscriptionService(repository);
         QNetworkAccessManager networkAccessManager;
         SubscriptionUpdateService subscriptionUpdateService(repository, subscriptionService, networkAccessManager);
         subscriptionUpdateService.setRawBackupDirectory(ConfigBackupService::backupDirectoryPathFor(configPath));
+        subscriptionUpdateService.setCancellationReasonProvider(cancellationReasonProvider(cancellationReason));
         SubscriptionUrlImportService importService(
             repository,
             subscriptionService,
             [&subscriptionUpdateService](Config& config, const QStringList& subscriptionIds) {
                 return subscriptionUpdateService.updateByIds(config, subscriptionIds);
             });
+        importService.setCancellationReasonProvider(
+            urlImportCancellationReasonProvider(cancellationReason));
         Config workerConfig = repository.load();
         // A corrupt config parses to an empty Config; persisting that would
         // wipe the user's data, so abort the import instead.
@@ -229,6 +271,7 @@ void SubscriptionWorkflowCoordinator::importSubscriptionUrls(const QString& text
             }
         }, Qt::QueuedConnection);
     }, threadCallbacks_.trackBackgroundThread);
+    registerActiveWorker(thread, token, cancellationReason);
     thread->start();
 }
 
@@ -291,12 +334,14 @@ void SubscriptionWorkflowCoordinator::updateByIds(
     QObject* uiContext = resolvedUiContext();
     const std::weak_ptr<char> lifetimeGuard = resolvedLifetimeGuard();
     QPointer<SubscriptionWorkflowCoordinator> self(this);
-    QThread* thread = launchBackgroundThread([self, configPath, subscriptionIds, activeSubscriptionId, uiContext, useProxy, token, lifetimeGuard]() {
+    const CancellationReasonState cancellationReason = makeCancellationReasonState();
+    QThread* thread = launchBackgroundThread([self, configPath, subscriptionIds, activeSubscriptionId, uiContext, useProxy, token, lifetimeGuard, cancellationReason]() {
         JsonConfigRepository repository(configPath);
         SubscriptionService subscriptionService(repository);
         QNetworkAccessManager networkAccessManager;
         SubscriptionUpdateService subscriptionUpdateService(repository, subscriptionService, networkAccessManager);
         subscriptionUpdateService.setRawBackupDirectory(ConfigBackupService::backupDirectoryPathFor(configPath));
+        subscriptionUpdateService.setCancellationReasonProvider(cancellationReasonProvider(cancellationReason));
         Config workerConfig = repository.load();
         // A corrupt config parses to an empty Config; persisting that would
         // wipe the user's data, so abort the update instead.
@@ -338,7 +383,51 @@ void SubscriptionWorkflowCoordinator::updateByIds(
             }
         }, Qt::QueuedConnection);
     }, threadCallbacks_.trackBackgroundThread);
+    registerActiveWorker(thread, token, cancellationReason);
     thread->start();
+}
+
+void SubscriptionWorkflowCoordinator::cancelActiveUpdate(
+    SubscriptionUpdateService::CancellationReason reason)
+{
+    if (!backgroundTasks_.isKindActive(BackgroundTaskCoordinator::Kind::SubscriptionUpdate)
+        || activeWorkerThread_.isNull()) {
+        return;
+    }
+    if (activeCancellationReason_ != nullptr) {
+        int expected = static_cast<int>(SubscriptionUpdateService::CancellationReason::None);
+        // The first reason is the cause the user sees; a later startup or
+        // shutdown interrupting an already-cancelling update does not rewrite it.
+        activeCancellationReason_->compare_exchange_strong(expected, static_cast<int>(reason));
+    }
+    activeWorkerThread_->requestInterruption();
+}
+
+SubscriptionWorkflowCoordinator::CancellationReasonState
+SubscriptionWorkflowCoordinator::makeCancellationReasonState()
+{
+    return std::make_shared<std::atomic<int>>(
+        static_cast<int>(SubscriptionUpdateService::CancellationReason::None));
+}
+
+void SubscriptionWorkflowCoordinator::registerActiveWorker(
+    QThread* thread,
+    const BackgroundTaskCoordinator::Token& token,
+    const CancellationReasonState& reasonState)
+{
+    activeWorkerThread_ = thread;
+    activeToken_ = token;
+    activeCancellationReason_ = reasonState;
+}
+
+void SubscriptionWorkflowCoordinator::clearActiveWorker(
+    const BackgroundTaskCoordinator::Token& token)
+{
+    if (activeToken_.kind == token.kind && activeToken_.generation == token.generation) {
+        activeWorkerThread_.clear();
+        activeToken_ = {};
+        activeCancellationReason_.reset();
+    }
 }
 
 BackgroundTaskCoordinator::Token SubscriptionWorkflowCoordinator::beginSubscriptionTask(bool reportAlreadyRunning)
@@ -364,6 +453,7 @@ void SubscriptionWorkflowCoordinator::finishOnUiThread(
     if (lifetimeGuard.expired()) {
         return;
     }
+    clearActiveWorker(token);
     if (!backgroundTasks_.isCurrent(token)) {
         return;
     }

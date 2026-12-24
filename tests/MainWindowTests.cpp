@@ -1,6 +1,7 @@
 #include <QtTest>
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QBoxLayout>
 #include <QClipboard>
@@ -83,7 +84,10 @@ private slots:
     void logContextMenuUsesViewportCoordinates();
     void toolbarOrdersSettingsSubscriptionsAndRoutingButtons();
     void helpMenuCheckForUpdatesEmitsSignal();
+    void connectSoloServerActionEmitsSignalWithSelectedServer();
+    void groupSessionKeepsTheAnchorRowHighlightedUntilTheCoreAnswers();
     void shortcutsCheatSheetListsEveryInstalledShortcut();
+    void shortcutsCheatSheetMacSpellingNamesTheKeysPressedOnMacOS();
     void routingToolbarButtonEmitsRoutingSettingsSignal();
     void toolbarUsesFullWidthLayoutAndCompactVerticalMargins();
     void runtimeToolbarButtonsUseRoutingComboDefaultBorder();
@@ -101,6 +105,7 @@ private slots:
     void restoreAndCaptureUiStatePreservesQrPreviewVisibility();
     void subscriptionViewSupportMapsTabKeysAndLabels();
     void subscriptionServerIndexIdsSkipsOtherSubscriptionsAndBlankIds();
+    void serverModelMovesTheCurrentMarkWithoutAResetWhenOnlyTheCurrentIdChanged();
     void windowLayoutStateSupportCapturesAndRestoresServerColumnWidths();
     void serverTableColumnLayoutPolicyClampsAndSharesWidth();
     void mediumMainWindowHidesAddressAndAutoCollapsesSharePanel();
@@ -108,6 +113,7 @@ private slots:
     void trayMenuSupportBuildsServerAndRoutingEntries();
     void trayMenuSupportFiltersServersToCurrentSubscriptionGroup();
     void trayMenuSupportReservesIconColumnForPlainItems();
+    void trayMenuRebuildDoesNotAccumulateActionGroups();
     void logDelegateUsesViewportWidthForSingleLineHeight();
     void logDelegateKeepsReportedSingleLineAtWideWidth();
     void logViewRelayoutsItemHeightAfterResize();
@@ -122,6 +128,7 @@ private slots:
     void serverContextMenuSelectsClickedUnselectedRow();
     void serverContextMenuCopyUrlActionSupportsSingleAndMultiSelection();
     void serverContextMenuOnUngroupedBlankAreaShowsAddServerOnly();
+    void serverContextMenuFavoriteActionDoesNotOutliveTheMenu();
     void setConfigReappliesFallbackSubscriptionFilterWhenSelectedTabDisappears();
     void subscriptionTabsFollowTheSubscriptionListOrderAndPinUngroupedLast();
     void subscriptionTabToolTipReportsTheLastRefresh();
@@ -150,10 +157,16 @@ private slots:
     void statusBarSupportFormatsLabelsAndTransientState();
     void windowTitleSupportFormatsAndElidesRuntimeState();
     void coreStatusRemainsStartingUntilStrictActivation();
+    void inconsistentToggleNamesTheUnmetCondition();
+    void trayTooltipNamesInconsistentInsteadOfStarting();
     void runtimeStatusLabelsRemainVisibleInStatusBar();
     void realtimeTrafficAndCoreSelectedNodeLabelsShowAndHide();
     void serverSelectionDoesNotShowTransientStatusMessage();
     void longBackgroundTaskStatusUsesThreeDotsAndTooltip();
+    void backgroundTaskCancelButtonOnlyShowsForCancellableTasks();
+    void trayProxyToggleTextAndEnablementFollowProxyState();
+    void disabledActionsNameTheirBlockerInTooltips();
+    void menusThatCarryDisabledReasonsShowActionTooltips();
     void requestExitShowsConfirmationEvenWhenHideToTrayIsEnabled();
     void requestExitConfirmationUsesMainWindowAsParentWhenHidden();
     void statusLabelsUseThemePropertiesInsteadOfInlineStyleSheets();
@@ -778,6 +791,88 @@ void MainWindowTests::helpMenuCheckForUpdatesEmitsSignal()
     QCOMPARE(spy.count(), 1);
 }
 
+// P1-3's group-session escape hatch. The action is a permanent citizen of the window (the menu
+// offers it only while a location-group session runs), and triggering it must carry the
+// selected server id to the coordinator path that bypasses ServerActivationGestureLogic.
+void MainWindowTests::connectSoloServerActionEmitsSignalWithSelectedServer()
+{
+    MainWindow window;
+    Config config = createServerSelectionConfig();
+    window.setConfig(config);
+    QCoreApplication::processEvents();
+
+    auto* action = window.findChild<QAction*>(QStringLiteral("connectSoloServerAction"));
+    QVERIFY(action != nullptr);
+    QCOMPARE(action->text(), QStringLiteral("Connect as Single Server"));
+
+    auto* serverView = window.findChild<QTableView*>(QStringLiteral("serverTableView"));
+    QVERIFY(serverView != nullptr);
+    // Sync the action state once through a real selection cycle, then drop the selection: the
+    // action must disable with it (a dead click without a row to act on).
+    selectServerByDisplayName(serverView, QStringLiteral("Second"));
+    QCoreApplication::processEvents();
+    QVERIFY(action->isEnabled());
+
+    serverView->selectionModel()->clearSelection();
+    QCoreApplication::processEvents();
+    QVERIFY(!action->isEnabled());
+
+    selectServerByDisplayName(serverView, QStringLiteral("Second"));
+    QCoreApplication::processEvents();
+    QVERIFY(action->isEnabled());
+
+    QSignalSpy spy(&window, SIGNAL(connectSoloServerRequested(QString)));
+    QVERIFY(spy.isValid());
+
+    action->trigger();
+    QCoreApplication::processEvents();
+
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.takeFirst().at(0).toString(), QStringLiteral("server-2"));
+}
+// A group session's current-row mark follows the member the core's auto-select group uses, but
+// between activation and the first Clash-API answer nobody knows that member yet -- the anchor
+// keeps the highlight instead of the mark being dropped outright (the same fallback
+// showCurrentServerInTable applies).
+void MainWindowTests::groupSessionKeepsTheAnchorRowHighlightedUntilTheCoreAnswers()
+{
+    MainWindow window;
+    window.setConfig(createServerSelectionConfig());
+    QCoreApplication::processEvents();
+
+    auto* model = window.findChild<ServerTableModel*>();
+    QVERIFY(model != nullptr);
+    const auto currentRowId = [model]() {
+        for (int row = 0; row < model->rowCount(); ++row) {
+            if (model->data(model->index(row, 0), ServerTableModel::IsCurrentServerRole).toBool()) {
+                return model->itemAt(row)->indexId;
+            }
+        }
+        return QString();
+    };
+    QCOMPARE(currentRowId(), QStringLiteral("server-1"));
+
+    // A group session starts on the anchor's group: no in-core answer yet.
+    RuntimeStateSnapshot snapshot;
+    snapshot.currentServerName = QStringLiteral("JP group, 3 node(s)");
+    snapshot.activeLocationGroupId = QStringLiteral("JP");
+    snapshot.activeLocationGroupMemberCount = 3;
+    window.applyRuntimeState(snapshot);
+    QCOMPARE(currentRowId(), QStringLiteral("server-1"));
+
+    // The core answers member-3: the mark moves to it.
+    snapshot.currentInCoreServerId = QStringLiteral("server-3");
+    window.applyRuntimeState(snapshot);
+    QCOMPARE(currentRowId(), QStringLiteral("server-3"));
+
+    // Back to a single-node session: the anchor (currentIndexId) carries the mark again.
+    snapshot.activeLocationGroupId.clear();
+    snapshot.activeLocationGroupMemberCount = 0;
+    snapshot.currentInCoreServerId.clear();
+    window.applyRuntimeState(snapshot);
+    QCOMPARE(currentRowId(), QStringLiteral("server-1"));
+}
+
 void MainWindowTests::shortcutsCheatSheetListsEveryInstalledShortcut()
 {
     MainWindow window;
@@ -841,6 +936,45 @@ void MainWindowTests::shortcutsCheatSheetListsEveryInstalledShortcut()
     missingFromWindow.sort();
     QVERIFY2(missingFromWindow.isEmpty(),
              qPrintable(QStringLiteral("Documented but not installed: %1").arg(missingFromWindow.join(QStringLiteral(", ")))));
+}
+
+void MainWindowTests::shortcutsCheatSheetMacSpellingNamesTheKeysPressedOnMacOS()
+{
+    // On macOS Qt maps Ctrl to Command and Alt to Option, so the neutral
+    // spelling would name keys the user does not press. The glyph mapping is
+    // derived from the sequences, so it is verifiable off macOS too.
+    const auto macKeys = [](const QList<QKeySequence>& sequences, const QString& authored) {
+        return ShortcutsCheatSheetDialog::macStyleKeys(sequences, authored);
+    };
+    QCOMPARE(macKeys({QKeySequence(Qt::ALT | Qt::Key_P)}, QStringLiteral("Alt+P")),
+             QStringLiteral("⌥P"));
+    QCOMPARE(macKeys({QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T)},
+                     QStringLiteral("Ctrl+Shift+T")),
+             QStringLiteral("⇧⌘T"));
+    QCOMPARE(macKeys({QKeySequence(QKeySequence::Find)}, QStringLiteral("Ctrl+F")),
+             QStringLiteral("⌘F"));
+    // Return/Enter collapse to the one glyph macOS prints.
+    QCOMPARE(macKeys({QKeySequence(Qt::Key_Return), QKeySequence(Qt::Key_Enter)},
+                     QStringLiteral("Enter")),
+             QStringLiteral("↩"));
+    QCOMPARE(macKeys({QKeySequence(Qt::CTRL | Qt::Key_Return),
+                      QKeySequence(Qt::CTRL | Qt::Key_Enter)},
+                     QStringLiteral("Ctrl+Enter")),
+             QStringLiteral("⌘↩"));
+    // Shift+/ is the same physical chord as Shift+? and is not listed twice.
+    QCOMPARE(macKeys({QKeySequence(Qt::SHIFT | Qt::Key_Question),
+                      QKeySequence(Qt::SHIFT | Qt::Key_Slash)},
+                     QStringLiteral("Shift+?")),
+             QStringLiteral("⇧?"));
+    // The standard Delete chord is the Backspace key on macOS.
+    QCOMPARE(macKeys({QKeySequence(QKeySequence::Delete)}, QStringLiteral("Delete")),
+             QStringLiteral("⌫"));
+    // The range row has no sequences; the authored spelling is substituted.
+    QCOMPARE(macKeys({}, QStringLiteral("Alt+1 .. Alt+9")),
+             QStringLiteral("⌥1 .. ⌥9"));
+    QCOMPARE(macKeys({QKeySequence(Qt::Key_T), QKeySequence(Qt::Key_B)},
+                     QStringLiteral("T / B")),
+             QStringLiteral("T / B"));
 }
 
 void MainWindowTests::routingToolbarButtonEmitsRoutingSettingsSignal()
@@ -1339,16 +1473,28 @@ void MainWindowTests::proxyToggleButtonUsesCheckedStateAndEmitsSignals()
 
     // Runtime state arrives as one snapshot, so the test keeps a snapshot and mutates the fields
     // it cares about: applyRuntimeState() replaces every field rather than merging one in.
+    // Inconsistent here is the external proxy-off shape: the core still runs but
+    // the system proxy is off, so the toggle stays enabled and acts as Stop.
     RuntimeStateSnapshot snapshot;
     snapshot.proxyUiState = ProxyUiState::Inconsistent;
+    snapshot.coreRunning = true;
+    snapshot.coreReady = true;
+    snapshot.systemProxyApplied = false;
+    snapshot.outboundReachable = true;
     window.applyRuntimeState(snapshot);
     QCoreApplication::processEvents();
-    QCOMPARE(proxyButton->text(), QStringLiteral("RETRY"));
+    QCOMPARE(proxyButton->text(), QStringLiteral("STOP"));
     QVERIFY(!proxyButton->isChecked());
     QVERIFY(proxyButton->isEnabled());
+    QCOMPARE(proxyButton->toolTip(), QStringLiteral("System proxy is off while the core is running. Stop the session, then start it again to restore the proxy."));
+
+    proxyButton->click();
+    QCoreApplication::processEvents();
+    QCOMPARE(disableSpy.count(), 1);
 
     snapshot.currentServerLocation = QStringLiteral("United States, Los Angeles");
     snapshot.proxyUiState = ProxyUiState::Active;
+    snapshot.systemProxyApplied = true;
     window.applyRuntimeState(snapshot);
     QCoreApplication::processEvents();
     QCOMPARE(proxyButton->text(), QStringLiteral("STOP"));
@@ -1357,14 +1503,21 @@ void MainWindowTests::proxyToggleButtonUsesCheckedStateAndEmitsSignals()
 
     proxyButton->click();
     QCoreApplication::processEvents();
-    QCOMPARE(disableSpy.count(), 1);
+    QCOMPARE(disableSpy.count(), 2);
 
+    // Back to Inconsistent with the proxy off: Stop stays usable, it does not
+    // go back to a disabled START.
     snapshot.proxyUiState = ProxyUiState::Inconsistent;
+    snapshot.systemProxyApplied = false;
     window.applyRuntimeState(snapshot);
     QCoreApplication::processEvents();
-    QCOMPARE(proxyButton->text(), QStringLiteral("RETRY"));
+    QCOMPARE(proxyButton->text(), QStringLiteral("STOP"));
     QVERIFY(!proxyButton->isChecked());
     QVERIFY(proxyButton->isEnabled());
+
+    proxyButton->click();
+    QCoreApplication::processEvents();
+    QCOMPARE(disableSpy.count(), 3);
 }
 
 void MainWindowTests::proxyToggleButtonRemainsEnabledToDisableActiveProxyWithoutServers()
@@ -1600,6 +1753,34 @@ void MainWindowTests::subscriptionServerIndexIdsSkipsOtherSubscriptionsAndBlankI
         QStringList({QStringLiteral("server-1"), QStringLiteral("server-4")}));
     QVERIFY(MainWindowServerSelectionSupport::subscriptionServerIndexIds(&model, QStringLiteral("sub-missing")).isEmpty());
     QVERIFY(MainWindowServerSelectionSupport::subscriptionServerIndexIds(nullptr, QStringLiteral("sub-a")).isEmpty());
+}
+
+// Activating another node re-syncs the window with the same server list. Only the current mark
+// moves, so the model repaints the two rows instead of resetting every view and proxy row.
+void MainWindowTests::serverModelMovesTheCurrentMarkWithoutAResetWhenOnlyTheCurrentIdChanged()
+{
+    QList<VmessItem> servers;
+    servers.append(createServer(QStringLiteral("server-1"), QStringLiteral("First"), 1));
+    servers.append(createServer(QStringLiteral("server-2"), QStringLiteral("Second"), 2));
+    servers.append(createServer(QStringLiteral("server-3"), QStringLiteral("Third"), 3));
+
+    ServerTableModel model;
+    model.setItems(servers, QStringLiteral("server-1"));
+
+    QSignalSpy resetSpy(&model, &QAbstractItemModel::modelReset);
+    QSignalSpy dataChangedSpy(&model, &QAbstractItemModel::dataChanged);
+    model.setItems(servers, QStringLiteral("server-3"));
+
+    QCOMPARE(resetSpy.count(), 0);
+    QVERIFY(dataChangedSpy.count() >= 1);
+    QVERIFY(!model.data(model.index(0, 0), ServerTableModel::IsCurrentServerRole).toBool());
+    QVERIFY(model.data(model.index(2, 0), ServerTableModel::IsCurrentServerRole).toBool());
+
+    // Any change to the rows themselves still resets.
+    servers[1].testResult = QStringLiteral("120ms");
+    model.setItems(servers, QStringLiteral("server-3"));
+    QCOMPARE(resetSpy.count(), 1);
+    QVERIFY(model.data(model.index(2, 0), ServerTableModel::IsCurrentServerRole).toBool());
 }
 
 void MainWindowTests::windowLayoutStateSupportCapturesAndRestoresServerColumnWidths()
@@ -1863,6 +2044,7 @@ void MainWindowTests::trayMenuSupportBuildsServerAndRoutingEntries()
         QStringLiteral("2.2.1"),
         QStringLiteral("First"),
         ProxyUiState::Active,
+        false,
         true,
         false,
         true,
@@ -1872,11 +2054,42 @@ void MainWindowTests::trayMenuSupportBuildsServerAndRoutingEntries()
         QStringLiteral("SongBird 2.2.1\nCurrent: First\nAuto Run: OFF\nRouting: Direct\nCore Running | Proxy ON | Tun ON"));
     QVERIFY(!tooltip.contains(QStringLiteral("Advanced")));
 
+    // Up on a waived outbound check, the tray must not claim a verified exit.
+    const QString unverifiedTooltip = TrayMenuSupport::buildToolTip(
+        nullptr,
+        QStringLiteral("2.2.1"),
+        QStringLiteral("First"),
+        ProxyUiState::Active,
+        true,
+        true,
+        false,
+        true,
+        QStringLiteral("Direct"));
+    QVERIFY2(unverifiedTooltip.contains(
+                 QStringLiteral("Core Running (exit unverified) | Proxy ON | Tun ON")),
+        qPrintable(unverifiedTooltip));
+
+    // The flag can outlive the session; a stopped core is just stopped.
+    const QString stoppedTooltip = TrayMenuSupport::buildToolTip(
+        nullptr,
+        QStringLiteral("2.2.1"),
+        QStringLiteral("First"),
+        ProxyUiState::Idle,
+        true,
+        false,
+        false,
+        false,
+        QStringLiteral("Direct"));
+    QVERIFY2(stoppedTooltip.contains(QStringLiteral("Core Stopped | Proxy OFF | Tun OFF")),
+        qPrintable(stoppedTooltip));
+    QVERIFY(!stoppedTooltip.contains(QStringLiteral("unverified")));
+
     const QString advancedOnlyTooltip = TrayMenuSupport::buildToolTip(
         nullptr,
         QStringLiteral("2.2.1"),
         QStringLiteral("First"),
         ProxyUiState::Active,
+        false,
         true,
         false,
         false,
@@ -1937,6 +2150,56 @@ void MainWindowTests::trayMenuSupportFiltersServersToCurrentSubscriptionGroup()
         subscriptions,
         QStringLiteral("missing-current-server"));
     QCOMPARE(filtered.size(), servers.size());
+}
+
+// Every window sync and every speed-test batch rebuilds the tray's server and routing menus.
+// QMenu::clear() only deletes actions, so a group parented to the menu used to survive each
+// rebuild; the child count has to settle instead of growing by one per rebuild.
+void MainWindowTests::trayMenuRebuildDoesNotAccumulateActionGroups()
+{
+    QList<TrayServerEntry> servers;
+    servers.append(TrayServerEntry{QStringLiteral("server-1"), QStringLiteral("First"), QStringLiteral("42 ms")});
+    servers.append(TrayServerEntry{QStringLiteral("server-2"), QStringLiteral("Second"), QString()});
+    QList<TrayRoutingEntry> routings;
+    routings.append(TrayRoutingEntry{QStringLiteral("routing-1"), QStringLiteral("Global"), QString()});
+    routings.append(TrayRoutingEntry{QStringLiteral("routing-2"), QStringLiteral("Direct"), QString()});
+
+    QObject receiver;
+    QMenu serverMenu;
+    QMenu routingMenu;
+    const auto ignore = [](const QString&) {};
+    const auto directGroups = [](const QMenu& menu) {
+        return menu.findChildren<QActionGroup*>(QString(), Qt::FindDirectChildrenOnly).size();
+    };
+
+    TrayMenuSupport::rebuildServerMenu(&serverMenu, servers, QStringLiteral("server-1"), &receiver, ignore);
+    TrayMenuSupport::rebuildRoutingMenu(&routingMenu, routings, QStringLiteral("routing-1"), &receiver, ignore);
+    const int serverChildrenAfterFirstBuild = serverMenu.children().size();
+    const int routingChildrenAfterFirstBuild = routingMenu.children().size();
+
+    for (int rebuild = 0; rebuild < 20; ++rebuild) {
+        TrayMenuSupport::rebuildServerMenu(&serverMenu, servers, QStringLiteral("server-2"), &receiver, ignore);
+        TrayMenuSupport::rebuildRoutingMenu(&routingMenu, routings, QStringLiteral("routing-2"), &receiver, ignore);
+    }
+
+    QCOMPARE(directGroups(serverMenu), 1);
+    QCOMPARE(directGroups(routingMenu), 1);
+    QCOMPARE(serverMenu.children().size(), serverChildrenAfterFirstBuild);
+    QCOMPARE(routingMenu.children().size(), routingChildrenAfterFirstBuild);
+
+    // The rebuilt group still makes the entries exclusive.
+    auto* second = serverMenu.findChild<QAction*>(QStringLiteral("trayServerAction_1"));
+    QVERIFY(second != nullptr);
+    QVERIFY(second->actionGroup() != nullptr);
+    QVERIFY(second->actionGroup()->isExclusive());
+
+    // An empty list leaves only the placeholder, and no group.
+    TrayMenuSupport::rebuildServerMenu(&serverMenu, {}, QString(), &receiver, ignore);
+    TrayMenuSupport::rebuildRoutingMenu(&routingMenu, {}, QString(), &receiver, ignore);
+    QCOMPARE(directGroups(serverMenu), 0);
+    QCOMPARE(directGroups(routingMenu), 0);
+    QCOMPARE(serverMenu.actions().size(), 1);
+    QCOMPARE(routingMenu.actions().size(), 1);
 }
 
 void MainWindowTests::trayMenuSupportReservesIconColumnForPlainItems()
@@ -2462,6 +2725,57 @@ void MainWindowTests::serverContextMenuCopyUrlActionSupportsSingleAndMultiSelect
     QVERIFY(!secondShareUrl.isEmpty());
     QVERIFY(waitForClipboardText(firstShareUrl + QChar('\n') + secondShareUrl));
     QVERIFY(multiSelectionActions.contains(QStringLiteral("Copy Url")));
+}
+
+// The favorite toggle is built per right-click. It used to be parented to the table view, so it
+// (and the id list its slot captures) outlived the menu that deletes itself on hide.
+void MainWindowTests::serverContextMenuFavoriteActionDoesNotOutliveTheMenu()
+{
+    MainWindow window;
+    Config config = createServerSelectionConfig();
+    window.setConfig(config);
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* serverView = window.findChild<QTableView*>(QStringLiteral("serverTableView"));
+    QVERIFY(serverView != nullptr);
+    const QModelIndex firstIndex = serverView->model()->index(0, 0);
+    QVERIFY(firstIndex.isValid());
+    selectServerRow(serverView, firstIndex.row());
+    QCoreApplication::processEvents();
+    const QPoint menuPoint = serverView->visualRect(firstIndex).center();
+
+    const auto favoriteActionsUnderView = [serverView]() {
+        return serverView->findChildren<QAction*>(QStringLiteral("toggleServerFavoriteAction")).size();
+    };
+
+    for (int pass = 0; pass < 5; ++pass) {
+        QTimer::singleShot(0, []() {
+            for (QWidget* widget : QApplication::topLevelWidgets()) {
+                if (auto* menu = qobject_cast<QMenu*>(widget)) {
+                    menu->close();
+                }
+            }
+        });
+        QMetaObject::invokeMethod(
+            &window,
+            "showServerContextMenu",
+            Qt::DirectConnection,
+            Q_ARG(QPoint, menuPoint));
+        QCoreApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+
+    QCOMPARE(favoriteActionsUnderView(), 0);
+
+    // Owning the action through the menu must not break the toggle itself.
+    QSignalSpy toggleSpy(&window, SIGNAL(toggleServerFavoriteRequested(QStringList,bool)));
+    QVERIFY(toggleSpy.isValid());
+    QVERIFY(triggerServerContextMenuAction(window, menuPoint, QStringLiteral("toggleServerFavoriteAction")));
+    QTRY_COMPARE(toggleSpy.count(), 1);
+    QCOMPARE(toggleSpy.at(0).at(0).toStringList().size(), 1);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QCOMPARE(favoriteActionsUnderView(), 0);
 }
 
 void MainWindowTests::serverContextMenuOnUngroupedBlankAreaShowsAddServerOnly()
@@ -3536,6 +3850,7 @@ void MainWindowTests::windowTitleSupportFormatsAndElidesRuntimeState()
         QString(),
         ProxyUiState::Idle,
         false,
+        false,
         widget.fontMetrics(),
         300);
     QCOMPARE(defaultTitle, QStringLiteral("SongBird [Unknown] [None] [Proxy OFF] [TUN OFF]"));
@@ -3545,12 +3860,36 @@ void MainWindowTests::windowTitleSupportFormatsAndElidesRuntimeState()
         QStringLiteral("sing-box"),
         longServerName,
         ProxyUiState::Active,
+        false,
         true,
         widget.fontMetrics(),
         90);
     QVERIFY(activeTitle.startsWith(QStringLiteral("SongBird [sing-box] [")));
     QVERIFY(activeTitle.contains(QStringLiteral("[Proxy ON] [TUN ON]")));
     QVERIFY(!activeTitle.contains(longServerName));
+
+    // Up on a waived outbound check, the title must not claim a verified exit.
+    const QString unverifiedTitle = MainWindowTitleSupport::formatWindowTitle(
+        QStringLiteral("sing-box"),
+        QStringLiteral("First"),
+        ProxyUiState::Active,
+        true,
+        true,
+        widget.fontMetrics(),
+        300);
+    QCOMPARE(unverifiedTitle,
+        QStringLiteral("SongBird [sing-box] [First] [Proxy ON (exit unverified)] [TUN ON]"));
+
+    // The flag can outlive the session; a stopped proxy is just off.
+    const QString stoppedTitle = MainWindowTitleSupport::formatWindowTitle(
+        QStringLiteral("sing-box"),
+        QStringLiteral("First"),
+        ProxyUiState::Idle,
+        true,
+        false,
+        widget.fontMetrics(),
+        300);
+    QCOMPARE(stoppedTitle, QStringLiteral("SongBird [sing-box] [First] [Proxy OFF] [TUN OFF]"));
 }
 
 void MainWindowTests::coreStatusRemainsStartingUntilStrictActivation()
@@ -3565,13 +3904,67 @@ void MainWindowTests::coreStatusRemainsStartingUntilStrictActivation()
 
     RuntimeStateSnapshot snapshot;
     snapshot.proxyUiState = ProxyUiState::Inconsistent;
+    snapshot.coreRunning = true;
+    snapshot.coreReady = true;
+    snapshot.systemProxyApplied = false;
+    snapshot.outboundReachable = true;
     window.applyRuntimeState(snapshot);
     QCoreApplication::processEvents();
 
-    QCOMPARE(proxyButton->text(), QStringLiteral("RETRY"));
-    QVERIFY(proxyButton->toolTip().contains(QStringLiteral("retry startup")));
+    QCOMPARE(proxyButton->toolTip(), QStringLiteral("System proxy is off while the core is running. Stop the session, then start it again to restore the proxy."));
+    QCOMPARE(proxyButton->text(), QStringLiteral("STOP"));
     QVERIFY(!proxyButton->isChecked());
     QVERIFY(proxyButton->isEnabled());
+}
+
+void MainWindowTests::inconsistentToggleNamesTheUnmetCondition()
+{
+    MainWindow window;
+    Config config = createServerSelectionConfig();
+    window.setConfig(config);
+    window.setExistingCoreTypes({CoreType::SingBox});
+
+    auto* proxyButton = window.findChild<QToolButton*>(QStringLiteral("proxyToggleButton"));
+    QVERIFY(proxyButton != nullptr);
+
+    // Ready core, proxy applied, outbound silent: the problem is reachability,
+    // not the proxy, so the tooltip says so instead of the proxy-off line.
+    RuntimeStateSnapshot snapshot;
+    snapshot.proxyUiState = ProxyUiState::Inconsistent;
+    snapshot.coreRunning = true;
+    snapshot.coreReady = true;
+    snapshot.systemProxyApplied = true;
+    snapshot.outboundReachable = false;
+    window.applyRuntimeState(snapshot);
+    QCoreApplication::processEvents();
+    QCOMPARE(proxyButton->toolTip(), QStringLiteral("Outbound is unreachable. Check the server and network, then stop and restart the session."));
+    QVERIFY(proxyButton->isEnabled());
+
+    // Core gone while the ready flag is stale: the tooltip names the core.
+    snapshot.coreRunning = false;
+    snapshot.coreReady = true;
+    snapshot.systemProxyApplied = false;
+    snapshot.outboundReachable = false;
+    window.applyRuntimeState(snapshot);
+    QCoreApplication::processEvents();
+    QCOMPARE(proxyButton->toolTip(), QStringLiteral("Core is not running. Stop the session, then start it again."));
+    QVERIFY(proxyButton->isEnabled());
+}
+
+void MainWindowTests::trayTooltipNamesInconsistentInsteadOfStarting()
+{
+    const QString tooltip = TrayMenuSupport::buildToolTip(
+        nullptr,
+        QStringLiteral("2.2.1"),
+        QStringLiteral("First"),
+        ProxyUiState::Inconsistent,
+        false,
+        false,
+        false,
+        true,
+        QStringLiteral("Direct (Advanced)"));
+    QVERIFY(tooltip.contains(QStringLiteral("Core Inconsistent | Proxy OFF | Tun ON")));
+    QVERIFY(!tooltip.contains(QStringLiteral("Core Starting")));
 }
 
 void MainWindowTests::runtimeStatusLabelsRemainVisibleInStatusBar()
@@ -3676,6 +4069,211 @@ void MainWindowTests::longBackgroundTaskStatusUsesThreeDotsAndTooltip()
     QVERIFY(backgroundTaskStatusLabel->text().endsWith(QStringLiteral("...")));
     QVERIFY(backgroundTaskStatusLabel->text().size() < expectedFullText.size());
     QCOMPARE(backgroundTaskStatusLabel->toolTip(), expectedFullText);
+}
+
+void MainWindowTests::backgroundTaskCancelButtonOnlyShowsForCancellableTasks()
+{
+    MainWindow window;
+    window.setConfig(Config());
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* cancelButton = window.findChild<QToolButton*>(QStringLiteral("backgroundTaskCancelButton"));
+    QVERIFY(cancelButton != nullptr);
+    QVERIFY(!cancelButton->isVisible());
+
+    QSignalSpy cancelSpy(&window, &MainWindow::cancelBackgroundTaskRequested);
+    window.setBackgroundTaskRunning(true);
+    window.setBackgroundTaskDescription(QStringLiteral("Updating core"));
+    QCoreApplication::processEvents();
+    QVERIFY(!cancelButton->isVisible());
+
+    window.setBackgroundTaskCancellable(true);
+    window.setBackgroundTaskDescription(QStringLiteral("Updating subscriptions"));
+    QCoreApplication::processEvents();
+    QVERIFY(cancelButton->isVisible());
+    cancelButton->click();
+    QCOMPARE(cancelSpy.count(), 1);
+
+    // The task kind switches under a running task (a cancellable update hands
+    // the slot to a non-cancellable one): the button must hide again, not
+    // linger as a cancel for a task that cannot be cancelled.
+    window.setBackgroundTaskCancellable(false);
+    window.setBackgroundTaskDescription(QStringLiteral("Updating core"));
+    QCoreApplication::processEvents();
+    QVERIFY(!cancelButton->isVisible());
+
+    window.setBackgroundTaskRunning(false);
+    QCoreApplication::processEvents();
+    QVERIFY(!cancelButton->isVisible());
+}
+
+void MainWindowTests::trayProxyToggleTextAndEnablementFollowProxyState()
+{
+    QCOMPARE(TrayMenuSupport::proxyToggleActionText(ProxyUiState::Idle),
+             QStringLiteral("Start Proxy"));
+    QVERIFY(TrayMenuSupport::proxyToggleActionEnabled(ProxyUiState::Idle));
+    QCOMPARE(TrayMenuSupport::proxyToggleActionText(ProxyUiState::Active),
+             QStringLiteral("Stop Proxy"));
+    QVERIFY(TrayMenuSupport::proxyToggleActionEnabled(ProxyUiState::Active));
+    // Inconsistent stops, exactly like the toolbar toggle; a transition disables.
+    QCOMPARE(TrayMenuSupport::proxyToggleActionText(ProxyUiState::Inconsistent),
+             QStringLiteral("Stop Proxy"));
+    QVERIFY(TrayMenuSupport::proxyToggleActionEnabled(ProxyUiState::Inconsistent));
+    // Transitioning covers stopping too and carries no direction, so its text
+    // is neutral rather than "Starting...".
+    QCOMPARE(TrayMenuSupport::proxyToggleActionText(ProxyUiState::Transitioning),
+             QStringLiteral("Working..."));
+    QVERIFY(!TrayMenuSupport::proxyToggleActionEnabled(ProxyUiState::Transitioning));
+
+    // The tray item routes through the toolbar toggle path, so triggering it from
+    // Idle with an active server asks for the proxy to start.
+    MainWindow window;
+    window.setConfig(createServerSelectionConfig());
+    window.setExistingCoreTypes({CoreType::SingBox});
+    QCoreApplication::processEvents();
+    QSignalSpy enableSpy(&window, SIGNAL(enableSystemProxyRequested()));
+    QVERIFY(enableSpy.isValid());
+    window.triggerProxyToggle();
+    QCOMPARE(enableSpy.count(), 1);
+}
+
+void MainWindowTests::disabledActionsNameTheirBlockerInTooltips()
+{
+    MainWindow window;
+    window.setConfig(createServerSelectionConfig());
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* updateAction = window.findChild<QAction*>(QStringLiteral("updateSubscriptionsAction"));
+    auto* testAction = window.findChild<QAction*>(QStringLiteral("testAction"));
+    QVERIFY(updateAction != nullptr);
+    QVERIFY(testAction != nullptr);
+    QVERIFY(updateAction->isEnabled());
+    const QString updateDefaultToolTip = updateAction->toolTip();
+
+    window.setBackgroundTaskDescription(QStringLiteral("Updating subscriptions"));
+    window.setBackgroundTaskRunning(true);
+    QCoreApplication::processEvents();
+
+    QVERIFY(!updateAction->isEnabled());
+    QVERIFY2(updateAction->toolTip().contains(QStringLiteral("Updating subscriptions")),
+             qPrintable(updateAction->toolTip()));
+    if (!testAction->isEnabled()) {
+        QVERIFY2(testAction->toolTip().contains(QStringLiteral("Updating subscriptions"))
+                     || testAction->toolTip().contains(QStringLiteral("Select a server")),
+                 qPrintable(testAction->toolTip()));
+    }
+
+    window.setBackgroundTaskRunning(false);
+    QCoreApplication::processEvents();
+    QVERIFY(updateAction->isEnabled());
+    QCOMPARE(updateAction->toolTip(), updateDefaultToolTip);
+
+    // Selection-dependent actions explain themselves with no selection.
+    MainWindow emptyWindow;
+    emptyWindow.setConfig(Config());
+    emptyWindow.show();
+    QCoreApplication::processEvents();
+    auto* emptyTestAction = emptyWindow.findChild<QAction*>(QStringLiteral("testAction"));
+    auto* emptyMoveAction = emptyWindow.findChild<QAction*>(QStringLiteral("moveServerUpAction"));
+    auto* emptyTunAction =
+        emptyWindow.findChild<QAction*>(QStringLiteral("setDefaultServerWithTunAction"));
+    QVERIFY(emptyTestAction != nullptr);
+    QVERIFY(emptyMoveAction != nullptr);
+    QVERIFY(emptyTunAction != nullptr);
+    QVERIFY(!emptyTestAction->isEnabled());
+    QCOMPARE(emptyTestAction->toolTip(), QStringLiteral("Select a server first."));
+    QCOMPARE(emptyMoveAction->toolTip(), QStringLiteral("Select a server first."));
+    QCOMPARE(emptyTunAction->toolTip(), QStringLiteral("Select exactly one server."));
+
+    // And the reason is not sticky: selecting a server re-enables the action
+    // and restores its own default tooltip, clearing the selection brings the
+    // reason back. (The background-task actions above already pin the same
+    // restore for the task gate; this pins it for the selection gate.)
+    auto* serverView = window.findChild<QTableView*>(QStringLiteral("serverTableView"));
+    QVERIFY(serverView != nullptr);
+    QVERIFY(serverView->selectionModel() != nullptr);
+    const QModelIndex firstIndex = serverView->model()->index(0, 0);
+    QVERIFY(firstIndex.isValid());
+    serverView->selectionModel()->select(
+        QItemSelection(firstIndex, firstIndex),
+        QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    QCoreApplication::processEvents();
+    QVERIFY(testAction->isEnabled());
+    const QString testDefaultToolTip = testAction->toolTip();
+    QVERIFY(testDefaultToolTip != QStringLiteral("Select a server first."));
+
+    serverView->selectionModel()->clearSelection();
+    QCoreApplication::processEvents();
+    QVERIFY(!testAction->isEnabled());
+    QCOMPARE(testAction->toolTip(), QStringLiteral("Select a server first."));
+
+    serverView->selectionModel()->select(
+        QItemSelection(firstIndex, firstIndex),
+        QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    QCoreApplication::processEvents();
+    QVERIFY(testAction->isEnabled());
+    QCOMPARE(testAction->toolTip(), testDefaultToolTip);
+}
+
+// A tooltip on a menu action is not shown unless the menu says so: QMenu hides action tooltips by
+// default, so the disabled-reason tooltips above were set correctly and then never rendered in
+// the two places most of those actions live -- the server table's context menu and the Help menu.
+// The toolbar needs no switch (a disabled QToolButton still gets the tooltip event).
+void MainWindowTests::menusThatCarryDisabledReasonsShowActionTooltips()
+{
+    MainWindow window;
+    window.setConfig(createServerSelectionConfig());
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* helpMenu = window.findChild<QMenu*>(QStringLiteral("helpMenu"));
+    QVERIFY(helpMenu != nullptr);
+    // The Help menu holds the update entries BackgroundTaskActionsController manages.
+    QVERIFY(helpMenu->toolTipsVisible());
+    bool helpMenuCarriesManagedAction = false;
+    for (QAction* action : helpMenu->actions()) {
+        if (action != nullptr && action->objectName() == QStringLiteral("updateSubscriptionsAction")) {
+            helpMenuCarriesManagedAction = true;
+        }
+    }
+    QVERIFY(helpMenuCarriesManagedAction);
+
+    auto* serverView = window.findChild<QTableView*>(QStringLiteral("serverTableView"));
+    QVERIFY(serverView != nullptr);
+    const QModelIndex blank = serverView->model()->index(0, 0);
+    QVERIFY(blank.isValid());
+    selectServerRow(serverView, blank.row());
+    QCoreApplication::processEvents();
+    const QPoint menuPoint = serverView->visualRect(blank).center();
+
+    QMetaObject::invokeMethod(
+        &window,
+        "showServerContextMenu",
+        Qt::DirectConnection,
+        Q_ARG(QPoint, menuPoint));
+
+    // Identify the server context menu by an action only it carries, not by "a QMenu that is
+    // not the Help menu": earlier cases leave other popups (the location submenu, a tray menu)
+    // among the top-level widgets, and those carry no disabled-reason action.
+    QMenu* contextMenu = nullptr;
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+        auto* menu = qobject_cast<QMenu*>(widget);
+        if (menu == nullptr) {
+            continue;
+        }
+        for (QAction* action : menu->actions()) {
+            if (action != nullptr && action->objectName() == QStringLiteral("toggleServerFavoriteAction")) {
+                contextMenu = menu;
+            }
+        }
+    }
+    QVERIFY2(contextMenu != nullptr, "the server context menu did not open");
+    QVERIFY(contextMenu->toolTipsVisible());
+
+    contextMenu->close();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
 
 void MainWindowTests::requestExitShowsConfirmationEvenWhenHideToTrayIsEnabled()

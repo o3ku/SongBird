@@ -1,5 +1,7 @@
 #include "appcore/AppRuntimeResolver.h"
 
+#include "appcore/LocationGroupScan.h"
+
 #include <utility>
 
 #include <QDir>
@@ -42,6 +44,26 @@ const VmessItem* AppRuntimeResolver::resolveActiveServerPointer() const
     }
 
     return findServerById(currentIndexId);
+}
+
+// Group activation: the embeddable members in config list order, with the current node moved
+// to the front so it becomes the anchor (continuity: activating a group keeps the node the
+// user was on). Uncapped by design: the member cap is the session's runtime policy (the session
+// is the one that has to say why a group was truncated), so this reports the whole group.
+QList<VmessItem> AppRuntimeResolver::resolveGroupServers(const QString& locationId) const
+{
+
+    QList<VmessItem> members = LocationGroupScan::embeddableMembers(
+        config_.collection().servers, locationId);
+
+    const QString currentId = config_.currentIndexId.trimmed();
+    for (int i = 1; i < members.size(); ++i) {
+        if (members.at(i).indexId == currentId) {
+            members.move(i, 0);
+            break;
+        }
+    }
+    return members;
 }
 
 std::optional<VmessItem> AppRuntimeResolver::resolveActiveServerSnapshot() const

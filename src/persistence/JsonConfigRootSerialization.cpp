@@ -6,8 +6,6 @@
 
 namespace {
 
-constexpr int kSongBirdJsonConfigSchemaVersion = 8;
-
 using namespace JsonConfigUtils;
 
 } // namespace

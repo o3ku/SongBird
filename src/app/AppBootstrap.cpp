@@ -3,22 +3,26 @@
 #include "app/UiThreadInvocation.h"
 #include "appcore/FunctionRuntimeAdapters.h"
 #include "app/AutoSwitchCoordinator.h"
+#include "app/AppUpdateInstallOutcome.h"
 #include "app/AppUpdateInstallService.h"
 #include "app/AppUpdateCheckCoordinator.h"
 #include "app/ApplicationRestartCoordinator.h"
 #include "appcore/AppRuntimeResolver.h"
+#include "appcore/LocationGroupLaunch.h"
 #include "app/RuntimeStateSnapshotBuilder.h"
 #include "app/StartupBanner.h"
 #include "app/StartupCorePromptPolicy.h"
 #include "app/StartupWindowPolicy.h"
 #include "appcore/BackgroundTaskCoordinator.h"
 #include "appcore/BackgroundThreadTracker.h"
+#include "appcore/LocationGroupScan.h"
 #include "app/ConfigBackupCoordinator.h"
 #include "app/ConfigPathResolver.h"
 #include "appcore/CoreProcessCleanupService.h"
 #include "appcore/CoreDiscoveryService.h"
 #include "app/CoreUpdateCoordinator.h"
 #include "app/DefaultServerSwitchCoordinator.h"
+#include "app/SessionFailureFallbackCoordinator.h"
 #include "app/GeoResourceUpdateCoordinator.h"
 #include "appcore/IUserFeedback.h"
 #include "appcore/OutboundLivenessProbeService.h"
@@ -73,6 +77,9 @@
 #include "app/SubscriptionAutoUpdateLogic.h"
 #include "app/SystemProxyCoordinator.h"
 #include "app/TunModeCoordinator.h"
+#include "app/NetworkCheckCoordinator.h"
+#include "app/ProcessMemoryTrimCoordinator.h"
+#include "app/UdpRelayDiagnosisCoordinator.h"
 #include "appcore/TunRuntimeState.h"
 #include "appcore/TunRuntimeService.h"
 #include "common/ServerDisplayName.h"
@@ -91,6 +98,7 @@
 #include "platform/TerminalProxyPolicy.h"
 #include "platform/IThemePreferenceService.h"
 #if defined(Q_OS_WIN)
+#include "platform/windows/WindowsSystemProxyChangeWatcher.h"
 #include "platform/windows/WindowsThemePreferenceService.h"
 #include "platform/windows/WindowsUwpLoopbackService.h"
 #endif
@@ -216,6 +224,10 @@ AppBootstrap::AppBootstrap(
 AppBootstrap::~AppBootstrap()
 {
     shuttingDown_.store(true);
+    if (objects_->subscriptionWorkflowCoordinator != nullptr) {
+        objects_->subscriptionWorkflowCoordinator->cancelActiveUpdate(
+            SubscriptionUpdateService::CancellationReason::Shutdown);
+    }
     lifetimeGuard_.reset();
     if (objects_->backgroundThreadTracker != nullptr
         && !objects_->backgroundThreadTracker->waitForAll()) {
@@ -261,10 +273,12 @@ bool AppBootstrap::run()
     sequencer.addStep(QStringLiteral("initialize-tray"), [this]() { initializeTray(); });
     sequencer.addStep(QStringLiteral("refresh-existing-core-types"), [this]() { refreshExistingCoreTypes(); });
     sequencer.addStep(QStringLiteral("watch-system-theme"), [this]() { setupSystemThemeWatcher(); });
+    sequencer.addStep(QStringLiteral("watch-system-proxy-changes"), [this]() { setupSystemProxyChangeWatcher(); });
     sequencer.addGate(QStringLiteral("reload-config"), [this]() { return reloadConfig(); });
     sequencer.addStep(QStringLiteral("backup-config"), [this]() { autoBackupCurrentConfig(); });
     sequencer.addStep(QStringLiteral("adopt-managed-system-proxy"), [this]() { adoptManagedSystemProxyOnStartup(); });
     sequencer.addStep(QStringLiteral("present-main-window"), [this]() { presentMainWindowOnStartup(); });
+    sequencer.addStep(QStringLiteral("report-pending-app-update"), [this]() { reportPendingAppUpdateOutcome(); });
     sequencer.addStep(QStringLiteral("offer-core-download-on-startup"), [this]() { offerCoreDownloadOnStartup(); });
     sequencer.addStep(QStringLiteral("schedule-app-update-checks"), [this]() { scheduleAppUpdateChecks(); });
     sequencer.addStep(QStringLiteral("schedule-subscription-auto-update"), [this]() { scheduleSubscriptionAutoUpdate(); });
@@ -357,6 +371,78 @@ void AppBootstrap::presentMainWindowOnStartup()
     }
 
     uiReady_ = true;
+}
+
+void AppBootstrap::reportPendingAppUpdateOutcome()
+{
+    const QString pendingVersion = config_.ui().pendingAppUpdateVersion;
+    if (pendingVersion.trimmed().isEmpty() || shuttingDown_.load()) {
+        return;
+    }
+
+    const QString logPath = QDir(AppPaths::applicationDirectory())
+                                .filePath(QStringLiteral("updates/update-songbird.log"));
+    QString installLogText;
+    QFile logFile(logPath);
+    if (logFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        // The log is append-only across updates and nothing rotates it, so read
+        // only the tail: the verdict line for the pending attempt is at the end
+        // by construction. A first line cut in half simply fails to parse as a
+        // timestamped verdict in evaluate() and is skipped.
+        constexpr qint64 kInstallLogTailBytes = 64 * 1024;
+        if (logFile.size() > kInstallLogTailBytes) {
+            logFile.seek(logFile.size() - kInstallLogTailBytes);
+        }
+        installLogText = QString::fromUtf8(logFile.readAll());
+    }
+
+    const AppUpdateInstallOutcome::Result outcome = AppUpdateInstallOutcome::evaluate(
+        QCoreApplication::applicationVersion(),
+        pendingVersion,
+        config_.ui().pendingAppUpdateStartedAtMs,
+        installLogText,
+        QDateTime::currentMSecsSinceEpoch());
+
+    switch (outcome.status) {
+    case AppUpdateInstallOutcome::Status::None:
+        return;
+    case AppUpdateInstallOutcome::Status::Pending:
+        // The install script may still be working (it waits for the old process, and
+        // this start may be the user relaunching the old executable by hand). Ask again
+        // shortly instead of announcing a failure that may not have happened.
+        QTimer::singleShot(30000, objects_->mainWindow.get(), [this]() {
+            reportPendingAppUpdateOutcome();
+        });
+        return;
+    case AppUpdateInstallOutcome::Status::Applied:
+    case AppUpdateInstallOutcome::Status::Failed:
+        break;
+    }
+
+    // Clear and persist before reporting: the report is once-only even if the tray is
+    // unavailable, and a crash after this point must not re-report on the next start.
+    // State-file-only, so a primary config that cannot be saved (read-only folder, a
+    // newer build's schema) does not resurrect the marker -- and the report -- on
+    // every start. If even the state write fails, writePendingAppUpdateMarker has
+    // already logged it; reporting now is still better than staying silent.
+    writePendingAppUpdateMarker(QString(), 0);
+
+    if (outcome.status != AppUpdateInstallOutcome::Status::Failed) {
+        return;
+    }
+
+    const QString message = outcome.failureDetail.isEmpty()
+        ? QCoreApplication::translate(
+              "AppBootstrap",
+              "The update to SongBird %1 did not complete. See updates/update-songbird.log for details.")
+              .arg(pendingVersion)
+        : QCoreApplication::translate("AppBootstrap", "The update to SongBird %1 failed: %2")
+              .arg(pendingVersion, outcome.failureDetail);
+    appendResult(OperationResult::fail(message));
+    if (objects_->userFeedback != nullptr) {
+        objects_->userFeedback->showTrayMessage(
+            QCoreApplication::translate("AppBootstrap", "Update Failed"), message, true, 15000);
+    }
 }
 
 void AppBootstrap::scheduleAppUpdateChecks()
@@ -495,7 +581,11 @@ void AppBootstrap::applyConfiguredTheme()
         config_.ui().themeName,
         systemPreferred,
         AppTheme::lightThemeName());
+    if (resolved == appliedThemeName_) {
+        return;
+    }
     AppTheme::applyApplicationTheme(*qApp, resolved);
+    appliedThemeName_ = resolved;
 }
 
 void AppBootstrap::setupSystemThemeWatcher()
@@ -530,6 +620,39 @@ void AppBootstrap::setupSystemThemeWatcher()
 #endif
 }
 
+void AppBootstrap::setupSystemProxyChangeWatcher()
+{
+#if !defined(Q_OS_WIN)
+    // Only Windows broadcasts Internet Settings changes; the other platforms
+    // keep the existing event-driven sync.
+    return;
+#else
+    if (qApp == nullptr) {
+        return;
+    }
+
+    // Parented to qApp so it lives as long as the app and needs no member in
+    // AppBootstrapObjects: it only emits, and the connect below is its only
+    // consumer. The startup sequencer runs this step once.
+    auto* watcher = new WindowsSystemProxyChangeWatcher(qApp);
+    if (!watcher->startWatching()) {
+        watcher->deleteLater();
+        return;
+    }
+
+    // A re-read only: syncStatusIndicators() sees the live ProxyEnable value
+    // and the snapshot turns Inconsistent with the warning below. The proxy is
+    // never re-applied here -- a deliberate manual change is not fought.
+    QObject::connect(
+        watcher,
+        &WindowsSystemProxyChangeWatcher::systemProxyChanged,
+        qApp,
+        [this]() {
+            syncStatusIndicators();
+        });
+#endif
+}
+
 void AppBootstrap::syncWindow()
 {
     applyConfiguredTheme();
@@ -560,15 +683,72 @@ bool AppBootstrap::isProxyActivationInProgress() const
     return objects_->proxySession != nullptr && objects_->proxySession->isActivationInProgress();
 }
 
+void AppBootstrap::syncExternalSystemProxyOffWarning(bool systemProxyEnabled)
+{
+    if (objects_->proxySession == nullptr) {
+        return;
+    }
+
+    // A transition is still applying the proxy, so an off value there is the
+    // app's own not-yet state, not an external change. Once the core runs
+    // outside a transition, the proxy should be on; off then means somebody
+    // turned it off outside the app.
+    const bool externallyOff = objects_->proxySession->isCoreRunning()
+        && !objects_->proxySession->isTransitioning()
+        && !systemProxyEnabled;
+    const QString warning = QCoreApplication::translate(
+        "AppBootstrap",
+        "System proxy was turned off outside the app while the session is running. "
+        "Traffic is no longer going through the proxy. "
+        "Stop the session, then start it again to restore the proxy.");
+    const QString currentWarning = objects_->proxySession->serverWarning();
+    if (externallyOff) {
+        // setServerWarning() deduplicates and emits statusSyncRequested, which
+        // re-enters syncStatusIndicators() once; the re-entry sees the warning
+        // already set and does not emit again, so the recursion is bounded.
+        if (currentWarning != warning) {
+            objects_->proxySession->setServerWarning(warning);
+        }
+    } else if (currentWarning == warning) {
+        // Clear only this warning: a health-watch warning set in the meantime
+        // is not ours to remove.
+        objects_->proxySession->setServerWarning(QString());
+    }
+}
+
 void AppBootstrap::syncStatusIndicators()
 {
     systemProxyMode_ = normalizeSystemProxyMode(config_.sysProxyType);
     const bool systemProxyEnabled = objects_->systemProxyService != nullptr && objects_->systemProxyService->isEnabled();
+    syncExternalSystemProxyOffWarning(systemProxyEnabled);
     const bool autoRunEnabled = objects_->autoRunService != nullptr && objects_->autoRunService->isEnabled();
     const VmessItem* currentServer = findServerById(config_.currentIndexId);
     const QString currentServerName = currentServer == nullptr ? QString() : serverDisplayName(*currentServer);
     const QString currentServerLocation = objects_->proxySession != nullptr ? objects_->proxySession->serverLocation() : QString();
     const QString currentServerWarning = objects_->proxySession != nullptr ? objects_->proxySession->serverWarning() : QString();
+
+    // Group activation: while a group session lives, the poller tracks which member the core's
+    // auto-select group is on. Started and retargeted here because syncStatusIndicators() is
+    // the one place every session transition already funnels through.
+    const QList<VmessItem> groupMembers = objects_->proxySession != nullptr
+        ? objects_->proxySession->currentGroupMembers()
+        : QList<VmessItem>{};
+    const int clashApiPort = objects_->proxySession != nullptr ? objects_->proxySession->clashApiPort() : 0;
+    const bool groupSessionLive = !groupMembers.isEmpty() && clashApiPort > 0;
+    if (objects_->proxyGroupStatusPoller != nullptr) {
+        if (groupSessionLive) {
+            QStringList memberIds;
+            memberIds.reserve(groupMembers.size());
+            for (const VmessItem& member : groupMembers) {
+                memberIds.append(member.indexId);
+            }
+            objects_->proxyGroupStatusPoller->start(clashApiPort, objects_->proxySession->clashApiSecret(), memberIds);
+        } else {
+            objects_->proxyGroupStatusPoller->stop();
+            currentInCoreServerId_.clear();
+            currentInCoreServerName_.clear();
+        }
+    }
 
     if (objects_->mainWindow != nullptr) {
         objects_->mainWindow->setExistingCoreTypes(existingCoreTypes_);
@@ -584,6 +764,12 @@ void AppBootstrap::syncStatusIndicators()
         inputs.currentServerName = currentServerName;
         inputs.currentServerLocation = currentServerLocation;
         inputs.currentServerWarning = currentServerWarning;
+        inputs.activeLocationGroupId = groupSessionLive
+            ? objects_->proxySession->currentGroupLocationId()
+            : QString();
+        inputs.activeLocationGroupMemberCount = groupMembers.size();
+        inputs.currentInCoreServerId = currentInCoreServerId_;
+        inputs.currentInCoreServerName = currentInCoreServerName_;
         inputs.systemProxyUndoWarning = systemProxyUndoWarning_;
         inputs.proxyPhaseName = objects_->proxySession != nullptr ? proxySessionPhaseName(objects_->proxySession->phase()) : QStringLiteral("Stopped");
         inputs.systemProxyMode = systemProxyMode_;
@@ -593,6 +779,7 @@ void AppBootstrap::syncStatusIndicators()
         inputs.coreRunning = isCoreRunning();
         inputs.coreReady = isCoreReady();
         inputs.outboundReachable = objects_->proxySession != nullptr && objects_->proxySession->outboundReachable();
+        inputs.exitUnverified = objects_->proxySession != nullptr && objects_->proxySession->exitUnverified();
         const RuntimeStateSnapshot snapshot = objects_->runtimeStateSnapshotBuilder->buildSnapshot(inputs);
         objects_->runtimeState->applySnapshot(snapshot);
     }
@@ -616,12 +803,23 @@ bool AppBootstrap::reloadConfig()
         return false;
     }
 
+    config_ = loadedConfig;
+    // A secret-store problem is a warning, not a load failure: the config in
+    // memory is complete, but the file may still hold plaintext credentials
+    // (no store on this platform, a failed protect/decrypt, or a failed
+    // migration), and that must reach the log panel instead of staying in a
+    // flag only a test reads.
+    const QString secretStoreWarning = objects_->repository->lastSecretStoreWarning().trimmed();
+    if (!secretStoreWarning.isEmpty()) {
+        appendResult(OperationResult::ok(secretStoreWarning), LogSeverity::Warning);
+    }
+    // Same channel for a load that succeeded with a caveat: the primary file was corrupt
+    // and a backup was restored, or the file came from a newer build and will not be
+    // overwritten. Either way the user should see it in the log, not only in a flag.
     const QString loadWarning = objects_->repository->lastLoadWarning().trimmed();
     if (!loadWarning.isEmpty()) {
         appendResult(OperationResult::ok(loadWarning), LogSeverity::Warning);
     }
-
-    config_ = loadedConfig;
     syncWindow();
     if (!uiStateRestored_ && objects_->mainWindow != nullptr) {
         objects_->mainWindow->restoreUiState(config_);
@@ -631,6 +829,22 @@ bool AppBootstrap::reloadConfig()
     appendResult(OperationResult::ok(
         QCoreApplication::translate("AppBootstrap", "Configuration reloaded from disk.")));
     appendStartupResourceCheckResults();
+    // A subscription update can take the last member out of the running location group (the
+    // provider dropped every node of that region). Restarting into such a target would only
+    // fail the startup checklist with "no server this core can embed", so the target is spent
+    // and the reload falls back to the single active server -- the same recovery the delete
+    // paths apply (ServerCollectionCoordinator::clearRunningGroupIfEmptied).
+    const QString reloadedGroupTarget = config_.ui().activeLocationGroupId.trimmed();
+    if (!reloadedGroupTarget.isEmpty()
+        && LocationGroupScan::embeddableMembers(config_.collection().servers, reloadedGroupTarget).isEmpty()) {
+        config_.ui().activeLocationGroupId.clear();
+        if (objects_->serverService != nullptr) {
+            appendResult(objects_->serverService->save(config_));
+        }
+        appendResult(OperationResult::ok(QCoreApplication::translate(
+            "AppBootstrap", "The active location group no longer has any server; the single active server will be used.")));
+        syncStatusIndicators();
+    }
     cleanupTerminalProxyLeftover();
     applyTerminalProxyPreference();
     if (uiReady_ && isCoreRunning()) {
@@ -648,11 +862,22 @@ void AppBootstrap::applyStartupSystemProxyPreference()
             appendResult(OperationResult::ok(QCoreApplication::translate(
                 "AppBootstrap", "Startup core checks skipped by command line.")));
         }
-        enableSystemProxy();
+        // Startup restore activates the same RuntimePhase machine as a manual connect, and
+        // while it runs the background task coordinator holds subscriptions, speed tests and
+        // imports. Show the startup overlay so the gate is visible, and a failed restore
+        // surfaces as the overlay's failed checklist (retry/close) instead of a silent stop.
+        enableSystemProxy(true);
         return;
     }
 
-    disableSystemProxy();
+    // Proxy off for this session. Never force-clear the registry: a user's own enterprise proxy,
+    // PAC script or debugging proxy is not ours to delete just because we started with our proxy
+    // off (SystemProxyOwnershipPolicy -- ownership, never registry state). Only a captured
+    // snapshot proves we touched it; restoring that heals a crash-left proxy and puts the user's
+    // settings back. With no snapshot there is nothing of ours to undo, so we leave it alone.
+    if (objects_->systemProxyCoordinator != nullptr) {
+        objects_->systemProxyCoordinator->recoverOwnedSystemProxyOnStartup();
+    }
 }
 
 void AppBootstrap::persistUiState()
@@ -668,6 +893,27 @@ void AppBootstrap::persistUiState()
             QCoreApplication::translate("AppBootstrap", "Failed to save settings."),
             saveResult.message)));
     }
+}
+
+bool AppBootstrap::writePendingAppUpdateMarker(const QString& version, qint64 startedAtMs)
+{
+    config_.ui().pendingAppUpdateVersion = version;
+    config_.ui().pendingAppUpdateStartedAtMs = startedAtMs;
+    if (objects_->serverService == nullptr) {
+        return false;
+    }
+    // No captureUiState() first: the window-owned fields in config_ may lag
+    // the window, but writing them back unchanged cannot regress what is on
+    // disk, and the next full persist captures them fresh. What matters here
+    // is that the marker lands even when the primary config cannot be saved.
+    const OperationResult saveResult = objects_->serverService->saveState(config_);
+    if (!saveResult.success) {
+        appendResult(OperationResult::fail(QStringLiteral("%1 %2").arg(
+            QCoreApplication::translate("AppBootstrap", "Failed to save settings."),
+            saveResult.message)));
+        return false;
+    }
+    return true;
 }
 
 void AppBootstrap::appendStartupResourceCheckResults()
@@ -868,6 +1114,10 @@ void AppBootstrap::startManagedProxyCoreInternal(
         return;
     }
 
+    // Record the group anchor as the current node first, so the plan
+    // prepared below (and the app-level auto-switch fallback) is built
+    // around a member of the running group.
+    recordLocationGroupAnchorAsCurrentNode();
     const std::optional<GroupPlan> groupPlan = prepareGroupPlan();
     objects_->proxySession->start(makeProxySessionStartRequest(
         config_,
@@ -877,6 +1127,34 @@ void AppBootstrap::startManagedProxyCoreInternal(
         setCurrentActivationPending_,
         groupPlan,
         prepareControlEndpoint(groupPlan.has_value())));
+}
+
+// A group session leaves config.currentIndexId wherever the user last was: a node of another
+// country after a switch between groups, the global first node after the anchor was deleted, a
+// subscription's first node after an update. The app-level auto-switch -- the promised fallback
+// when the whole group fails -- reads that id as the failed node, and a non-member made it give
+// up silently. Recording the anchor the session will plan (same plan, same inputs) keeps the
+// fallback, the list highlight and the tray check on a member of the running group.
+void AppBootstrap::recordLocationGroupAnchorAsCurrentNode()
+{
+    const QString groupTarget = config_.ui().activeLocationGroupId.trimmed();
+    if (groupTarget.isEmpty() || objects_->appRuntimeResolver == nullptr) {
+        return;
+    }
+    const QString anchor = LocationGroupLaunch::anchorToRecord(
+        config_.currentIndexId,
+        LocationGroupLaunch::plan(*objects_->appRuntimeResolver, config_, groupTarget, existingCoreTypes_));
+    if (anchor.isEmpty()) {
+        return;
+    }
+    config_.currentIndexId = anchor;
+    if (objects_->serverService != nullptr) {
+        const OperationResult saveResult = objects_->serverService->save(config_);
+        if (!saveResult.success) {
+            appendResult(saveResult);
+        }
+    }
+    syncWindow();
 }
 
 void AppBootstrap::stopCore(bool immediate)
@@ -922,6 +1200,30 @@ void AppBootstrap::cleanupCoreProcessesUsingConfiguredPorts()
     }
 }
 
+void AppBootstrap::cancelActiveBackgroundTask()
+{
+    if (objects_->backgroundTasks == nullptr) {
+        return;
+    }
+    switch (objects_->backgroundTasks->active()) {
+    case BackgroundTaskCoordinator::Kind::SpeedTest:
+        if (objects_->speedTestCoordinator != nullptr) {
+            objects_->speedTestCoordinator->cancelActiveSpeedTest();
+        }
+        break;
+    case BackgroundTaskCoordinator::Kind::SubscriptionUpdate:
+        if (objects_->subscriptionWorkflowCoordinator != nullptr) {
+            objects_->subscriptionWorkflowCoordinator->cancelActiveUpdate();
+        }
+        break;
+    case BackgroundTaskCoordinator::Kind::None:
+    case BackgroundTaskCoordinator::Kind::AppUpdate:
+    case BackgroundTaskCoordinator::Kind::CoreUpdate:
+    case BackgroundTaskCoordinator::Kind::GeoUpdate:
+        break;
+    }
+}
+
 void AppBootstrap::cancelBackgroundTasksForProxyStartup()
 {
     const BackgroundTaskCoordinator::Kind activeKind = objects_->backgroundTasks == nullptr
@@ -933,9 +1235,20 @@ void AppBootstrap::cancelBackgroundTasksForProxyStartup()
         objects_->speedTestCoordinator->cancelActiveSpeedTest();
     }
 
-    if (activeKind == BackgroundTaskCoordinator::Kind::SubscriptionUpdate
-        && objects_->mainWindow != nullptr) {
-        objects_->mainWindow->setSubscriptionUpdateRunning(false);
+    if (activeKind == BackgroundTaskCoordinator::Kind::SubscriptionUpdate) {
+        // Start is the user's explicit intent, so the update yields without a
+        // confirmation -- but not silently: this line is the record of why
+        // the update stopped, and the worker's own result names the same
+        // reason if it is ever surfaced.
+        appendResult(OperationResult::cancel(QCoreApplication::translate(
+            "AppBootstrap", "Cancelling the subscription update to start the proxy.")));
+        if (objects_->subscriptionWorkflowCoordinator != nullptr) {
+            objects_->subscriptionWorkflowCoordinator->cancelActiveUpdate(
+                SubscriptionUpdateService::CancellationReason::Startup);
+        }
+        if (objects_->mainWindow != nullptr) {
+            objects_->mainWindow->setSubscriptionUpdateRunning(false);
+        }
     }
 
     if (objects_->backgroundThreadTracker != nullptr) {
@@ -957,6 +1270,10 @@ void AppBootstrap::restartCoreIfRunning(const QString& reason, bool showStartupO
     if (!reason.isEmpty()) {
         appendResult(OperationResult::ok(reason));
     }
+    // Record the group anchor as the current node first, so the plan
+    // prepared below (and the app-level auto-switch fallback) is built
+    // around a member of the running group.
+    recordLocationGroupAnchorAsCurrentNode();
     const std::optional<GroupPlan> groupPlan = prepareGroupPlan();
     objects_->proxySession->restartIfRunning(
         makeProxySessionStartRequest(
@@ -1580,10 +1897,49 @@ void AppBootstrap::promptRestartForLanguageChange()
     }
 }
 
-bool AppBootstrap::promptRestartForDownloadedAppUpdate(const QString& newExecutablePath, QWidget* parent)
+bool AppBootstrap::promptRestartForDownloadedAppUpdate(
+    const QString& newExecutablePath, const QString& version, QWidget* parent)
 {
     return objects_->applicationRestartCoordinator != nullptr
-        && objects_->applicationRestartCoordinator->promptRestartForDownloadedAppUpdate(newExecutablePath, parent);
+        && objects_->applicationRestartCoordinator->promptRestartForDownloadedAppUpdate(
+               newExecutablePath, version, parent);
+}
+
+bool AppBootstrap::promptOpenDownloadedAppUpdatePackage(const QString& packagePath, QWidget* parent)
+{
+    if (packagePath.trimmed().isEmpty()) {
+        return false;
+    }
+
+    // A disk image is not an executable the restart-and-apply path can swap in, and there is no
+    // macOS installer step behind this prompt: opening the image is the whole install flow.
+    // Say so plainly, instead of the old "restart and use the downloaded package" wording whose
+    // OK button did nothing (issue #5). The app is deliberately not quit here: the user drags
+    // SongBird to Applications and relaunches it by hand.
+    const QString message = QCoreApplication::translate(
+        "AppBootstrap",
+        "Downloaded package: %1\n\nOpen the package now? It will mount in Finder — drag SongBird to Applications to update, then relaunch SongBird.")
+            .arg(QDir::toNativeSeparators(packagePath));
+    if (DialogUtils::askYesNoQuestion(
+            parent,
+            QCoreApplication::translate("AppBootstrap", "Update Downloaded"),
+            message,
+            QMessageBox::Yes)
+        != QMessageBox::Yes) {
+        return false;
+    }
+
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(packagePath))) {
+        appendResult(OperationResult::fail(
+            QCoreApplication::translate("AppBootstrap", "Failed to open the downloaded package.")));
+        DialogUtils::showWarning(
+            parent,
+            QCoreApplication::translate("AppBootstrap", "Update Failed"),
+            QCoreApplication::translate("AppBootstrap", "Failed to open the downloaded package."));
+        return false;
+    }
+
+    return true;
 }
 
 bool AppBootstrap::restartApplication(bool requireAdministrator)

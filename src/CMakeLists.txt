@@ -2,6 +2,9 @@ set(SONGBIRD_SHARED_SOURCES
     appcore/StartupAdminElevation.h
     appcore/FunctionRuntimeAdapters.h
     appcore/FunctionRuntimeAdapters.cpp
+    appcore/ActivationTiming.h
+    appcore/CoreListenReadiness.h
+    appcore/CoreListenReadiness.cpp
     appcore/CoreProcessCleanupService.h
     appcore/CoreProcessCleanupService.cpp
     appcore/CoreDiscoveryService.h
@@ -34,6 +37,7 @@ set(SONGBIRD_SHARED_SOURCES
     appcore/CountryNameInference.cpp
     appcore/LocationCatalog.h
     appcore/LocationCatalog.cpp
+    appcore/LocationGroupLaunch.h
     domain/models/RuntimeState.h
     domain/models/RuntimeState.cpp
     appcore/AppRuntimeResolver.h
@@ -55,6 +59,8 @@ set(SONGBIRD_SHARED_SOURCES
     common/DownloadIntegrity.h
     common/GitHubReleaseParsing.h
     common/GitHubReleaseParsing.cpp
+    common/ReleaseChecksum.h
+    common/ReleaseChecksum.cpp
     common/JsonFile.h
     common/JsonThreeWayMerge.h
     common/LogFileWriter.h
@@ -64,14 +70,21 @@ set(SONGBIRD_SHARED_SOURCES
     common/LogSeverity.h
     common/LogSeverity.cpp
     common/LocalInboundPorts.h
+    common/NetworkCheckParsing.h
+    common/NetworkCheckPolicy.h
+    common/NetworkCheckReport.h
+    common/NetworkCheckText.h
+    common/LocalPortConflictCheck.h
     common/LocalPortOption.h
     common/LoopbackControlEndpoint.h
     common/LoopbackControlEndpoint.cpp
+    common/TunRouteExclusion.h
     common/PortValidator.h
     common/RoutingValuePattern.h
     common/RoutingValuePattern.cpp
     common/ProcessRunner.h
     common/ProcessRunner.cpp
+    common/SealedValue.h
     common/ServerDisplayName.h
     common/StartupSequencer.h
     platform/SingleInstanceGuard.h
@@ -96,6 +109,8 @@ set(SONGBIRD_SHARED_SOURCES
     domain/models/SubItem.h
     domain/models/VmessItem.h
     platform/ISystemProxyService.h
+    platform/ISecretStore.h
+    platform/SecretStoreFactory.h
     platform/ITerminalProxyService.h
     platform/TerminalProxyPolicy.h
     platform/TerminalProxyPolicy.cpp
@@ -104,6 +119,8 @@ set(SONGBIRD_SHARED_SOURCES
     runtime/CoreLaunchCompatDecision.h
     runtime/ProtocolCoreCompat.h
     runtime/AuxiliaryTunConfig.h
+    runtime/CoreVersionCache.h
+    runtime/CoreVersionCache.cpp
     runtime/CoreConfigPreflight.h
     runtime/CoreConfigPreflight.cpp
     runtime/TunAdapterNames.h
@@ -185,8 +202,10 @@ set(SONGBIRD_SHARED_SOURCES
     runtime/QtCoreProcessHost.h
     runtime/QtCoreProcessHost.cpp
     persistence/IConfigRepository.h
+    persistence/CachingSecretStore.h
     persistence/JsonConfigRepository.h
     persistence/JsonConfigRepository.cpp
+    persistence/SecretFieldCodec.h
     persistence/JsonConfigCollectionSerialization.h
     persistence/JsonConfigCollectionSerialization.cpp
     persistence/JsonConfigServerSerialization.h
@@ -216,6 +235,8 @@ set(SONGBIRD_SHARED_SOURCES
     services/ConfigBackupStateDocument.cpp
     services/ServerService.h
     services/ServerService.cpp
+    services/ProxyGroupStatusPoller.h
+    services/ProxyGroupStatusPoller.cpp
     services/ServerCustomConfigStore.h
     services/ServerCustomConfigStore.cpp
     services/ServerListOperations.h
@@ -336,8 +357,13 @@ if(WIN32)
     list(APPEND SONGBIRD_SHARED_SOURCES
         platform/windows/WindowsJobObject.h
         platform/windows/WindowsJobObject.cpp
+        platform/windows/WindowsSecretStore.h
+        platform/windows/WindowsSecretStore.cpp
+        platform/windows/SecretStoreFactory.cpp
         platform/windows/WindowsSystemProxyService.h
         platform/windows/WindowsSystemProxyService.cpp
+        platform/windows/WindowsSystemProxyChangeWatcher.h
+        platform/windows/WindowsSystemProxyChangeWatcher.cpp
         platform/windows/WindowsTerminalProxyService.h
         platform/windows/WindowsTerminalProxyService.cpp
         platform/windows/WindowsThemePreferenceService.h
@@ -345,8 +371,19 @@ if(WIN32)
     )
 elseif(APPLE)
     list(APPEND SONGBIRD_SHARED_SOURCES
+        platform/macos/MacSecretStore.h
+        platform/macos/MacSecretStore.cpp
+        platform/macos/SecretStoreFactory.cpp
         platform/macos/MacSystemProxyService.h
         platform/macos/MacSystemProxyService.cpp
+    )
+else()
+    # Linux builds use the platform/null/ stand-ins (see AGENTS.md); there is
+    # no OS secret store here, so the factory returns the unavailable store
+    # and credentials stay plaintext with a recorded warning.
+    list(APPEND SONGBIRD_SHARED_SOURCES
+        platform/null/NullSecretStore.h
+        platform/null/SecretStoreFactory.cpp
     )
 endif()
 
@@ -375,6 +412,8 @@ set(SONGBIRD_SOURCES
     app/AppUpdateCheckPresentation.cpp
     app/AppUpdateInstallService.h
     app/AppUpdateInstallService.cpp
+    app/AppUpdateInstallOutcome.h
+    app/AppUpdateInstallOutcome.cpp
     app/ApplicationRestartCoordinator.h
     app/ApplicationRestartCoordinator.cpp
     app/ConfigPathResolver.h
@@ -382,6 +421,8 @@ set(SONGBIRD_SOURCES
     app/ConfigBackupCoordinator.cpp
     app/DefaultServerSwitchCoordinator.h
     app/DefaultServerSwitchCoordinator.cpp
+    app/SessionFailureFallbackCoordinator.h
+    app/SessionFailureFallbackCoordinator.cpp
     app/CoreUpdateCoordinator.h
     app/CoreUpdateCoordinator.cpp
     app/CoreUpdatePendingState.h
@@ -406,6 +447,16 @@ set(SONGBIRD_SOURCES
     app/SettingsWorkflowCoordinator.cpp
     app/AutoSwitchGroupLogic.h
     app/SubscriptionAutoUpdateLogic.h
+    app/UdpRelayDiagnosisLogic.h
+    app/UdpRelayProbe.h
+    app/UdpRelayProbe.cpp
+    app/UdpRelayDiagnosisCoordinator.h
+    app/UdpRelayDiagnosisCoordinator.cpp
+    app/NetworkCheckCoordinator.h
+    app/NetworkCheckCoordinator.cpp
+    app/ProcessMemoryTrimCoordinator.h
+    app/ProcessMemoryTrimCoordinator.cpp
+    platform/ProcessMemory.h
     app/AutoSwitchCoordinator.h
     app/AutoSwitchCoordinator.cpp
     app/SpeedTestCoordinator.h
@@ -472,6 +523,8 @@ set(SONGBIRD_SOURCES
     ui/dialogs/SubscriptionSettingsPageWidget.cpp
     ui/dialogs/SettingsDialog.h
     ui/dialogs/SettingsDialog.cpp
+    ui/dialogs/NetworkCheckDialog.h
+    ui/dialogs/NetworkCheckDialog.cpp
     ui/dialogs/TunSettingsPageWidget.h
     ui/dialogs/TunSettingsPageWidget.cpp
     ui/dialogs/UwpLoopbackDialog.h
@@ -561,6 +614,7 @@ set(SONGBIRD_SOURCES
 # implementation existing here.
 if(WIN32)
     list(APPEND SONGBIRD_SOURCES
+        platform/windows/ProcessMemory.cpp
         platform/windows/WindowsAutoRunService.h
         platform/windows/WindowsAutoRunService.cpp
         platform/windows/WindowsUwpLoopbackService.h
@@ -572,12 +626,29 @@ elseif(APPLE)
     list(APPEND SONGBIRD_SOURCES
         platform/macos/MacAutoRunService.h
         platform/macos/MacAutoRunService.cpp
+        # macOS has no heap or working-set hand-back worth making; it shares the no-op.
+        platform/null/ProcessMemory.cpp
+    )
+else()
+    list(APPEND SONGBIRD_SOURCES
+        platform/null/ProcessMemory.cpp
     )
 endif()
 
 if(WIN32 AND MSVC)
+    # The Windows resource script is generated so the version stamp in VERSIONINFO comes
+    # from project(VERSION) (through SONGBIRD_DISPLAY_VERSION) instead of a second literal
+    # in the tree; check-version-consistency guards that single source.
+    set(SONGBIRD_RC_ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/resources/logo.ico")
+    set(SONGBIRD_RC_FILEVERSION "${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0")
+    set(SONGBIRD_RC_FILEVERSION_STRING "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.${PROJECT_VERSION_PATCH}.0")
+    configure_file(
+        resources/SongBird.rc.in
+        ${CMAKE_CURRENT_BINARY_DIR}/SongBird.rc
+        @ONLY
+    )
     list(APPEND SONGBIRD_SOURCES
-        resources/SongBird.rc
+        ${CMAKE_CURRENT_BINARY_DIR}/SongBird.rc
     )
 endif()
 
@@ -747,6 +818,28 @@ target_include_directories(songbird
         ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
+# Keep QtNetwork's bearer plugins out of a static Qt5 link. A static Qt 5.14+ imports every
+# plugin type a linked module declares, and for QtNetwork that is "bearer" (generic +
+# nativewifi on Windows): each QNetworkAccessManager then brings up a
+# QNetworkConfigurationManager whose engines poll the interfaces from their own thread every
+# ten seconds, and nativewifi loads wlanapi. Nothing here uses the bearer API (it is
+# deprecated in 5.15 and gone in Qt 6), and without it QNAM stops second-guessing
+# reachability when the TUN adapter comes and goes. A shared Qt (the Linux and macOS builds)
+# loads plugins at run time and has nothing to exclude, so the call is limited to a static
+# Qt5 Core. A function, not inline code, so tests/ applies the same rule to its executables.
+function(songbird_exclude_qt_bearer_plugins target_name)
+    if(NOT QT_VERSION_MAJOR EQUAL 5 OR NOT COMMAND qt5_import_plugins OR NOT TARGET Qt5::Core)
+        return()
+    endif()
+    get_target_property(_songbird_qt_core_type Qt5::Core TYPE)
+    if(_songbird_qt_core_type STREQUAL "STATIC_LIBRARY")
+        qt5_import_plugins(${target_name} EXCLUDE_BY_TYPE bearer)
+    endif()
+endfunction()
+
+songbird_exclude_qt_bearer_plugins(songbird)
+songbird_exclude_qt_bearer_plugins(songbird_shared_objs)
+
 target_compile_definitions(songbird
     PRIVATE
         SONGBIRD_APP_VERSION="${SONGBIRD_DISPLAY_VERSION}"
@@ -785,7 +878,12 @@ if(APPLE)
     )
 endif()
 
-option(SONGBIRD_ENABLE_UPX "Compress release SongBird executable with UPX when upx is available" ON)
+# Off by default. A UPX-packed executable is unpacked into freshly allocated, writable memory
+# at start-up, so the whole image (code, read-only data, Qt's resources) becomes private,
+# committed memory of every SongBird process instead of file-backed pages that Windows can
+# share, page in on demand and discard under pressure. A smaller download is not worth a
+# Private Bytes figure that grows by roughly the size of the executable.
+option(SONGBIRD_ENABLE_UPX "Compress release SongBird executable with UPX when upx is available" OFF)
 set(SONGBIRD_UPX_BUILD_TYPES "Release;MinSizeRel" CACHE STRING "Build types that run UPX on SongBird executable")
 # Never on macOS. UPX rewrites the Mach-O header of the bundle's main executable, and macOS
 # refuses to run an arm64 binary whose signature no longer covers its contents -- so a UPX
@@ -821,8 +919,22 @@ if(WIN32)
     # The Win32 imports live in shared sources (CoreProcessCleanupService, TunRuntimeService,
     # WindowsSystemProxyService), so they are attached to songbird_shared_objs as well and
     # reach every consumer — including the test targets that link it.
-    target_link_libraries(songbird_shared_objs PUBLIC Advapi32 Shell32 Wininet User32 Iphlpapi Ws2_32)
-    target_link_libraries(songbird PRIVATE Advapi32 Shell32 Wininet User32 Iphlpapi Ws2_32)
+    # Crypt32 provides the DPAPI entry points the Windows secret store uses.
+    target_link_libraries(songbird_shared_objs PUBLIC Advapi32 Shell32 Wininet User32 Iphlpapi Ws2_32 Crypt32)
+    target_link_libraries(songbird PRIVATE Advapi32 Shell32 Wininet User32 Iphlpapi Ws2_32 Crypt32)
+endif()
+
+if(APPLE)
+    # The Security framework provides the Keychain entry points the macOS
+    # secret store uses. Attached to the shared objects so the test targets
+    # that link it get it too.
+    target_link_libraries(songbird_shared_objs PUBLIC "-framework Security")
+    # The secret store also uses CoreFoundation types and calls
+    # (CFDictionaryCreateMutable, CFDataCreate, CFRelease). They live in
+    # CoreFoundation, not Security: without this the macOS link fails with
+    # undefined symbols (_CFDataCreate, _CFDictionaryCreateMutable) even
+    # though every file compiles.
+    target_link_libraries(songbird_shared_objs PUBLIC "-framework CoreFoundation")
 endif()
 
 if(WIN32)

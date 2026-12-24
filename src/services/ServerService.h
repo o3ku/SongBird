@@ -44,6 +44,9 @@ public:
     // forced callers to invent their own message and drop the repository's
     // specific save failure reason.
     OperationResult save(Config& config);
+    // State-file-only save for session markers that must land even when the
+    // primary config cannot be written (see IConfigRepository::saveState).
+    OperationResult saveState(Config& config);
     QString resolveCustomConfigPath(const QString& address) const;
 
 private:

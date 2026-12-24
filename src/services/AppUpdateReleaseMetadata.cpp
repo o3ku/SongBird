@@ -105,7 +105,7 @@ bool parseLatestAppRelease(
                 continue;
             }
             convertedRelease.assets.append(AppUpdateReleaseAsset{
-                asset.name, asset.downloadUrl, asset.sha256Digest, asset.sizeBytes});
+                asset.name, asset.downloadUrl, asset.sha256Digest, asset.sizeBytes, asset.digest});
         }
         *release = convertedRelease;
         return true;

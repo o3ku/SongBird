@@ -47,6 +47,15 @@ struct SystemProxySnapshot {
     bool operator!=(const SystemProxySnapshot& other) const { return !(*this == other); }
 };
 
+// True when the snapshot describes an enabled proxy whose server is exactly `server`
+// (an exact per-entry comparison, case-insensitive: the registry holds either a bare
+// "host:port" or the per-scheme form "http=host:port;https=host:port;ftp=host:port",
+// and each entry -- scheme prefix stripped -- must equal `server` whole, so a server
+// that merely contains ours as a substring, e.g. "127.0.0.1:10808.evil", never
+// matches). An empty `server` never matches, because without it there is nothing to
+// compare against.
+bool systemProxySnapshotMentionsServer(const SystemProxySnapshot& snapshot, const QString& server);
+
 // What to restore when the captured snapshot already points at *our own* port.
 //
 // This is the crashed-session case: the process was killed while proxying, so the registry

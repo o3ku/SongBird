@@ -66,9 +66,13 @@ struct DnsConfigState {
     QString dnsHosts;
     // Off by default for new configurations: skipping certificate verification lets any
     // on-path attacker impersonate the node, and newer Xray rejects allowInsecure outright.
-    // Configurations written before schema 8 keep the old on-by-default behaviour through
-    // the migration in JsonConfigRootSerialization, so existing setups are unaffected;
-    // nodes with expired or self-signed certificates can still opt in per node or here.
+    // An expired or hostname-mismatched certificate is common on the free and self-hosted
+    // nodes this app is pointed at, so the setting exists -- but silently accepting any
+    // certificate must be a deliberate choice, not the behaviour a fresh install ships
+    // with. Configurations written before schema 8 keep the old on-by-default behaviour
+    // through the migration in JsonConfigRootSerialization, so existing setups are
+    // unaffected; nodes with expired or self-signed certificates can still opt in per
+    // node or here.
     bool defaultAllowInsecure = false;
 };
 
@@ -100,6 +104,12 @@ struct UiConfigState {
     // could not bring it back), the composition root restarts the proxy on the next node in the
     // same location group. Session-wide preference, persisted with the rest of the ui state.
     bool autoSwitchInGroup = false;
+    // Group activation target: when non-empty at session start, the primary outbound becomes
+    // the core's native latency-based auto-select group over this location group's members
+    // (currentIndexId keeps the anchor node for display and single-node fallback). Persisted
+    // in the .state.json so a restart restores the group session; cleared whenever the user
+    // activates a single node.
+    QString activeLocationGroupId;
     QString settingsRoutingRuleTabKey;
     int mainServerLogSplitPercent = 60;
     int mainServerQrSplitPercent = 78;
@@ -121,6 +131,21 @@ struct UiConfigState {
     // none was found anywhere. Persisted so the offer is spent after the first
     // launch instead of returning on every start.
     bool coreSetupPromptShown = false;
+    // One-shot for the failed UDP relay probe's tray notice. The prompt is global: every
+    // activation of a node that cannot relay UDP would repeat it, and one explanation is enough.
+    // The log line still records each session, and Help -> Network check stays available for a
+    // fresh look. State-only: written to the .state.json companion, never to the primary config,
+    // so copying a config to another machine starts that machine with the notice unspent.
+    bool udpRelayNoticeShown = false;
+    // A downloaded app update whose install script has been launched but whose outcome
+    // this process has not seen yet: the version being installed and when the script was
+    // launched (epoch milliseconds). Written just before quitting for the update and
+    // consumed on the next start, which compares the running version and the install
+    // log against it so a failed install is reported once instead of vanishing into
+    // updates/update-songbird.log. Machine-local like the session keys: it never rides
+    // a config backup to another machine.
+    QString pendingAppUpdateVersion;
+    qint64 pendingAppUpdateStartedAtMs = 0;
 };
 
 struct RootConfigState {
@@ -164,6 +189,12 @@ struct RootConfigState {
     // counts as due, so enabling the feature baselines every subscription once.
     bool subscriptionAutoUpdateEnabled = false;
     int subscriptionAutoUpdateIntervalHours = 6;
+    // Group activation's Clash API endpoint -- transient per-activation state, deliberately
+    // never serialized: the session picks a free loopback port and a random secret at each
+    // group start so the front end can poll which member the core's auto-select group is on.
+    // Port 0 (or an empty secret) means "no endpoint" -- single-node runs stay unwired.
+    int clashApiPort = 0;
+    QString clashApiSecret;
 };
 
 struct CollectionConfigState {

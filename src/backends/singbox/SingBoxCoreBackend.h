@@ -25,6 +25,8 @@ public:
         const VmessItem& server,
         const std::optional<GroupPlan>& groupPlan,
         const std::optional<LoopbackControlEndpoint::Endpoint>& controlEndpoint) const override;
+    QJsonObject buildClientGroupRoot(const Config& config, const QList<VmessItem>& members) const override;
+    bool hasNativeAutoSelectGroup() const override { return true; }
     QJsonObject buildAuxiliaryTunClientRoot(const Config& config, AuxiliaryTunRouting routing) const override;
     QUrl releasesApiUrl() const override;
     CoreUpdateAssetPolicy updateAssetPolicy(CoreAssetPlatform platform) const override;
@@ -40,4 +42,6 @@ private:
         const VmessItem& server,
         const std::optional<GroupPlan>& groupPlan) const;
     static void rewriteProxyReferences(QJsonObject& root, const QString& groupName);
+    static QJsonArray buildGroupOutbounds(const Config& config, const QList<VmessItem>& members);
+    static QJsonObject assembleClientRoot(const Config& config, const QJsonArray& outbounds);
 };

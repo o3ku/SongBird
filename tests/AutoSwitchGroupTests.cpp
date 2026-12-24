@@ -8,6 +8,8 @@
 
 #include "app/AutoSwitchCoordinator.h"
 #include "app/AutoSwitchGroupLogic.h"
+#include "app/ServerActivationGestureLogic.h"
+#include "appcore/LocationGroupScan.h"
 
 namespace {
 
@@ -107,6 +109,12 @@ private slots:
     void pickWarmProbeCandidatesRankFreshReachableThenCap();
     void roundRobinAndCeilingArithmetic();
     void unreachableNodesBackOffExponentially();
+    void locationGroupScanEmbedsOnlyNonCustomMembers();
+    void activationGestureFromStoppedActivatesTheNode();
+    void activationGestureInGroupSessionSwitchesNoOpsAndFallsBack();
+    void activationGestureTreatsAFavoritedGroupMemberAsSameGroup();
+    void activationGestureUsesTheViewedTabForAFavoritedNode();
+    void activationGestureNeverActivatesTheOtherGroup();
 
     // Coordinator
     void failureIsIgnoredWhenPreferenceOff();
@@ -272,6 +280,163 @@ void AutoSwitchGroupTests::roundRobinAndCeilingArithmetic()
     QVERIFY(AutoSwitchGroupLogic::reachedSwitchCeiling(2, 3));
     QVERIFY(!AutoSwitchGroupLogic::reachedSwitchCeiling(8, 10));
     QVERIFY(AutoSwitchGroupLogic::reachedSwitchCeiling(9, 10));
+}
+
+void AutoSwitchGroupTests::locationGroupScanEmbedsOnlyNonCustomMembers()
+{
+    const QList<VmessItem> servers{
+        makeServer(QStringLiteral("us-1"), QStringLiteral("us 1"), QStringLiteral("US")),
+        makeServer(QStringLiteral("custom"), QStringLiteral("custom"), QStringLiteral("US"), false, ConfigType::Custom),
+        makeServer(QStringLiteral("jp-1"), QStringLiteral("jp 1"), QStringLiteral("JP")),
+        makeServer(QStringLiteral("fav-1"), QStringLiteral("fav 1"), QStringLiteral("JP"), true),
+    };
+
+    const QList<VmessItem> us = LocationGroupScan::embeddableMembers(servers, QStringLiteral("US"));
+    QCOMPARE(us.size(), 1);
+    QCOMPARE(us.first().indexId, QStringLiteral("us-1"));
+
+    const QList<VmessItem> favorite = LocationGroupScan::embeddableMembers(servers, QStringLiteral("FAVORITE"));
+    QCOMPARE(favorite.size(), 1);
+    QCOMPARE(favorite.first().indexId, QStringLiteral("fav-1"));
+
+    QCOMPARE(LocationGroupScan::locationIdOfServer(servers.first()), QStringLiteral("US"));
+    QCOMPARE(LocationGroupScan::locationIdOfServer(servers.last()), QStringLiteral("FAVORITE"));
+}
+
+void AutoSwitchGroupTests::activationGestureFromStoppedActivatesTheNode()
+{
+    const QList<VmessItem> servers{
+        makeServer(QStringLiteral("us-1"), QStringLiteral("us 1"), QStringLiteral("US")),
+        makeServer(QStringLiteral("jp-1"), QStringLiteral("jp 1"), QStringLiteral("JP")),
+    };
+
+    // Nothing runs, and a stale group target must not turn the click into a group switch:
+    // activation from stopped keeps the user's node.
+    const auto stopped = ServerActivationGestureLogic::resolveServerActivationGesture(
+        false, QStringLiteral("US"), servers, QStringLiteral("jp-1"));
+    QCOMPARE(static_cast<int>(stopped.kind),
+             static_cast<int>(ServerActivationGestureLogic::ActivationGesture::Kind::ActivateNode));
+    QCOMPARE(stopped.indexId, QStringLiteral("jp-1"));
+
+    // Unknown and empty clicks do nothing.
+    const auto unknown = ServerActivationGestureLogic::resolveServerActivationGesture(
+        true, QStringLiteral("US"), servers, QStringLiteral("nope"));
+    QCOMPARE(static_cast<int>(unknown.kind),
+             static_cast<int>(ServerActivationGestureLogic::ActivationGesture::Kind::NoOp));
+}
+
+void AutoSwitchGroupTests::activationGestureInGroupSessionSwitchesNoOpsAndFallsBack()
+{
+    const QList<VmessItem> servers{
+        makeServer(QStringLiteral("us-1"), QStringLiteral("us 1"), QStringLiteral("US")),
+        makeServer(QStringLiteral("us-2"), QStringLiteral("us 2"), QStringLiteral("US")),
+        makeServer(QStringLiteral("jp-1"), QStringLiteral("jp 1"), QStringLiteral("JP")),
+        makeServer(QStringLiteral("custom"), QStringLiteral("custom"), QStringLiteral("JP"), false, ConfigType::Custom),
+    };
+
+    // Same group: a no-op, so the running session is not restarted for nothing.
+    const auto sameGroup = ServerActivationGestureLogic::resolveServerActivationGesture(
+        true, QStringLiteral("US"), servers, QStringLiteral("us-2"));
+    QCOMPARE(static_cast<int>(sameGroup.kind),
+             static_cast<int>(ServerActivationGestureLogic::ActivationGesture::Kind::NoOp));
+
+    // Another group while a group session runs: switch the auto-select to that group.
+    const auto otherGroup = ServerActivationGestureLogic::resolveServerActivationGesture(
+        true, QStringLiteral("US"), servers, QStringLiteral("jp-1"));
+    QCOMPARE(static_cast<int>(otherGroup.kind),
+             static_cast<int>(ServerActivationGestureLogic::ActivationGesture::Kind::ActivateGroup));
+    QCOMPARE(otherGroup.locationId, QStringLiteral("JP"));
+
+    // A custom config can never join a group, so clicking one is a single-node activation.
+    const auto custom = ServerActivationGestureLogic::resolveServerActivationGesture(
+        true, QStringLiteral("JP"), servers, QStringLiteral("custom"));
+    QCOMPARE(static_cast<int>(custom.kind),
+             static_cast<int>(ServerActivationGestureLogic::ActivationGesture::Kind::ActivateNode));
+    QCOMPARE(custom.indexId, QStringLiteral("custom"));
+
+    // A single-node session (no group target) keeps the pre-group behavior on every click.
+    const auto plain = ServerActivationGestureLogic::resolveServerActivationGesture(
+        true, QString(), servers, QStringLiteral("jp-1"));
+    QCOMPARE(static_cast<int>(plain.kind),
+             static_cast<int>(ServerActivationGestureLogic::ActivationGesture::Kind::ActivateNode));
+}
+
+void AutoSwitchGroupTests::activationGestureTreatsAFavoritedGroupMemberAsSameGroup()
+{
+    // A favorited node is still a member of its location group: it shows in that group's tab and
+    // group activation embeds it. Clicking one while that group runs must be a no-op, not a jump
+    // to the FAVORITE pseudo-group -- locationIdOfServer resolves FAVORITE first and used to turn
+    // the click into a cross-group switch that restarted the session.
+    const QList<VmessItem> servers{
+        makeServer(QStringLiteral("us-1"), QStringLiteral("us 1"), QStringLiteral("US")),
+        makeServer(QStringLiteral("us-fav"), QStringLiteral("us fav"), QStringLiteral("US"), true),
+    };
+
+    const auto sameGroup = ServerActivationGestureLogic::resolveServerActivationGesture(
+        true, QStringLiteral("US"), servers, QStringLiteral("us-fav"));
+    QCOMPARE(static_cast<int>(sameGroup.kind),
+             static_cast<int>(ServerActivationGestureLogic::ActivationGesture::Kind::NoOp));
+
+    // The FAVORITE group itself is still reachable: clicked from the Favorite tab, a favorited
+    // node outside the running group means the FAVORITE group.
+    const auto favoriteGroup = ServerActivationGestureLogic::resolveServerActivationGesture(
+        true, QStringLiteral("JP"), servers, QStringLiteral("us-fav"), QStringLiteral("FAVORITE"));
+    QCOMPARE(static_cast<int>(favoriteGroup.kind),
+             static_cast<int>(ServerActivationGestureLogic::ActivationGesture::Kind::ActivateGroup));
+    QCOMPARE(favoriteGroup.locationId, QStringLiteral("FAVORITE"));
+}
+
+// A favorited JP node belongs to two groups (JP and FAVORITE). Clicked in the JP tab while the
+// US group runs, it means the JP group -- not the mixed-country FAVORITE pseudo-group that
+// locationIdOfServer resolves first. Without a tab (the tray) it means its own country group.
+void AutoSwitchGroupTests::activationGestureUsesTheViewedTabForAFavoritedNode()
+{
+    const QList<VmessItem> servers{
+        makeServer(QStringLiteral("us-1"), QStringLiteral("us 1"), QStringLiteral("US")),
+        makeServer(QStringLiteral("jp-fav"), QStringLiteral("jp fav"), QStringLiteral("JP"), true),
+    };
+
+    const auto fromCountryTab = ServerActivationGestureLogic::resolveServerActivationGesture(
+        true, QStringLiteral("US"), servers, QStringLiteral("jp-fav"), QStringLiteral("JP"));
+    QCOMPARE(static_cast<int>(fromCountryTab.kind),
+             static_cast<int>(ServerActivationGestureLogic::ActivationGesture::Kind::ActivateGroup));
+    QCOMPARE(fromCountryTab.locationId, QStringLiteral("JP"));
+
+    const auto fromFavoriteTab = ServerActivationGestureLogic::resolveServerActivationGesture(
+        true, QStringLiteral("US"), servers, QStringLiteral("jp-fav"), QStringLiteral("FAVORITE"));
+    QCOMPARE(fromFavoriteTab.locationId, QStringLiteral("FAVORITE"));
+
+    const auto withoutTab = ServerActivationGestureLogic::resolveServerActivationGesture(
+        true, QStringLiteral("US"), servers, QStringLiteral("jp-fav"));
+    QCOMPARE(static_cast<int>(withoutTab.kind),
+             static_cast<int>(ServerActivationGestureLogic::ActivationGesture::Kind::ActivateGroup));
+    QCOMPARE(withoutTab.locationId, QStringLiteral("JP"));
+
+    // A tab the node is not a member of (stale or unrelated) does not name its group either.
+    const auto foreignTab = ServerActivationGestureLogic::resolveServerActivationGesture(
+        true, QStringLiteral("US"), servers, QStringLiteral("jp-fav"), QStringLiteral("SG"));
+    QCOMPARE(foreignTab.locationId, QStringLiteral("JP"));
+}
+
+// OTHER is every uncatalogued country at once; a click on one of its nodes during a group
+// session is a single-node activation of that node, never an auto-select over OTHER.
+void AutoSwitchGroupTests::activationGestureNeverActivatesTheOtherGroup()
+{
+    const QList<VmessItem> servers{
+        makeServer(QStringLiteral("us-1"), QStringLiteral("us 1"), QStringLiteral("US")),
+        makeServer(QStringLiteral("fr-1"), QStringLiteral("fr 1"), QStringLiteral("OTHER")),
+    };
+
+    const auto fromOtherTab = ServerActivationGestureLogic::resolveServerActivationGesture(
+        true, QStringLiteral("US"), servers, QStringLiteral("fr-1"), QStringLiteral("OTHER"));
+    QCOMPARE(static_cast<int>(fromOtherTab.kind),
+             static_cast<int>(ServerActivationGestureLogic::ActivationGesture::Kind::ActivateNode));
+    QCOMPARE(fromOtherTab.indexId, QStringLiteral("fr-1"));
+
+    const auto withoutTab = ServerActivationGestureLogic::resolveServerActivationGesture(
+        true, QStringLiteral("US"), servers, QStringLiteral("fr-1"));
+    QCOMPARE(static_cast<int>(withoutTab.kind),
+             static_cast<int>(ServerActivationGestureLogic::ActivationGesture::Kind::ActivateNode));
 }
 
 void AutoSwitchGroupTests::failureIsIgnoredWhenPreferenceOff()

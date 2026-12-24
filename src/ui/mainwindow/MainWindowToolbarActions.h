@@ -28,10 +28,12 @@ struct MainWindowToolbarActions {
     QAction* testAction = nullptr;
     QAction* setDefaultServerAction = nullptr;
     QAction* setDefaultServerWithTunAction = nullptr;
+    QAction* connectSoloServerAction = nullptr;
     QAction* settingsAction = nullptr;
     QAction* aboutAction = nullptr;
     QAction* shortcutsAction = nullptr;
     QAction* checkAppUpdateAction = nullptr;
+    QAction* networkCheckAction = nullptr;
     QAction* uwpLoopbackAction = nullptr;
     QAction* proxyToggleAction = nullptr;
     QAction* tunToggleAction = nullptr;

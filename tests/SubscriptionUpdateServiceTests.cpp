@@ -9,7 +9,10 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QTimer>
+
+#include <functional>
 
 #include "domain/models/Config.h"
 #include "persistence/IConfigRepository.h"
@@ -36,6 +39,11 @@ public:
         return server_.listen(QHostAddress::LocalHost, 0);
     }
 
+    bool listenOn(const QHostAddress& address)
+    {
+        return server_.listen(address, 0);
+    }
+
     quint16 port() const
     {
         return server_.serverPort();
@@ -45,8 +53,23 @@ public:
     void setNextResponse(const QByteArray& response)
     {
         nextResponse_ = response;
+        nextResponse_ = response;
     }
 
+    // Runs after a request is counted and before its response is written. The tests use it to
+    // intervene while a download is in flight -- the response is what ends the download, so
+    // requestReceived is already too late to act inside one.
+    void setBeforeResponse(std::function<void()> hook)
+    {
+        beforeResponse_ = std::move(hook);
+    }
+
+    // While set, a request is counted but never answered: the socket stays open with nothing
+    // written, which is what a download "in flight" looks like to the service.
+    void setHoldResponse(bool hold)
+    {
+        holdResponse_ = hold;
+    }
     // Returns the raw bytes of the last request received (headers + body up to \r\n\r\n).
     QByteArray lastRequestHeaders() const
     {
@@ -93,6 +116,12 @@ private slots:
                 }
                 lastRequestHeaders_ = buffers_.take(socket);
                 ++requestCount_;
+                if (beforeResponse_) {
+                    beforeResponse_();
+                }
+                if (holdResponse_) {
+                    return;
+                }
                 socket->write(nextResponse_);
                 socket->disconnectFromHost();
                 emit requestReceived();
@@ -108,6 +137,8 @@ private:
     QHash<QTcpSocket*, QByteArray> buffers_;
     int requestCount_ = 0;
     int lastWaitedCount_ = 0;
+    std::function<void()> beforeResponse_;
+    bool holdResponse_ = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -182,8 +213,12 @@ private slots:
     void etagSentOnSubsequentRequest();
     void lastModifiedSentOnSubsequentRequest();
     void invalidUrlFailsImmediately();
+    void httpNonLoopbackUrlFailsBeforeAnyNetworkRequest();
+    void oversizedResponseIsRefused();
+    void redirectToNonLoopbackHttpIsRefused();
     void unsupportedProtocolsAreNamedInTheFailure();
     void unsupportedProtocolsStayOnTheFirstLineOfTheFailure();
+    void unsupportedYamlConstructIsNamedInTheFailure();
     void successfulDownloadStampsLastUpdated();
     void notModified304StampsLastUpdated();
     void failedDownloadLeavesLastUpdatedAlone();
@@ -195,6 +230,10 @@ private slots:
     void collapsedServerCountKeepsPreviousServers();
     void duplicateServersAreDedupedOnImport();
     void serverCountIsCappedOnImport();
+    void cancellationReasonNamesStartupInsteadOfShutdown();
+    void cancellationReasonNamesTheUser();
+    void cancelledTextImportSavesNothingAndWordsTheReason();
+    void cancellingDuringTheLastAttemptDoesNotCountAsAFailure();
 };
 
 // ---- helpers shared across slots ----------------------------------------
@@ -477,6 +516,68 @@ void SubscriptionUpdateServiceTests::invalidUrlFailsImmediately()
             || result.message.contains(QStringLiteral("failed"), Qt::CaseInsensitive));
 }
 
+void SubscriptionUpdateServiceTests::httpNonLoopbackUrlFailsBeforeAnyNetworkRequest()
+{
+    // Plain http to a non-loopback host is refused by the fetch policy before any
+    // network I/O: the stub server must see zero requests.
+    Harness h;
+    h.repo.config_.collection().subscriptions[0].url = QStringLiteral("http://example.invalid/sub");
+
+    const OperationResult result = h.update();
+    QVERIFY(!result.success);
+    QVERIFY2(result.message.contains(QStringLiteral("not allowed"), Qt::CaseInsensitive),
+             qPrintable(result.message));
+    QVERIFY2(result.message.contains(QStringLiteral("loopback"), Qt::CaseInsensitive),
+             qPrintable(result.message));
+    QCOMPARE(h.server.requestCount(), 0);
+    QVERIFY(h.repo.config_.collection().servers.isEmpty());
+}
+
+void SubscriptionUpdateServiceTests::oversizedResponseIsRefused()
+{
+    // A body past the 10 MiB cap is aborted mid-download and refused: no servers are
+    // imported, and the failure names the limit instead of a parse error.
+    Harness h;
+    const QByteArray hugeBody(10 * 1024 * 1024 + 1, 'x');
+    h.server.setNextResponse(makeHttpResponse(200, hugeBody));
+
+    const OperationResult result = h.update();
+    QVERIFY(!result.success);
+    QVERIFY2(result.message.contains(QStringLiteral("10 MiB"), Qt::CaseInsensitive),
+             qPrintable(result.message));
+    QVERIFY(h.repo.config_.collection().servers.isEmpty());
+}
+
+void SubscriptionUpdateServiceTests::redirectToNonLoopbackHttpIsRefused()
+{
+    // NoLessSafeRedirectPolicy stops https -> http downgrades, but a loopback http URL
+    // may still redirect to a plain-http host elsewhere. The final URL gets the same
+    // policy check: the redirect is followed (the second server sees the request) and
+    // the download is then refused, with no servers imported.
+    Harness h;
+    StubHttpServer secondServer;
+    if (!secondServer.listenOn(QHostAddress(QStringLiteral("127.0.0.2")))) {
+        QSKIP("Second loopback address 127.0.0.2 is not bindable on this machine.");
+    }
+    const QString redirectTarget = QStringLiteral("http://127.0.0.2:%1/sub").arg(secondServer.port());
+    const QByteArray redirectResponse = QByteArray("HTTP/1.1 302 Found\r\n")
+        + "Location: " + redirectTarget.toUtf8() + "\r\n"
+        + "Content-Length: 0\r\nConnection: close\r\n\r\n";
+    h.server.setNextResponse(redirectResponse);
+    secondServer.setNextResponse(makeHttpResponse(200, kVmessPayload));
+
+    const OperationResult result = h.update();
+    QVERIFY(!result.success);
+    QVERIFY2(result.message.contains(QStringLiteral("not allowed"), Qt::CaseInsensitive),
+             qPrintable(result.message));
+    // The redirect was followed -- the second server saw the request -- and the refusal
+    // came from the final-URL check, not from the request failing. The count is 3, not
+    // 1, because the retry loop re-attempts the permanent refusal like any other
+    // download failure.
+    QVERIFY(secondServer.requestCount() >= 1);
+    QVERIFY(h.repo.config_.collection().servers.isEmpty());
+}
+
 void SubscriptionUpdateServiceTests::unsupportedProtocolsAreNamedInTheFailure()
 {
     // The download succeeded and the body parsed to zero servers because every
@@ -520,6 +621,30 @@ void SubscriptionUpdateServiceTests::unsupportedProtocolsStayOnTheFirstLineOfThe
     QVERIFY2(firstLine.contains(QStringLiteral("skipped 1 node(s): hysteria")), qPrintable(firstLine));
     // ...and the trail is still there, on the lines behind it.
     QVERIFY2(result.message.contains(QChar('\n')), qPrintable(result.message));
+}
+
+void SubscriptionUpdateServiceTests::unsupportedYamlConstructIsNamedInTheFailure()
+{
+    // The download succeeded and the body is a Clash document, but one it uses an
+    // anchor in -- so no servers were imported, and "returned no supported servers"
+    // alone would read as "the airport is broken". The construct and its line are
+    // the reason, so they belong on the first line with the failure.
+    Harness h;
+    const QByteArray body =
+        "proxies:\n"
+        "  - name: n1\n"
+        "    type: vmess\n"
+        "    server: &srv 1.2.3.4\n"
+        "    port: 443\n";
+    h.server.setNextResponse(makeHttpResponse(200, body));
+
+    const OperationResult result = h.update();
+    QVERIFY(!result.success);
+    const QString firstLine = result.message.section(QChar('\n'), 0, 0);
+    QVERIFY2(firstLine.contains(QStringLiteral("no supported servers")), qPrintable(firstLine));
+    QVERIFY2(firstLine.contains(QStringLiteral("Unsupported YAML feature")), qPrintable(firstLine));
+    QVERIFY2(firstLine.contains(QStringLiteral("anchor")), qPrintable(firstLine));
+    QVERIFY2(firstLine.contains(QStringLiteral("line 4")), qPrintable(firstLine));
 }
 
 // "How stale is what I am showing?" is the question the tab hover text and the subscriptions
@@ -807,5 +932,133 @@ void SubscriptionUpdateServiceTests::serverCountIsCappedOnImport()
     QVERIFY(result.message.contains(QStringLiteral("limit")));
 }
 
+namespace {
+
+OperationResult runInterruptedUpdate(
+    SubscriptionUpdateService::CancellationReason reason)
+{
+    Harness harness;
+    harness.updateService.setCancellationReasonProvider([reason]() { return reason; });
+    OperationResult result;
+    QThread* thread = QThread::create([&harness, &result]() {
+        // Request interruption before the update starts so the first batch
+        // boundary observes it deterministically, without a network round trip.
+        QThread::currentThread()->requestInterruption();
+        result = harness.update();
+    });
+    thread->start();
+    const bool finished = thread->wait(5000);
+    delete thread;
+    if (!finished) {
+        return OperationResult::fail(QStringLiteral("interrupted update did not finish"));
+    }
+    return result;
+}
+
+} // namespace
+
+void SubscriptionUpdateServiceTests::cancellationReasonNamesStartupInsteadOfShutdown()
+{
+    const OperationResult result = runInterruptedUpdate(
+        SubscriptionUpdateService::CancellationReason::Startup);
+    QVERIFY(result.cancelled);
+    QVERIFY2(result.message.contains(QStringLiteral("cancelled to start the proxy")),
+             qPrintable(result.message));
+    QVERIFY(!result.message.contains(QStringLiteral("shutdown")));
+}
+
+void SubscriptionUpdateServiceTests::cancellationReasonNamesTheUser()
+{
+    const OperationResult result = runInterruptedUpdate(
+        SubscriptionUpdateService::CancellationReason::User);
+    QVERIFY(result.cancelled);
+    QVERIFY2(result.message.contains(QStringLiteral("cancelled by user")),
+             qPrintable(result.message));
+}
+
+void SubscriptionUpdateServiceTests::cancelledTextImportSavesNothingAndWordsTheReason()
+{
+    // The clipboard import used to check cancellation only before parsing, in
+    // the coordinator, with generic wording: a cancel during the parse still
+    // imported and reported success. The service now checks again at its
+    // commit point and words the result by reason.
+    Harness h;
+    h.updateService.setCancellationReasonProvider([]() {
+        return SubscriptionUpdateService::CancellationReason::Startup;
+    });
+
+    const OperationResult result = h.updateService.importFromText(
+        h.repo.config_, QString::fromUtf8(kVmessPayload));
+
+    QVERIFY(!result.success);
+    QVERIFY(result.cancelled);
+    QVERIFY2(result.message.contains(QStringLiteral("import cancelled to start the proxy")),
+             qPrintable(result.message));
+    QCOMPARE(h.repo.saveCount, 0);
+    QVERIFY(h.repo.config_.collection().servers.isEmpty());
+}
+
+
+// The retry loop's last attempt has no back-off sleep after it, so a cancellation that lands
+// during the third download used to fall into the last-attempt bookkeeping and be recorded as
+// the third failure -- while the same cancellation during the first or second attempt was not.
+// Both the first two attempts and the third have to agree that a cancel is not a failure.
+//
+// The whole harness lives on the worker: the service drives the network access manager it was
+// given, and a manager may only be used from the thread it lives in. The stub server therefore
+// also runs there, and the interruption is requested by the stub itself -- from the worker, on
+// the worker, which is the one thread Qt lets requestInterruption() act on.
+void SubscriptionUpdateServiceTests::cancellingDuringTheLastAttemptDoesNotCountAsAFailure()
+{
+    struct Outcome {
+        OperationResult result;
+        int requestCount = 0;
+        int failStreak = -1;
+    };
+    Outcome outcome;
+    QThread* worker = QThread::create([&outcome]() {
+        Harness h;
+        h.updateService.setCancellationReasonProvider([]() {
+            return SubscriptionUpdateService::CancellationReason::User;
+        });
+        for (SubItem& s : h.repo.config_.collection().subscriptions) {
+            if (s.id == h.subId) {
+                s.failStreak = 0;
+            }
+        }
+
+        // 503 on the first two attempts. The third request is counted but never answered: the
+        // hook asks this thread to interrupt itself, and the service's 100 ms cancellation poll
+        // then aborts the in-flight reply. That aborted reply is exactly what the last-attempt
+        // bookkeeping used to catch and record as the third failure.
+        h.server.setNextResponse(makeHttpResponse(503, "down"));
+        h.server.setBeforeResponse([&h]() {
+            if (h.server.requestCount() == 3) {
+                h.server.setHoldResponse(true);
+                QThread::currentThread()->requestInterruption();
+            }
+        });
+
+        outcome.result = h.update();
+        outcome.requestCount = h.server.requestCount();
+        for (const SubItem& s : h.repo.config_.collection().subscriptions) {
+            if (s.id == h.subId) {
+                outcome.failStreak = s.failStreak;
+            }
+        }
+    });
+    worker->start();
+    const bool finished = worker->wait(20000);
+    delete worker;
+    QVERIFY2(finished, "cancelled update did not finish");
+
+    QVERIFY2(outcome.result.cancelled, qPrintable(outcome.result.message));
+    QVERIFY2(outcome.result.message.contains(QStringLiteral("cancelled by user")),
+             qPrintable(outcome.result.message));
+    QCOMPARE(outcome.requestCount, 3);
+
+    // The streak is what the bug was about: a cancel is not evidence the URL is unreachable.
+    QCOMPARE(outcome.failStreak, 0);
+}
 QTEST_MAIN(SubscriptionUpdateServiceTests)
 #include "SubscriptionUpdateServiceTests.moc"

@@ -9,6 +9,7 @@
 #include <QTableWidget>
 #include <QVBoxLayout>
 
+#include "common/AppPlatform.h"
 #include "common/DialogUtils.h"
 #include "ui/theme/AppTheme.h"
 
@@ -41,9 +42,15 @@ const QList<ShortcutRow>& shortcutRows()
         {QT_TRANSLATE_NOOP("ShortcutsCheatSheetDialog", "Alt+S"),
          QT_TRANSLATE_NOOP("ShortcutsCheatSheetDialog", "Start, stop or retry the proxy"),
          {QKeySequence(Qt::ALT | Qt::Key_S)}},
+        {QT_TRANSLATE_NOOP("ShortcutsCheatSheetDialog", "Alt+P"),
+         QT_TRANSLATE_NOOP("ShortcutsCheatSheetDialog", "Start or stop the proxy"),
+         {QKeySequence(Qt::ALT | Qt::Key_P)}},
         {QT_TRANSLATE_NOOP("ShortcutsCheatSheetDialog", "Alt+A"),
          QT_TRANSLATE_NOOP("ShortcutsCheatSheetDialog", "Toggle auto-switch in group"),
          {QKeySequence(Qt::ALT | Qt::Key_A)}},
+        {QT_TRANSLATE_NOOP("ShortcutsCheatSheetDialog", "Ctrl+Shift+T"),
+         QT_TRANSLATE_NOOP("ShortcutsCheatSheetDialog", "Toggle TUN mode"),
+         {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T)}},
         {QT_TRANSLATE_NOOP("ShortcutsCheatSheetDialog", "Alt+T"),
          QT_TRANSLATE_NOOP("ShortcutsCheatSheetDialog", "Speed test the selected servers"),
          {QKeySequence(Qt::ALT | Qt::Key_T)}},
@@ -93,7 +100,97 @@ const QList<ShortcutRow>& shortcutRows()
 constexpr int kShortcutColumn = 0;
 constexpr int kDescriptionColumn = 1;
 
+// One chord in macOS menu spelling: modifier glyphs in the order macOS prints
+// them (Control, Option, Shift, Command), then the key. Qt's CTRL is the
+// Command key on macOS and its META is the Control key, hence the mapping.
+QString macStyleChord(const QKeySequence& sequence)
+{
+    // The standard Delete chord resolves to the Backspace key on macOS but to
+    // the Delete key elsewhere; the sheet must name the key a Mac user presses
+    // regardless of which platform resolved the sequence.
+    if (sequence == QKeySequence(QKeySequence::Delete)) {
+        return QStringLiteral("⌫");
+    }
+
+    const int chord = sequence[0];
+    const Qt::KeyboardModifiers modifiers = Qt::KeyboardModifiers(chord & Qt::KeyboardModifierMask);
+    const Qt::Key key = Qt::Key(chord & ~Qt::KeyboardModifierMask);
+
+    QString text;
+    if (modifiers.testFlag(Qt::MetaModifier)) {
+        text += QStringLiteral("⌃");
+    }
+    if (modifiers.testFlag(Qt::AltModifier)) {
+        text += QStringLiteral("⌥");
+    }
+    if (modifiers.testFlag(Qt::ShiftModifier)) {
+        text += QStringLiteral("⇧");
+    }
+    if (modifiers.testFlag(Qt::ControlModifier)) {
+        text += QStringLiteral("⌘");
+    }
+
+    switch (key) {
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+        text += QStringLiteral("↩");
+        break;
+    case Qt::Key_Backspace:
+        text += QStringLiteral("⌫");
+        break;
+    case Qt::Key_Delete:
+        text += QStringLiteral("⌦");
+        break;
+    case Qt::Key_Escape:
+        text += QStringLiteral("⎋");
+        break;
+    case Qt::Key_Tab:
+        text += QStringLiteral("⇥");
+        break;
+    case Qt::Key_Question:
+        text += QStringLiteral("?");
+        break;
+    case Qt::Key_Slash:
+        text += QStringLiteral("/");
+        break;
+    default:
+        text += QKeySequence(key).toString(QKeySequence::PortableText);
+        break;
+    }
+    return text;
+}
+
 } // namespace
+
+QString ShortcutsCheatSheetDialog::macStyleKeys(
+    const QList<QKeySequence>& sequences, const QString& authoredKeys)
+{
+    if (sequences.isEmpty()) {
+        // The range row ("Alt+1 .. Alt+9") has no sequences to derive from;
+        // substitute the modifier names in the authored spelling.
+        QString text = authoredKeys;
+        text.replace(QStringLiteral("Ctrl+"), QStringLiteral("⌘"));
+        text.replace(QStringLiteral("Alt+"), QStringLiteral("⌥"));
+        text.replace(QStringLiteral("Shift+"), QStringLiteral("⇧"));
+        return text;
+    }
+
+    QStringList chords;
+    for (const QKeySequence& sequence : sequences) {
+        // Shift+? and Shift+/ are the same physical chord spelled two ways;
+        // the sheet documents the question mark, so the slash variant (which
+        // exists only so the binding also fires) is not listed separately.
+        if (sequence == QKeySequence(Qt::SHIFT | Qt::Key_Slash)
+            && sequences.contains(QKeySequence(Qt::SHIFT | Qt::Key_Question))) {
+            continue;
+        }
+        const QString chord = macStyleChord(sequence);
+        if (!chords.contains(chord)) {
+            chords.append(chord);
+        }
+    }
+    return chords.join(QStringLiteral(" / "));
+}
 
 const QList<ShortcutsCheatSheetDialog::ShortcutEntry>& ShortcutsCheatSheetDialog::shortcutEntries()
 {
@@ -102,8 +199,11 @@ const QList<ShortcutsCheatSheetDialog::ShortcutEntry>& ShortcutsCheatSheetDialog
         const QList<ShortcutRow>& rows = shortcutRows();
         result.reserve(rows.size());
         for (const ShortcutRow& row : rows) {
+            const QString keys =
+                QCoreApplication::translate("ShortcutsCheatSheetDialog", row.keys);
             result.append(ShortcutEntry{
-                QCoreApplication::translate("ShortcutsCheatSheetDialog", row.keys),
+                keys,
+                isMacOSPlatform() ? macStyleKeys(row.sequences, keys) : keys,
                 QCoreApplication::translate("ShortcutsCheatSheetDialog", row.description),
                 row.sequences});
         }
@@ -156,7 +256,7 @@ void ShortcutsCheatSheetDialog::setupUi()
     const QList<ShortcutEntry>& entries = shortcutEntries();
     for (int row = 0; row < entries.size(); ++row) {
         const ShortcutEntry& entry = entries.at(row);
-        auto* keysItem = new QTableWidgetItem(entry.keys);
+        auto* keysItem = new QTableWidgetItem(entry.displayKeys);
         auto* descriptionItem = new QTableWidgetItem(entry.description);
         keysItem->setFlags(Qt::ItemIsEnabled);
         descriptionItem->setFlags(Qt::ItemIsEnabled);

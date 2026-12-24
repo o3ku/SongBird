@@ -2,23 +2,83 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QThread>
+
+#include "services/GeoResourceDownload.h"
 
 #include <algorithm>
 
 #include "services/GeoResourceUpdateService.h"
+
+// A minimal releases-API payload naming one asset with the SHA-256 of the bytes the fake
+// download handler serves for it, so the verification the service now does has something
+// true to check against.
+QByteArray releaseMetadataJson(const QString& assetName, const QString& digestHex)
+{
+    QJsonObject asset;
+    asset.insert(QStringLiteral("name"), assetName);
+    asset.insert(
+        QStringLiteral("browser_download_url"),
+        QStringLiteral("https://github.com/example.invalid/") + assetName);
+    asset.insert(QStringLiteral("digest"), QStringLiteral("sha256:") + digestHex);
+    QJsonObject release;
+    release.insert(QStringLiteral("tag_name"), QStringLiteral("v1.0.0"));
+    release.insert(QStringLiteral("prerelease"), false);
+    release.insert(QStringLiteral("draft"), false);
+    release.insert(QStringLiteral("assets"), QJsonArray{asset});
+    return QJsonDocument(QJsonArray{release}).toJson(QJsonDocument::Compact);
+}
+
+// The asset list the live SagerNet/sing-geosite release actually publishes
+// (tag 20261205032744, checked 2026-12-09): the two databases and their checksum
+// files, and nothing else. No .srs file is published, which is the point: a rule-set
+// download can never find a checksum for its file in this list. Only the names are
+// asserted anywhere, so no digest values are invented here.
+QByteArray singGeositeReleaseMetadataJson()
+{
+    QJsonArray assets;
+    for (const QString& name : {
+             QStringLiteral("geosite.db"),
+             QStringLiteral("geosite-cn.db"),
+             QStringLiteral("geosite.db.sha256sum"),
+             QStringLiteral("geosite-cn.db.sha256sum"),
+         }) {
+        QJsonObject asset;
+        asset.insert(QStringLiteral("name"), name);
+        asset.insert(
+            QStringLiteral("browser_download_url"),
+            QStringLiteral("https://github.com/SagerNet/sing-geosite/releases/download/20261205032744/") + name);
+        assets.append(asset);
+    }
+    QJsonObject release;
+    release.insert(QStringLiteral("tag_name"), QStringLiteral("20261205032744"));
+    release.insert(QStringLiteral("prerelease"), false);
+    release.insert(QStringLiteral("draft"), false);
+    release.insert(QStringLiteral("assets"), assets);
+    return QJsonDocument(QJsonArray{release}).toJson(QJsonDocument::Compact);
+}
 
 class GeoResourceUpdateServiceTests : public QObject {
     Q_OBJECT
 
 private slots:
     void updateReportsProgressAndWritesGeoFile();
-    void updateSingBoxRuleSetWritesRuleSetFile();
+    void updateSingBoxRuleSetSucceedsWithWarningWhenReleasePublishesNoChecksum();
     void updateSingBoxRuleSetRejectsUnsupportedTag();
     void updateCoreGeoFileSavesUnderTheNameTheCoreReads();
     void updateCoreGeoFileRejectsAnIncompleteRequirement();
     void updateRejectsHtmlAndFallsBackToMirror();
     void updateKeepsExistingFileWhenEverySourceIsInvalid();
+    void updateRefusesGeoFileWhenReleaseMetadataIsUnavailable();
+    void updateRefusesGeoFileOnChecksumMismatch();
+    void updateReportsWarningWhenDigestComesFromAMirror();
+    void downloadCancelsDuringNetworkWait();
 };
 
 namespace {
@@ -44,7 +104,16 @@ void GeoResourceUpdateServiceTests::updateReportsProgressAndWritesGeoFile()
     QStringList progressMessages;
     GeoResourceUpdateService service(
         directory.path(),
-        [](const QUrl&, QByteArray* content) {
+        [](const QUrl& url, QByteArray* content) {
+            // The service fetches the release metadata first to learn the expected checksum,
+            // then the file itself; the handler has to answer both.
+            if (url.toString().contains(QStringLiteral("api.github.com"))) {
+                *content = releaseMetadataJson(
+                    QStringLiteral("geoip.dat"),
+                    // SHA-256 of geoPayload().
+                    QStringLiteral("fe24fb05d25c574ea0b0b12d2bec77a57fc497f3ce5790588f10b7b68ad2985d"));
+                return OperationResult::ok();
+            }
             *content = geoPayload();
             return OperationResult::ok();
         },
@@ -82,30 +151,51 @@ void GeoResourceUpdateServiceTests::updateReportsProgressAndWritesGeoFile()
         }));
 }
 
-void GeoResourceUpdateServiceTests::updateSingBoxRuleSetWritesRuleSetFile()
+void GeoResourceUpdateServiceTests::updateSingBoxRuleSetSucceedsWithWarningWhenReleasePublishesNoChecksum()
 {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
 
     QString requestedUrl;
+    QStringList progressMessages;
     GeoResourceUpdateService service(
         directory.path(),
         [&requestedUrl](const QUrl& url, QByteArray* content) {
             requestedUrl = url.toString();
+            if (url.toString().contains(QStringLiteral("api.github.com"))) {
+                // The real sing-geosite release list: no .srs asset exists to verify
+                // against, so the download must proceed unverified instead of refusing.
+                *content = singGeositeReleaseMetadataJson();
+                return OperationResult::ok();
+            }
             *content = ruleSetPayload();
             return OperationResult::ok();
+        },
+        [&progressMessages](const QString& message) {
+            progressMessages.append(message);
         });
 
-    const OperationResult result = service.updateSingBoxRuleSet(QStringLiteral("geosite-google"));
+    const OperationResult result = service.updateSingBoxRuleSet(QStringLiteral("geosite-cn"));
 
-    QVERIFY(result.success);
-    QVERIFY(requestedUrl.contains(QStringLiteral("SagerNet/sing-geosite/rule-set/geosite-google.srs")));
+    QVERIFY2(result.success, qPrintable(result.message));
+    QVERIFY(requestedUrl.contains(QStringLiteral("SagerNet/sing-geosite/rule-set/geosite-cn.srs")));
 
-    const QString ruleSetPath = QDir(directory.path()).filePath(QStringLiteral("rule-set/geosite-google.srs"));
+    const QString ruleSetPath = QDir(directory.path()).filePath(QStringLiteral("rule-set/geosite-cn.srs"));
     QVERIFY(QFile::exists(ruleSetPath));
     QFile file(ruleSetPath);
     QVERIFY(file.open(QIODevice::ReadOnly));
     QCOMPARE(file.readAll(), ruleSetPayload());
+
+    // The file is saved -- a fresh sing-box install needs it to start -- but the
+    // warning is loud in both places the user can see it: the log panel and the
+    // result message.
+    QVERIFY(std::any_of(
+        progressMessages.cbegin(),
+        progressMessages.cend(),
+        [](const QString& message) {
+            return message.contains(QStringLiteral("no SHA-256 checksum is published for geosite-cn.srs"));
+        }));
+    QVERIFY(result.message.contains(QStringLiteral("no SHA-256 checksum is published for this file")));
 }
 
 void GeoResourceUpdateServiceTests::updateSingBoxRuleSetRejectsUnsupportedTag()
@@ -132,6 +222,13 @@ void GeoResourceUpdateServiceTests::updateCoreGeoFileSavesUnderTheNameTheCoreRea
         directory.path(),
         [&requestedUrl](const QUrl& url, QByteArray* content) {
             requestedUrl = url.toString();
+            if (url.toString().contains(QStringLiteral("api.github.com"))) {
+                *content = releaseMetadataJson(
+                    QStringLiteral("geosite.dat"),
+                    // SHA-256 of geoPayload().
+                    QStringLiteral("fe24fb05d25c574ea0b0b12d2bec77a57fc497f3ce5790588f10b7b68ad2985d"));
+                return OperationResult::ok();
+            }
             *content = geoPayload();
             return OperationResult::ok();
         },
@@ -150,8 +247,8 @@ void GeoResourceUpdateServiceTests::updateCoreGeoFileSavesUnderTheNameTheCoreRea
     const OperationResult result = service.updateCoreGeoFile(requirement);
 
     QVERIFY2(result.success, qPrintable(result.message));
-    // A mirror prefix may be prepended to the URL, so only the repository, release and asset name
-    // are asserted -- the point is which file is fetched, not which host serves it.
+    // Only the repository, release and asset name are asserted -- the point is which file is
+    // fetched, not the exact host or query string.
     QVERIFY2(
         requestedUrl.endsWith(
             QStringLiteral("MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat")),
@@ -203,16 +300,142 @@ void GeoResourceUpdateServiceTests::updateCoreGeoFileRejectsAnIncompleteRequirem
     QVERIFY(!QFile::exists(QDir(directory.path()).filePath(QStringLiteral("GeoSite.dat"))));
 }
 
+void GeoResourceUpdateServiceTests::updateRefusesGeoFileWhenReleaseMetadataIsUnavailable()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    GeoResourceUpdateService service(
+        directory.path(),
+        [](const QUrl& url, QByteArray* content) {
+            if (url.toString().contains(QStringLiteral("api.github.com"))) {
+                return OperationResult::fail(QStringLiteral("GitHub API unavailable"));
+            }
+            *content = geoPayload();
+            return OperationResult::ok();
+        });
+
+    const OperationResult result = service.update(QStringLiteral("geoip"));
+
+    QVERIFY(!result.success);
+    QVERIFY(result.message.contains(QStringLiteral("cannot be verified")));
+    QVERIFY(!QFile::exists(directory.filePath(QStringLiteral("geoip.dat"))));
+}
+
+void GeoResourceUpdateServiceTests::updateRefusesGeoFileOnChecksumMismatch()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    GeoResourceUpdateService service(
+        directory.path(),
+        [](const QUrl& url, QByteArray* content) {
+            if (url.toString().contains(QStringLiteral("api.github.com"))) {
+                // The digest of "something-else", not of the geoPayload() the file URL serves.
+                *content = releaseMetadataJson(
+                    QStringLiteral("geoip.dat"),
+                    QStringLiteral("3160fbd511a071c87828ece647a54c6aa5a1e1563b7a89d89875af7a63ad327a"));
+                return OperationResult::ok();
+            }
+            *content = geoPayload();
+            return OperationResult::ok();
+        });
+
+    const OperationResult result = service.update(QStringLiteral("geoip"));
+
+    QVERIFY(!result.success);
+    QVERIFY(result.message.contains(QStringLiteral("checksum mismatch")));
+    QVERIFY(!QFile::exists(directory.filePath(QStringLiteral("geoip.dat"))));
+}
+
+void GeoResourceUpdateServiceTests::updateReportsWarningWhenDigestComesFromAMirror()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    QStringList progressMessages;
+    GeoResourceUpdateService service(
+        directory.path(),
+        [](const QUrl& url, QByteArray* content) {
+            // The official channel is unreachable: the metadata arrives through a mirror,
+            // so the digest it carries is mirror-supplied, not GitHub-anchored.
+            if (url.host() == QStringLiteral("api.github.com")) {
+                return OperationResult::fail(QStringLiteral("network unreachable"));
+            }
+            if (url.toString().contains(QStringLiteral("api.github.com"))) {
+                *content = releaseMetadataJson(
+                    QStringLiteral("geoip.dat"),
+                    // SHA-256 of geoPayload().
+                    QStringLiteral("fe24fb05d25c574ea0b0b12d2bec77a57fc497f3ce5790588f10b7b68ad2985d"));
+                return OperationResult::ok();
+            }
+            *content = geoPayload();
+            return OperationResult::ok();
+        },
+        [&progressMessages](const QString& message) {
+            progressMessages.append(message);
+        });
+
+    const OperationResult result = service.update(QStringLiteral("geoip"));
+
+    QVERIFY2(result.success, qPrintable(result.message));
+    QVERIFY(QFile::exists(directory.filePath(QStringLiteral("geoip.dat"))));
+    // The file is saved -- mirrors exist so this works when GitHub is unreachable -- but
+    // the warning is loud in both places the user can see it: the log panel and the
+    // result message.
+    QVERIFY(std::any_of(
+        progressMessages.cbegin(),
+        progressMessages.cend(),
+        [](const QString& message) {
+            return message.contains(QStringLiteral("GitHub was unreachable"));
+        }));
+    QVERIFY(result.message.contains(QStringLiteral("GitHub was unreachable")));
+    QVERIFY(result.message.contains(QStringLiteral("mirror")));
+}
+
+void GeoResourceUpdateServiceTests::downloadCancelsDuringNetworkWait()
+{
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    OperationResult result;
+    const quint16 port = server.serverPort();
+    QThread* worker = QThread::create([&]() {
+        QByteArray content;
+        result = GeoResourceDownload::downloadBytes(
+            QUrl(QStringLiteral("http://127.0.0.1:%1/geo.dat").arg(port)),
+            QStringLiteral("geo.dat"), &content, {}, {});
+    });
+    worker->start();
+    QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingConnections(), 5000);
+    QTcpSocket* socket = server.nextPendingConnection();
+    QVERIFY(socket != nullptr);
+    worker->requestInterruption();
+    const bool stopped = worker->wait(5000);
+    if (!stopped) {
+        socket->disconnectFromHost();
+        worker->wait(35000);
+    }
+    delete worker;
+    QVERIFY(stopped);
+    QVERIFY(result.cancelled);
+}
 void GeoResourceUpdateServiceTests::updateRejectsHtmlAndFallsBackToMirror()
 {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
 
-    QStringList attemptedHosts;
+    QStringList attemptedFileHosts;
     GeoResourceUpdateService service(
         directory.path(),
-        [&attemptedHosts](const QUrl& url, QByteArray* content) {
-            attemptedHosts.append(url.host());
+        [&attemptedFileHosts](const QUrl& url, QByteArray* content) {
+            if (url.toString().contains(QStringLiteral("api.github.com"))) {
+                *content = releaseMetadataJson(
+                    QStringLiteral("geoip.dat"),
+                    // SHA-256 of geoPayload().
+                    QStringLiteral("fe24fb05d25c574ea0b0b12d2bec77a57fc497f3ce5790588f10b7b68ad2985d"));
+                return OperationResult::ok();
+            }
+            attemptedFileHosts.append(url.host());
             if (url.host() == QStringLiteral("github.com")) {
                 *content = QByteArray("<!DOCTYPE html><html>error</html>");
             } else {
@@ -224,10 +447,10 @@ void GeoResourceUpdateServiceTests::updateRejectsHtmlAndFallsBackToMirror()
     const OperationResult result = service.update(QStringLiteral("geoip"));
 
     QVERIFY2(result.success, qPrintable(result.message));
-    // Origin first: the first attempt is github.com, and its HTML error
+    // Origin first: the first file attempt is github.com, and its HTML error
     // page is discarded in favour of the next candidate.
-    QVERIFY(attemptedHosts.size() >= 2);
-    QCOMPARE(attemptedHosts.first(), QStringLiteral("github.com"));
+    QVERIFY(attemptedFileHosts.size() >= 2);
+    QCOMPARE(attemptedFileHosts.first(), QStringLiteral("github.com"));
     QFile file(directory.filePath(QStringLiteral("geoip.dat")));
     QVERIFY(file.open(QIODevice::ReadOnly));
     QCOMPARE(file.readAll(), geoPayload());
@@ -245,7 +468,14 @@ void GeoResourceUpdateServiceTests::updateKeepsExistingFileWhenEverySourceIsInva
 
     GeoResourceUpdateService service(
         directory.path(),
-        [](const QUrl&, QByteArray* content) {
+        [](const QUrl& url, QByteArray* content) {
+            if (url.toString().contains(QStringLiteral("api.github.com"))) {
+                *content = releaseMetadataJson(
+                    QStringLiteral("geoip.dat"),
+                    // SHA-256 of geoPayload().
+                    QStringLiteral("fe24fb05d25c574ea0b0b12d2bec77a57fc497f3ce5790588f10b7b68ad2985d"));
+                return OperationResult::ok();
+            }
             *content = QByteArray("<html>mirror error page</html>");
             return OperationResult::ok();
         });

@@ -5,8 +5,10 @@
 #include <QMouseEvent>
 #include <QObject>
 #include <QSizePolicy>
+#include <QCoreApplication>
 #include <QStatusBar>
 #include <QTimer>
+#include <QToolButton>
 #include <QWidget>
 
 #include "ui/theme/AppTheme.h"
@@ -47,15 +49,18 @@ StatusBarController::StatusBarController(
     QStatusBar* statusBar,
     std::function<void()> currentServerRequested,
     std::function<void()> updateDownloadRequested,
-    std::function<void()> logRequested)
+    std::function<void()> logRequested,
+    std::function<void()> backgroundTaskCancelRequested)
     : owner_(owner)
     , currentServerRequested_(std::move(currentServerRequested))
     , updateDownloadRequested_(std::move(updateDownloadRequested))
     , logRequested_(std::move(logRequested))
+    , backgroundTaskCancelRequested_(std::move(backgroundTaskCancelRequested))
 {
     effectiveStatusLabel_ = new QLabel(owner);
     realtimeTrafficStatusLabel_ = new QLabel(owner);
     noticeStatusLabel_ = new QLabel(owner);
+    backgroundTaskCancelButton_ = new QToolButton(owner);
 
     // Object names keep the pre-refactor spellings where a segment survived
     // (effective = the old current-server segment, notice = the old
@@ -63,12 +68,27 @@ StatusBarController::StatusBarController(
     effectiveStatusLabel_->setObjectName(QStringLiteral("currentServerStatusLabel"));
     realtimeTrafficStatusLabel_->setObjectName(QStringLiteral("realtimeTrafficStatusLabel"));
     noticeStatusLabel_->setObjectName(QStringLiteral("backgroundTaskStatusLabel"));
+    backgroundTaskCancelButton_->setObjectName(QStringLiteral("backgroundTaskCancelButton"));
+    backgroundTaskCancelButton_->setText(QCoreApplication::translate("MainWindow", "Cancel"));
+    backgroundTaskCancelButton_->setToolTip(
+        QCoreApplication::translate("MainWindow", "Cancel the current task"));
+    backgroundTaskCancelButton_->setVisible(false);
+    QObject::connect(
+        backgroundTaskCancelButton_,
+        &QToolButton::clicked,
+        backgroundTaskCancelButton_,
+        [cancelRequested = backgroundTaskCancelRequested_]() {
+            if (cancelRequested) {
+                cancelRequested();
+            }
+        });
 
     AppTheme::applyCompactFont({
         statusBar,
         effectiveStatusLabel_,
         realtimeTrafficStatusLabel_,
-        noticeStatusLabel_});
+        noticeStatusLabel_,
+        backgroundTaskCancelButton_});
 
     effectiveStatusLabel_->setCursor(Qt::PointingHandCursor);
     effectiveStatusLabel_->setMinimumWidth(0);
@@ -84,6 +104,11 @@ StatusBarController::StatusBarController(
     statusBar->addPermanentWidget(effectiveStatusLabel_, 1);
     statusBar->addPermanentWidget(realtimeTrafficStatusLabel_);
     statusBar->addPermanentWidget(noticeStatusLabel_);
+    // Not a fourth segment: the cancel affordance rides on the notice
+    // segment and only appears while a cancellable task runs (compact
+    // included -- that is when cancelling matters, and the notice cap
+    // already tightened to leave room).
+    statusBar->addPermanentWidget(backgroundTaskCancelButton_);
 
     transientTimer_ = new QTimer(owner);
     transientTimer_->setSingleShot(true);
@@ -230,6 +255,10 @@ void StatusBarController::updateLabels()
         } else {
             noticeStatusLabel_->setToolTip(visibleText == fullText ? QString() : fullText);
         }
+    }
+    if (backgroundTaskCancelButton_ != nullptr) {
+        backgroundTaskCancelButton_->setVisible(
+            input_.backgroundTaskRunning && input_.backgroundTaskCancellable);
     }
 }
 

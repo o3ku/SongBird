@@ -1,5 +1,7 @@
 #include "appcore/ProxySession.h"
 
+#include "appcore/LocationGroupLaunch.h"
+
 #include <utility>
 
 #include <QCoreApplication>
@@ -16,10 +18,12 @@
 #include <QJsonValue>
 #include <QRandomGenerator>
 #include <QSet>
+#include <QTcpServer>
 #include <QTcpSocket>
 #include <QThread>
 #include <QTimer>
 
+#include "appcore/CoreListenReadiness.h"
 #include "appcore/OutboundLivenessProbeService.h"
 #include "appcore/OutboundLocationProbeService.h"
 #include "appcore/StartupResourceBroker.h"
@@ -29,6 +33,7 @@
 #include "common/AppPaths.h"
 #include "common/BackgroundThreadLaunch.h"
 #include "common/LocalInboundPorts.h"
+#include "common/LocalPortConflictCheck.h"
 #include "common/SingBoxPaths.h"
 #include "common/ThreadShutdown.h"
 #include "runtime/ClientConfigWriter.h"
@@ -40,7 +45,11 @@
 
 namespace {
 
-constexpr int CoreStartupCompletionOverlayDelayMs = 2000;
+// How long the startup checklist stays up after a successful activation. Long enough to read
+// the last green line (the checklist's own 650 ms minimum display already keeps a fast start
+// from flashing), short enough that the overlay does not hold the window for seconds after the
+// proxy already works.
+constexpr int CoreStartupCompletionOverlayDelayMs = 600;
 
 // The correlation handle as a log field. "-" rather than an empty value so the field is always
 // present and a grep for "id=" does not silently skip the lines written before the first activation.
@@ -128,24 +137,44 @@ QStringList missingSingBoxRuleSetTagsFor(const QString& configPath)
 // combineOperationResults and normalizedUniqueTags moved to StartupResourceBroker.cpp's
 // anonymous namespace: only the download-and-resume paths used them.
 
-bool waitForLocalTcpPortReady(int port, int timeoutMs)
+// The activation-timing key for each phase. Machine tokens, not prose: they only appear in the
+// `activation-timing` log line.
+QString activationStageName(ProxySession::Phase phase)
 {
-    if (port <= 0 || port > 65535 || timeoutMs <= 0) {
-        return false;
+    switch (phase) {
+    case ProxySession::Phase::Stopped:
+        return QStringLiteral("stopped");
+    case ProxySession::Phase::EnvironmentCleanup:
+        return QStringLiteral("environment-cleanup");
+    case ProxySession::Phase::ValidateCoreApplication:
+        return QStringLiteral("validate-core-application");
+    case ProxySession::Phase::ValidateCoreConfig:
+        return QStringLiteral("write-core-config");
+    case ProxySession::Phase::ValidateRuntimeResources:
+        return QStringLiteral("validate-runtime-resources");
+    case ProxySession::Phase::StartTunRuntime:
+        return QStringLiteral("start-tun-runtime");
+    case ProxySession::Phase::StartCoreProcess:
+        return QStringLiteral("start-core-process");
+    case ProxySession::Phase::CheckOutboundConnection:
+        return QStringLiteral("core-listening");
+    case ProxySession::Phase::ApplySystemProxy:
+        return QStringLiteral("apply-system-proxy");
+    case ProxySession::Phase::Proxying:
+        return QStringLiteral("proxying");
+    case ProxySession::Phase::Stopping:
+        return QStringLiteral("stopping");
     }
+    return QStringLiteral("unknown");
+}
 
-    QElapsedTimer timer;
-    timer.start();
-    while (timer.elapsed() < timeoutMs) {
-        QTcpSocket socket;
-        socket.connectToHost(QHostAddress::LocalHost, static_cast<quint16>(port));
-        if (socket.waitForConnected(500)) {
-            socket.disconnectFromHost();
-            return true;
-        }
-        QThread::msleep(200);
-    }
-    return false;
+// The phases in which a core that exits on its own may have rejected its config: it was started
+// by this activation and has not carried traffic yet.
+bool isCoreConfigDiagnosablePhase(ProxySession::Phase phase)
+{
+    return phase == ProxySession::Phase::StartTunRuntime
+        || phase == ProxySession::Phase::StartCoreProcess
+        || phase == ProxySession::Phase::CheckOutboundConnection;
 }
 
 QString tunAdminRequiredStartMessage()
@@ -153,6 +182,29 @@ QString tunAdminRequiredStartMessage()
     return QCoreApplication::translate(
         "ProxySession",
         "TUN mode requires administrator privileges on Windows. Run SongBird as administrator before starting the core.");
+}
+
+// The role names in the port-conflict message. Separate translate() calls, one literal each:
+// the localization scan only recognises single-literal calls, so the roles cannot be folded
+// into the message template as concatenated fragments.
+QString localInboundPortRoleName(LocalPortConflictCheck::Role role)
+{
+    switch (role) {
+    case LocalPortConflictCheck::Role::Socks:
+        return QCoreApplication::translate("ProxySession", "SOCKS inbound");
+    case LocalPortConflictCheck::Role::Http:
+        return QCoreApplication::translate("ProxySession", "HTTP inbound");
+    case LocalPortConflictCheck::Role::LocationProbe:
+        return QCoreApplication::translate("ProxySession", "location probe");
+    }
+    return {};
+}
+
+QString localInboundPortConflictMessage(const LocalPortConflictCheck::Port& occupied)
+{
+    return QCoreApplication::translate("ProxySession", "Local port %1 (%2) is already in use by another program. Change the local port in Settings or stop the program using it, then try again.")
+        .arg(occupied.port)
+        .arg(localInboundPortRoleName(occupied.role));
 }
 
 } // namespace
@@ -165,6 +217,10 @@ ProxySession::ProxySession(Dependencies deps, QObject* parent)
           [this](const QStringList& items) { emit checklistUpdated(items); },
           [this]() { emit checklistCleared(); })
 {
+    checklist_.setDiagnosticCallback([this](const QString& message) {
+        emit logMessage(message + QStringLiteral(" | ") + activationTag(activationId_));
+    });
+
     // The health watch is a satellite object, not inline state: it owns its timers and its
     // policy, and its only outputs come back through these two signals. It is a QObject
     // child of this session, so it is destroyed with it and never outlives a teardown path.
@@ -189,7 +245,6 @@ ProxySession::ProxySession(Dependencies deps, QObject* parent)
     healthWatch_ = new ProxyHealthWatchdog(
         lifetimeGuard_,
         std::move(sessionStrings),
-        [this](QThread* thread) { trackBackgroundThread(thread); },
         this);
     QObject::connect(healthWatch_, &ProxyHealthWatchdog::warningChanged, this, [this](const QString& warning) {
         setServerWarning(warning);
@@ -314,6 +369,16 @@ void ProxySession::setDirectConnectivityCheck(DirectConnectivityCheck check)
     healthWatch_->setDirectConnectivityCheck(std::move(check));
 }
 
+void ProxySession::setLocalPortAvailabilityCheck(LocalPortFreeCheck check)
+{
+    localPortFreeCheck_ = std::move(check);
+}
+
+void ProxySession::setCoreConfigCheck(CoreConfigCheck check)
+{
+    coreConfigCheck_ = std::move(check);
+}
+
 void ProxySession::start(const StartRequest& request)
 {
     currentRequest_ = request;
@@ -395,6 +460,38 @@ QString ProxySession::serverLocation() const
     return currentServerLocation_;
 }
 
+QString ProxySession::currentGroupLocationId() const
+{
+    return currentGroupLocationId_;
+}
+
+// One free loopback port, bound and released. The core binds its own listener microseconds
+// later; a local race is possible in principle and harmless in practice (the poller fails and
+// retries against whatever port this activation actually owns).
+int ProxySession::pickFreeLoopbackPort()
+{
+    QTcpServer probe;
+    if (!probe.listen(QHostAddress::LocalHost, 0)) {
+        return 0;
+    }
+    return probe.serverPort();
+}
+
+QList<VmessItem> ProxySession::currentGroupMembers() const
+{
+    return currentGroupMembers_;
+}
+
+int ProxySession::clashApiPort() const
+{
+    return currentRequest_.config.clashApiPort;
+}
+
+QString ProxySession::clashApiSecret() const
+{
+    return currentRequest_.config.clashApiSecret;
+}
+
 QString ProxySession::serverCountryCode() const
 {
     return currentServerCountryCode_;
@@ -434,6 +531,11 @@ ProxySession::renderedControlEndpoint() const
     return currentRequest_.controlEndpoint;
 }
 
+bool ProxySession::exitUnverified() const
+{
+    return healthWatch_->waivedOutboundWarningActive();
+}
+
 bool ProxySession::isManagedProxyActive() const
 {
     return managedSystemProxyActive_;
@@ -471,7 +573,26 @@ void ProxySession::setPhase(Phase phase)
     if (phase_ == phase) {
         return;
     }
+    const Phase previousPhase = phase_;
     phase_ = phase;
+
+    // One line per departure from Proxying, naming where the session went. A
+    // stall report whose last line is the location probe cannot tell "still
+    // proxying, probe silent" from "left Proxying and a newer attempt is
+    // stuck"; this line is what separates the two. The cause itself is named
+    // by the stop/failure lines around it.
+    if (previousPhase == Phase::Proxying) {
+        emit logMessage(tr("Left the proxying phase for %1.").arg(activationStageName(phase))
+            + QStringLiteral(" | ") + activationTag(activationId_));
+    }
+
+    if (activationTiming_.running()) {
+        activationTiming_.mark(activationStageName(phase));
+        if (phase == Phase::Proxying || phase == Phase::Stopped) {
+            emit logMessage(activationTiming_.summary(activationTag(activationId_)));
+            activationTiming_.reset();
+        }
+    }
 
     // The health watch only means something while the proxy is actually up. Before Proxying the
     // core has not been confirmed listening yet (validateCoreListeningAndHandleStarted), so a
@@ -489,8 +610,9 @@ void ProxySession::setPhase(Phase phase)
         // cancelled any previous watch); fixed-node mode arms as before.
         // The rendered outcome decides, not the request: a plan that fell
         // back to the fixed node on this core is a fixed node, and its
-        // health is this watch's to report.
-        if (!groupPlanRendered_) {
+        // health is this watch's to report. Both group systems count: the
+        // request's rendered plan and the session-resolved members.
+        if (!groupPlanRendered_ && currentGroupMembers_.isEmpty()) {
             healthWatch_->arm();
         }
     } else {
@@ -535,6 +657,8 @@ void ProxySession::startInternal(
     const CoreInfo& coreInfo = profile->coreInfo;
     const QString& coreConfigPath = profile->coreConfigPath;
 
+    mainConfigCheckTarget_.reset();
+    auxiliaryConfigCheckTarget_.reset();
     setPhase(Phase::ValidateCoreConfig);
     setCheckpointStatus(CoreStartupCheckpointStatus::Started, validateConfigStep,
         QCoreApplication::translate("ProxySession", "Generating runtime config."));
@@ -542,15 +666,43 @@ void ProxySession::startInternal(
     QStringList auxiliaryConfigPaths;
     deps_.configWriter.setExistingCoreTypes(currentRequest_.existingCoreTypes);
     deps_.configWriter.setRuntimeCoreInfo(coreInfo);
-    ClientConfigWriter::RenderOutcome renderOutcome;
-    const OperationResult writeResult = deps_.configWriter.writeClientConfigs(
-        currentRequest_.config, server, coreConfigPath, &auxiliaryConfigPaths,
-        currentRequest_.groupPlan, currentRequest_.controlEndpoint, &renderOutcome);
-    // The rendered truth for this attempt, whatever was requested: a
-    // failed write renders nothing, and a fallback renders a fixed node.
-    groupPlanRendered_ = writeResult.success && renderOutcome.groupRendered;
-    controlEndpointRendered_ = writeResult.success
-        && renderOutcome.controlEndpointRendered;
+    OperationResult writeResult;
+    if (!currentGroupMembers_.isEmpty()) {
+        // Session-resolved group activation. The writer drops members the launch core cannot
+        // embed; taking the embedded list back keeps the tag order (member-1..N) in step with
+        // what the core actually runs. The request's group plan and control endpoint are
+        // deliberately not handed over on top of this: the group is already rendered here, with
+        // its own clash endpoint in the config (clashApiPort()), and rendering a second group
+        // or a second endpoint into the same config would fight it. The rendered outcome is
+        // still reported, so host-side auto-switch suppression and group status key off the
+        // embedded members exactly as they do for a rendered plan.
+        bool groupTargetUnusable = false;
+        writeResult = deps_.configWriter.writeClientGroupConfigs(
+            currentRequest_.config, currentGroupMembers_, coreConfigPath,
+            &auxiliaryConfigPaths, &currentGroupMembers_, &groupTargetUnusable);
+        if (!currentGroupMembers_.isEmpty()) {
+            currentServer_ = currentGroupMembers_.first();
+        }
+        if (groupTargetUnusable) {
+            // Generation rejected the target (no member runs on the anchor's core, or the core
+            // has no auto-select group at all) -- same "the target is spent" class as an empty
+            // group. Disk and port failures leave the flag down: switching nodes fixes nothing
+            // there, so no leave-group offer is made for them.
+            unavailableGroupTargetId_ = currentGroupLocationId_;
+        }
+        groupPlanRendered_ = writeResult.success && !currentGroupMembers_.isEmpty();
+        controlEndpointRendered_ = false;
+    } else {
+        ClientConfigWriter::RenderOutcome renderOutcome;
+        writeResult = deps_.configWriter.writeClientConfigs(
+            currentRequest_.config, server, coreConfigPath, &auxiliaryConfigPaths,
+            currentRequest_.groupPlan, currentRequest_.controlEndpoint, &renderOutcome);
+        // The rendered truth for this attempt, whatever was requested: a
+        // failed write renders nothing, and a fallback renders a fixed node.
+        groupPlanRendered_ = writeResult.success && renderOutcome.groupRendered;
+        controlEndpointRendered_ = writeResult.success
+            && renderOutcome.controlEndpointRendered;
+    }
     if (!writeResult.success) {
         setCheckpointStatus(CoreStartupCheckpointStatus::Failed, validateConfigStep, writeResult.message);
         failStartup(writeResult);
@@ -564,10 +716,30 @@ void ProxySession::startInternal(
         QStringLiteral("tun=%1").arg(currentRequest_.config.tun().tunModeItem.enableTun
             ? QStringLiteral("on") : QStringLiteral("off")),
         QStringLiteral("routing=%1").arg(currentRequest_.config.collection().routingModeId)};
+    const QString activationTarget = currentGroupMembers_.isEmpty()
+        ? serverDisplayName(server)
+        : tr("%1 group (%2 nodes, auto-select)")
+              .arg(LocationGroupLaunch::displayName(currentGroupLocationId_))
+              .arg(currentGroupMembers_.size());
     emit logMessage(tr("Activating %1 | %2")
-        .arg(serverDisplayName(server), activationContext.join(QStringLiteral(" | "))));
+        .arg(activationTarget, activationContext.join(QStringLiteral(" | "))));
 
     setPhase(Phase::ValidateRuntimeResources);
+    // The core binds its three local inbounds itself; a port another program already holds
+    // would fail there as a core bind error, which reads as a broken node. The check runs
+    // here, first in the runtime-resources phase, so the failure names the port before any
+    // download starts. A probe is not a reservation -- the core's own bind is the backstop
+    // for the race between the check and the launch.
+    const LocalPortConflictCheck::Port occupiedPort = LocalPortConflictCheck::firstOccupiedPort(
+        LocalPortConflictCheck::localInboundPorts(currentRequest_.config),
+        localPortFreeCheck_ ? localPortFreeCheck_ : LocalPortConflictCheck::isLocalTcpPortFree);
+    if (occupiedPort.port > 0) {
+        const OperationResult portResult = OperationResult::fail(localInboundPortConflictMessage(occupiedPort));
+        setCheckpointStatus(CoreStartupCheckpointStatus::Failed, checkRuntimeResourcesStep, portResult.message);
+        failStartup(portResult);
+        return;
+    }
+
     if (launchCore == CoreType::SingBox) {
         const QStringList missingRuleSets = missingSingBoxRuleSetTagsFor(coreConfigPath);
         if (!missingRuleSets.isEmpty()) {
@@ -593,15 +765,15 @@ void ProxySession::startInternal(
         runtimeResourcesResult.message);
 
     if (!deps_.environment.skipCoreChecks()) {
-        if (preflightActivationId_ != activationId_ || preflightStage_ < 1) {
-            setCheckpointStatus(CoreStartupCheckpointStatus::Started, validateConfigStep,
-                QFileInfo(coreInfo.program).fileName());
-            validateCoreConfigAsync(coreInfo, coreConfigPath, validateConfigStep, 1,
-                skipTunCleanup, showStartupOverlay);
-            return;
-        }
+        // The core validates its own config as it starts and exits with the reason when it
+        // rejects it, so the separate check is no longer paid on every start -- neither the
+        // synchronous GUI-thread run nor an async preflight re-entering startInternal. It is
+        // kept as the diagnostic for a core that exits before it became ready -- see
+        // failStartupIfCoreConfigRejected().
+        mainConfigCheckTarget_ = StartupConfigCheckTarget{coreInfo, coreConfigPath};
         setCheckpointStatus(CoreStartupCheckpointStatus::Passed, validateConfigStep,
-            QCoreApplication::translate("ProxySession", "Core configuration validated."));
+            QCoreApplication::translate("ProxySession",
+                "Runtime config written. The core checks it as it starts."));
     } else {
         setCheckpointStatus(CoreStartupCheckpointStatus::Skipped, validateConfigStep,
             QCoreApplication::translate("ProxySession", "Startup checks are disabled."));
@@ -636,13 +808,10 @@ void ProxySession::startInternal(
         }
         auxiliaryCoreInfo.workingDirectory = QFileInfo(auxiliaryProgram).absolutePath();
 
-        if (!deps_.environment.skipCoreChecks()
-            && (preflightActivationId_ != activationId_ || preflightStage_ < 2)) {
-            setCheckpointStatus(CoreStartupCheckpointStatus::Started, startTunRuntimeStep,
-                QCoreApplication::translate("ProxySession", "Validating TUN compatibility relay."));
-            validateCoreConfigAsync(auxiliaryCoreInfo, auxiliaryConfigPaths.constFirst(),
-                startTunRuntimeStep, 2, skipTunCleanup, showStartupOverlay);
-            return;
+        if (!deps_.environment.skipCoreChecks()) {
+            // Same as the main core: checked only if the relay exits before the session is up.
+            auxiliaryConfigCheckTarget_ = StartupConfigCheckTarget{
+                auxiliaryCoreInfo, auxiliaryConfigPaths.constFirst()};
         }
 
         stopAuxiliaryCore();
@@ -663,9 +832,14 @@ void ProxySession::startInternal(
             failStartup(auxiliaryStartResult);
             return;
         }
+        auxiliaryLaunchTarget_ = StartupConfigCheckTarget{
+            auxiliaryCoreInfo, auxiliaryConfigPaths.constFirst()};
+        auxiliaryStartTime_ = QDateTime::currentMSecsSinceEpoch();
         setCheckpointStatus(CoreStartupCheckpointStatus::Passed, startTunRuntimeStep,
             auxiliaryStartResult.message);
     } else {
+        auxiliaryLaunchTarget_.reset();
+        auxiliaryStartTime_ = 0;
         if (currentRequest_.config.tun().tunModeItem.enableTun) {
             setPhase(Phase::StartTunRuntime);
             setCheckpointStatus(CoreStartupCheckpointStatus::Started, startTunRuntimeStep,
@@ -678,7 +852,9 @@ void ProxySession::startInternal(
     CoreInfo launchCoreInfo = coreInfo;
     launchCoreInfo.asyncStart = true;
 
-    const QString serverIndexId = server.indexId;
+    // The activation identity is post-write truth: for a group start the writer may drop the
+    // resolved anchor (foreign core) and currentServer_ then names the first embedded member.
+    const QString serverIndexId = currentServer_.indexId;
     const bool customServer = (server.configType == ConfigType::Custom);
 
     setPhase(Phase::StartCoreProcess);
@@ -692,6 +868,7 @@ void ProxySession::startInternal(
         [this](const QString& line) { handleMainCoreOutput(line); },
         [this, serverIndexId, customServer](const QString& message) {
             coreStartTime_ = QDateTime::currentMSecsSinceEpoch();
+            activationTiming_.mark(QStringLiteral("core-process-started"));
             setCheckpointStatus(CoreStartupCheckpointStatus::Started, tr("Start core process"), message);
             if (coreTunEnabledAtStart_
                 && checklist_.status(tr("Start TUN runtime")) == CoreStartupCheckpointStatus::Started) {
@@ -773,6 +950,14 @@ bool ProxySession::ensureTunCleanupCompleted(const StartupContext& context)
         if (tunCleanupState_ != TunCleanupState::Idle) {
             keepChecklistForUserDismissal(context.steps.environment,
                 QCoreApplication::translate("ProxySession", "TUN adapter cleanup is already in progress."));
+            // The attempt started nothing -- no core, no proxy, no config -- so there
+            // is nothing to fail, only an attempt to abandon. Leaving the phase at
+            // EnvironmentCleanup would keep Start/Stop, the TUN switch, subscription
+            // updates and speed tests disabled until the program restarts: nothing else
+            // ever moves the phase out of it. Cancel the attempt and sync, so the user
+            // can start again once the cleanup finishes.
+            cancelActivation();
+            emit statusSyncRequested();
             return false;
         }
 
@@ -822,7 +1007,74 @@ bool ProxySession::ensureTunCleanupCompleted(const StartupContext& context)
 std::optional<ProxySession::StartupProfile> ProxySession::resolveStartupProfile(const StartupContext& context)
 {
     setPhase(Phase::ValidateCoreApplication);
-    const std::optional<VmessItem> server = deps_.profileResolver.resolveActiveServer();
+
+    // A group activation names its target in the request's config; the members come fresh
+    // from the resolver every (re)start, so a subscription update between restarts can change
+    // the member set without any extra bookkeeping. The anchor (first member) drives core
+    // resolution, probes and display exactly like a single-node start's active server.
+    //
+    // The target goes through the same gate as every other activation path: OTHER (any case,
+    // e.g. a target persisted by an older version) is never a group, so it starts the current
+    // node alone; a known id in another case is canonicalised before membership compares it.
+    unavailableGroupTargetId_.clear();
+    currentGroupLocationId_ = LocationCatalog::groupTargetId(currentRequest_.config.ui().activeLocationGroupId);
+    currentRequest_.config.ui().activeLocationGroupId = currentGroupLocationId_;
+    currentGroupMembers_.clear();
+    // The endpoint is per-activation: a fresh port and secret each group start, so a stale
+    // poller can never read a new core's answers, and a restarted core cannot be mistaken for
+    // the old one. Single-node starts leave it unset, which the generators read as "no API".
+    currentRequest_.config.clashApiPort = 0;
+    currentRequest_.config.clashApiSecret.clear();
+    if (!currentGroupLocationId_.isEmpty()) {
+        // One plan decides members, anchor and launch core before anything is resolved: the
+        // anchor becomes the first member a group-capable core can run, foreign members are
+        // filtered out, and only then is the cap applied. The anchor's core is the one launched
+        // below, so the core that starts is always the core the config is written for.
+        const ClientConfigWriter::GroupLaunchPlan plan = LocationGroupLaunch::plan(
+            deps_.profileResolver, currentRequest_.config, currentGroupLocationId_,
+            currentRequest_.existingCoreTypes);
+        currentGroupMembers_ = plan.members;
+        if (plan.compatibleMemberCount > LocationGroupLaunch::kMaxGroupMembers) {
+            // Said out loud so "JP group, 20 node(s)" never looks like the group's real size.
+            emit logMessage(tr("Location group '%1' has %2 server(s); the auto-select group is capped at %3.")
+                .arg(currentGroupLocationId_)
+                .arg(QString::number(plan.compatibleMemberCount))
+                .arg(QString::number(LocationGroupLaunch::kMaxGroupMembers)));
+        }
+        if (!plan.members.isEmpty() && !plan.droppedMemberNames.isEmpty()) {
+            emit logMessage(ClientConfigWriter::droppedMembersMessage(plan.droppedMemberNames));
+        }
+        const int clashApiPort = pickFreeLoopbackPort();
+        if (clashApiPort <= 0) {
+            // Degraded display, not a failed start: the group runs fine without the status
+            // API; only the "which member is the core is on" segment goes missing. Said out
+            // loud because that silence would otherwise look like the core never answering.
+            emit logMessage(tr("Could not reserve a local port for the group status API; the member in use will not be shown."));
+        }
+        currentRequest_.config.clashApiPort = clashApiPort;
+        currentRequest_.config.clashApiSecret = QStringLiteral("%1").arg(
+            QRandomGenerator::global()->generate64(), 16, 16, QLatin1Char('0'));
+        if (currentGroupMembers_.isEmpty()) {
+            // The target itself is spent (every member was removed or is foreign to the core):
+            // a retry would fail identically, so the failure is flagged for the host's
+            // leave-group-mode offer.
+            unavailableGroupTargetId_ = currentGroupLocationId_;
+            // A resolver that found members but none a group-capable core can run says why (the
+            // cores involved); an empty group keeps its own wording.
+            const QString message = !plan.droppedMemberNames.isEmpty() && !plan.failureMessage.isEmpty()
+                ? plan.failureMessage
+                : QCoreApplication::translate(
+                    "ProxySession", "Location group '%1' has no server this core can embed in an auto-select group.")
+                    .arg(currentGroupLocationId_);
+            setCheckpointStatus(CoreStartupCheckpointStatus::Failed, context.steps.validateConfig, message);
+            failStartup(OperationResult::fail(message));
+            return std::nullopt;
+        }
+    }
+
+    const std::optional<VmessItem> server = currentGroupMembers_.isEmpty()
+        ? deps_.profileResolver.resolveActiveServer()
+        : std::optional<VmessItem>(currentGroupMembers_.first());
     if (!server.has_value()) {
         setCheckpointStatus(CoreStartupCheckpointStatus::Failed, context.steps.validateConfig,
             QCoreApplication::translate("ProxySession", "No active server."));
@@ -891,6 +1143,7 @@ void ProxySession::beginActivation()
         // earlier lines were already written under.
         activationId_ = QStringLiteral("%1").arg(
             QRandomGenerator::global()->generate(), 8, 16, QLatin1Char('0'));
+        activationTiming_.start();
     }
     setPhase(Phase::EnvironmentCleanup);
 }
@@ -943,11 +1196,17 @@ void ProxySession::keepChecklistForUserDismissal(const QString& step, const QStr
 
 void ProxySession::failStartup(const OperationResult& result)
 {
+    // Captured before the cleanup wipes the group state: this failure's target, when the
+    // failure was the target itself.
+    const QString unavailableGroupTarget = unavailableGroupTargetId_;
+    unavailableGroupTargetId_.clear();
     cleanupAfterFailedStartup();
     if (currentRequest_.warnOnFailure) {
         setServerWarning(tr("Please verify manually"));
     }
-    emit failed(result.message);
+    // The failure carries its kind: a spent target has one fallback (leave group mode), any
+    // other failure the ordinary one, and the host picks between them from this event alone.
+    emit failed(result.message, unavailableGroupTarget);
 }
 
 void ProxySession::cleanupAfterFailedStartup()
@@ -958,6 +1217,8 @@ void ProxySession::cleanupAfterFailedStartup()
     // This is the second half of the same rule -- no resume may outlive the attempt that armed it.
     ++pendingResumeId_;
     currentServer_ = {};
+    currentGroupLocationId_.clear();
+    currentGroupMembers_.clear();
 
     // Ownership, not configuration. This used to clear the proxy whenever the config asked for it
     // OR the registry happened to be enabled -- and both are true for a user who was running
@@ -1054,6 +1315,14 @@ void ProxySession::downloadMissingCoreAndResume(
 }
 // --- Core started/failed ---
 
+bool ProxySession::activationStillOwns(const QString& serverIndexId) const
+{
+    // Single-node starts resolve currentServer_ from config.currentIndexId, so this keeps the
+    // old mid-flight-switch protection too: a newer activation replaces currentServer_
+    // synchronously on the GUI thread, before any older queued callback can run.
+    return currentServer_.indexId == serverIndexId;
+}
+
 void ProxySession::handleCoreStarted(const QString& serverIndexId)
 {
     if (phase_ != Phase::StartCoreProcess || !deps_.mainCore.isRunning()) {
@@ -1088,7 +1357,7 @@ void ProxySession::validateCoreListeningAndHandleStarted(
     QThread* thread = launchBackgroundThread([this, guard, activeServerId,
                                        startCoreStep, startTime,
                                        listenPort, listenProbeTimeoutMs]() {
-        const bool portReady = waitForLocalTcpPortReady(listenPort, listenProbeTimeoutMs);
+        const bool portReady = CoreListenReadiness::waitUntilListening(listenPort, listenProbeTimeoutMs);
 
         QMetaObject::invokeMethod(this, [this, guard, activeServerId,
                                          startCoreStep, startTime,
@@ -1096,7 +1365,7 @@ void ProxySession::validateCoreListeningAndHandleStarted(
             if (guard.expired()) {
                 return;
             }
-            if (coreStartTime_ != startTime || deps_.profileResolver.currentIndexId() != activeServerId) {
+            if (coreStartTime_ != startTime || !activationStillOwns(activeServerId)) {
                 setCheckpointStatus(CoreStartupCheckpointStatus::Skipped, startCoreStep,
                     QCoreApplication::translate("ProxySession", "Core listening validation result is stale."));
                 if (coreStartTime_ == startTime && deps_.mainCore.isRunning() && phase_ != Phase::Stopping) {
@@ -1225,7 +1494,7 @@ void ProxySession::queryOutboundConnection(const QString& serverIndexId)
             if (coreStartTime_ != startTime) {
                 return; // Never overwrite the checklist belonging to a newer activation.
             }
-            if (!deps_.mainCore.isRunning() || deps_.profileResolver.currentIndexId() != activeServerId) {
+            if (!deps_.mainCore.isRunning() || !activationStillOwns(activeServerId)) {
                 setCheckpointStatus(CoreStartupCheckpointStatus::Skipped, connectionStep,
                     tr("Outbound connection check result is stale."));
                 stop(false);
@@ -1245,24 +1514,39 @@ void ProxySession::queryOutboundConnection(const QString& serverIndexId)
                     // the probe hosts even with the core out of the picture. Failing closed here
                     // would take away a proxy the user may need precisely *because* the local
                     // network is in trouble, so the check is waived and the session comes up --
-                    // with a warning that outlives the checklist in the status bar.
+                    // with a warning that outlives the checklist in the status bar. The step is
+                    // marked Warning, not Passed: a green check here reads as "the exit was
+                    // verified" when nothing was verified at all.
                     emit logMessage(tr("Outbound check waived: direct connectivity failed as well")
                         + QStringLiteral(" | ")
                         + outboundGateFacts(activationId_, httpPort, attemptedHosts, elapsedMs));
                     const QString warning = tr(
                         "The outbound check could not be completed: this machine cannot reach the probe hosts directly either.");
                     outboundReachable_ = true;
-                    setCheckpointStatus(CoreStartupCheckpointStatus::Passed, connectionStep, warning);
+                    setCheckpointStatus(CoreStartupCheckpointStatus::Warning, connectionStep, warning);
                     if (applySystemProxyAfterOutboundCheck()) {
+                        // Only this branch's warning describes the local network rather than the
+                        // node, so only this branch arms the retraction. Nothing else in the session
+                        // can retract it: the health watch speaks for the node, and its own clear is
+                        // never reached now that the node is known to be fine. Armed before the
+                        // warning is published: setServerWarning syncs the UI synchronously, and
+                        // that sync reads exitUnverified() to qualify the tray and title -- arming
+                        // afterwards would publish one snapshot that still claims a verified exit,
+                        // with no later sync guaranteed to correct it.
+                        if (groupPlanRendered_ || !currentGroupMembers_.isEmpty()) {
+                            // Group mode left the watch disarmed (the core switches members
+                            // itself), but the retraction lives in the watchdog and only runs
+                            // while it is active: without arming here, the waived sentence and
+                            // exitUnverified() would stick for the whole session. Arming only
+                            // on this branch keeps the suppression for a verified group start;
+                            // once the exit is unverified, the watch is the right reporter.
+                            healthWatch_->arm();
+                        }
+                        healthWatch_->notifyWaivedOutboundWarningShown();
                         // Set after the phase change, never before: setPhase(Proxying) clears the
                         // warning, because one left over from a previous core must not describe the
                         // core now running. Setting it first is how this line was lost.
                         setServerWarning(warning);
-                        // Only this branch's warning describes the local network rather than the
-                        // node, so only this branch arms the retraction. Nothing else in the session
-                        // can retract it: the health watch speaks for the node, and its own clear is
-                        // never reached now that the node is known to be fine.
-                        healthWatch_->notifyWaivedOutboundWarningShown();
                         clearChecklistAfterStableRun(CoreStartupCompletionOverlayDelayMs);
                         queryServerLocation(activeServerId);
                     }
@@ -1331,20 +1615,52 @@ void ProxySession::queryServerLocation(const QString& serverIndexId)
         // Structured rather than the formatted string: the country code is what the window's
         // "fix location from exit" action needs, and re-parsing the emoji out of the display
         // string is exactly the kind of coupling the structured probe exists to avoid.
+        QElapsedTimer probeTimer;
+        probeTimer.start();
         const OutboundLocationDetails details = deps_.locationProbe.probeStructured(httpPort);
+        const qint64 elapsedMs = probeTimer.elapsed();
         const QString location = details.location;
         const QString countryCode = details.countryCode;
         const QString lastError = details.error;
-        QMetaObject::invokeMethod(this, [this, guard, activeServerId, location, countryCode, lastError, startTime]() {
-            if (guard.expired() || shuttingDown_.load() || phase_ != Phase::Proxying
-                || !deps_.mainCore.isRunning() || coreStartTime_ != startTime
-                || deps_.profileResolver.currentIndexId() != activeServerId) {
-                return; // A display result is never allowed to cancel an activation.
+        QMetaObject::invokeMethod(this, [this, guard, activeServerId, location, countryCode, lastError, startTime, elapsedMs]() {
+            // A display result is never allowed to cancel an activation, but a
+            // discarded one is named: "Detecting outbound IP location" as the
+            // last log line used to prove nothing about the probe, because
+            // success, failure and every discard were silent or ambiguous.
+            // One line per probe, whichever way it ends.
+            const auto discard = [this, elapsedMs](const QString& reason) {
+                emit logMessage(tr("Outbound location result discarded: %1.").arg(reason)
+                    + QStringLiteral(" | ")
+                    + outboundGateFacts(activationId_, 0, 0, elapsedMs));
+            };
+            if (guard.expired()) {
+                return;
+            }
+            if (shuttingDown_.load()) {
+                discard(tr("the session is shutting down"));
+                return;
+            }
+            if (phase_ != Phase::Proxying) {
+                discard(tr("the session is no longer proxying"));
+                return;
+            }
+            if (!deps_.mainCore.isRunning()) {
+                discard(tr("the core is no longer running"));
+                return;
+            }
+            if (coreStartTime_ != startTime) {
+                discard(tr("the core was restarted"));
+                return;
+            }
+            if (!activationStillOwns(activeServerId)) {
+                discard(tr("the active server changed"));
+                return;
             }
             setServerLocation(location, countryCode);
             // The location signal may synchronously stop or switch the session.
             if (phase_ != Phase::Proxying || coreStartTime_ != startTime
-                || deps_.profileResolver.currentIndexId() != activeServerId) {
+                || !activationStillOwns(activeServerId)) {
+                discard(tr("the session changed while reporting the location"));
                 return;
             }
             if (currentServerLocation_.isEmpty()) {
@@ -1354,7 +1670,12 @@ void ProxySession::queryServerLocation(const QString& serverIndexId)
                 if (currentServerWarning_.isEmpty()) {
                     setServerWarning(message);
                 }
-                emit logMessage(message + QStringLiteral(" | ") + activationTag(activationId_));
+                emit logMessage(message + QStringLiteral(" | ")
+                    + outboundGateFacts(activationId_, 0, 0, elapsedMs));
+            } else {
+                emit logMessage(tr("Outbound location detected: %1").arg(currentServerLocation_)
+                    + QStringLiteral(" | ")
+                    + outboundGateFacts(activationId_, 0, 0, elapsedMs));
             }
         }, Qt::QueuedConnection);
     }, [this](QThread* worker) { trackBackgroundThread(worker); });
@@ -1480,9 +1801,15 @@ void ProxySession::stopInternal(bool immediate, bool clearPostStopAction)
     }
 }
 
-void ProxySession::handleCoreExited  (int exitCode, int status, bool stopRequested, bool auxiliary)
+void ProxySession::handleCoreExited(int exitCode, int status, bool stopRequested, bool auxiliary)
 {
+    // Read before the main-core branch below moves the phase to Stopped: the early-exit
+    // diagnostic needs to know how far the activation had got when the core went away.
+    const Phase phaseAtExit = phase_;
     if (!auxiliary) {
+        // The session the sidecar served is gone; a pending auxiliary restart
+        // must not relaunch it behind the main core's exit handling.
+        cancelAuxiliaryRecovery();
         setPhase(Phase::Stopped);
         if (std::holds_alternative<std::monostate>(postStopAction_)) {
             cancelActivation();
@@ -1579,9 +1906,19 @@ void ProxySession::handleCoreExited  (int exitCode, int status, bool stopRequest
         return;
     }
 
+    // A TUN adapter conflict is a known, retried cause of its own; the config is not suspect.
+    if (!tunAdapterConflictDetected && failStartupIfCoreConfigRejected(phaseAtExit, auxiliary)) {
+        return;
+    }
+
     const QProcess::ExitStatus exitStatus = static_cast<QProcess::ExitStatus>(status);
-    const qint64 runDuration = coreStartTime_ > 0
-        ? (QDateTime::currentMSecsSinceEpoch() - coreStartTime_)
+    // Each core's stable-run reset is measured from its own start: the
+    // sidecar's age is not the session's, and measuring it from the main
+    // core's start would reset its budget on every death after the first
+    // minute, making recovery retries unbounded.
+    const qint64 startedAt = auxiliary ? auxiliaryStartTime_ : coreStartTime_;
+    const qint64 runDuration = startedAt > 0
+        ? (QDateTime::currentMSecsSinceEpoch() - startedAt)
         : 0;
     const ProxyCrashRestartPolicy::Decision restartDecision = crashRestartPolicy_.decide(
         exitCode,
@@ -1602,6 +1939,17 @@ void ProxySession::handleCoreExited  (int exitCode, int status, bool stopRequest
     // send close behind). Which core died does not change what the caller has to do.
     if (restartDecision.action == ProxyCrashRestartPolicy::Action::DisableAfterTunConflict
         || restartDecision.action == ProxyCrashRestartPolicy::Action::DisableRestart) {
+        if (auxiliary && phase_ == Phase::Proxying && deps_.mainCore.isRunning()) {
+            // The sidecar's budget is spent but the session is not: the main
+            // core still proxies, so ending the session would take a working
+            // proxy down with the TUN path. Escalate instead -- persistent
+            // warning plus the intervention prompt -- and stop the sidecar
+            // cleanly. Whether TUN traffic blackholes or falls back direct
+            // while the adapter is gone is platform behavior this code cannot
+            // promise; the prompt says TUN is down, not that it is safe.
+            escalateAuxiliaryRecoveryFailure(restartDecision.message);
+            return;
+        }
         emit logMessage(restartDecision.message);
         if (auxiliary) {
             // The main core is still running into a dead TUN relay; ending
@@ -1626,15 +1974,72 @@ void ProxySession::handleCoreExited  (int exitCode, int status, bool stopRequest
         // around to retry a write that failed.
         managedSystemProxyActive_ = false;
         clearProxyStateAfterStopped();
+        // The main core will never come back, so a TUN sidecar left running would
+        // keep intercepting traffic for a core that is gone. Only Xray declares a
+        // sidecar, so this is a no-op for the other cores -- and a no-op for the
+        // auxiliary's own budget, whose core already exited.
+        stopAuxiliaryCore(false);
         emit statusSyncRequested();
-        // stopped first so upper layers restore terminal proxy and other
-        // session-scoped state; failed carries the reason.
-        emit stopped();
-        emit failed(restartDecision.message);
+        // One event, never two: failed is the whole report, and the host's
+        // failed handler already restores terminal proxy and the rest of the
+        // session-scoped state (idempotently with the stopped handler).
+        emit failed(restartDecision.message, QString());
+        return;
+    }
+
+    if (restartDecision.action == ProxyCrashRestartPolicy::Action::ScheduleRestart
+        && auxiliary
+        && phase_ == Phase::Proxying
+        && deps_.mainCore.isRunning()) {
+        // The user enabled this node expecting it to work, so a sidecar death
+        // mid-session is recovered automatically and said out loud while it
+        // is down. Only the sidecar restarts, with the same generated TUN
+        // config: a full startInternal is refused while the main core runs,
+        // which is what made the previously scheduled restart a no-op that
+        // left TUN traffic down behind a green health check.
+        emit logMessage(restartDecision.message);
+        auxiliaryRecoveryActive_ = true;
+        auxiliaryRecoveryWarning_ =
+            tr("Auxiliary core stopped; TUN traffic is down. Restarting it automatically...");
+        // A sidecar warning must not replace a stronger health-watch warning.
+        if (currentServerWarning_.isEmpty()) {
+            setServerWarning(auxiliaryRecoveryWarning_);
+        }
+        emit statusSyncRequested();
+        scheduleAuxiliaryRestart(restartDecision.delayMs);
         return;
     }
 
     scheduleCoreRestart(restartDecision.message, restartDecision.auxiliary, restartDecision.delayMs);
+}
+
+bool ProxySession::failStartupIfCoreConfigRejected(Phase phaseAtExit, bool auxiliary)
+{
+    if (!isCoreConfigDiagnosablePhase(phaseAtExit)) {
+        return false;
+    }
+    const std::optional<StartupConfigCheckTarget> target =
+        auxiliary ? auxiliaryConfigCheckTarget_ : mainConfigCheckTarget_;
+    if (!target.has_value()) {
+        return false;
+    }
+
+    // Failure path only, so the synchronous run is paid once per broken start instead of once
+    // per start. The core already printed its own reason to the log; the check puts the same
+    // reason on the checklist and stops the crash-restart loop a rejected config would
+    // otherwise go through.
+    const OperationResult check = coreConfigCheck_
+        ? coreConfigCheck_(target->coreInfo, target->configPath)
+        : validateCoreConfigBeforeStart(target->coreInfo, target->configPath);
+    activationTiming_.mark(QStringLiteral("config-diagnostic"));
+    if (check.success) {
+        return false;
+    }
+
+    const QString step = auxiliary ? tr("Start TUN runtime") : tr("Validate core config");
+    setCheckpointStatus(CoreStartupCheckpointStatus::Failed, step, check.message);
+    failStartup(check);
+    return true;
 }
 
 // Resuming an internal restart after a stop of our own. The delay exists because the old core has
@@ -1684,6 +2089,8 @@ void ProxySession::clearProxyStateAfterStopped()
     // state-cleanup helper must not be the place where that decision hides.
     outboundReachable_ = false;
     currentServer_ = {};
+    currentGroupLocationId_.clear();
+    currentGroupMembers_.clear();
     currentServerLocation_.clear();
     currentServerWarning_.clear();
     healthWatch_->notifyFreshActivation();
@@ -1695,52 +2102,27 @@ void ProxySession::setTunCleanupState(TunCleanupState state)
     tunCleanupState_ = state;
 }
 
-void ProxySession::validateCoreConfigAsync(
-    const CoreInfo& coreInfo,
-    const QString& configPath,
-    const QString& step,
-    int stage,
-    bool skipTunCleanup,
-    bool showStartupOverlay)
-{
-    const QString activationId = activationId_;
-    const quint64 resumeId = ++pendingResumeId_;
-    const std::weak_ptr<char> guard = lifetimeGuard_;
-    QThread* thread = launchBackgroundThread(
-        [this, coreInfo, configPath, step, stage, skipTunCleanup, showStartupOverlay,
-         activationId, resumeId, guard]() {
-            const OperationResult result = validateCoreConfigBeforeStart(coreInfo, configPath);
-            QMetaObject::invokeMethod(this, [this, result, step, stage, skipTunCleanup,
-                showStartupOverlay, activationId, resumeId, guard]() {
-                if (guard.expired() || shuttingDown_.load()
-                    || resumeId != pendingResumeId_
-                    || activationId != activationId_
-                    || phase_ == Phase::Stopping || phase_ == Phase::Stopped) {
-                    return;
-                }
-                if (!result.success) {
-                    setCheckpointStatus(CoreStartupCheckpointStatus::Failed, step, result.message);
-                    failStartup(result);
-                    return;
-                }
-                preflightActivationId_ = activationId;
-                preflightStage_ = stage;
-                startInternal(skipTunCleanup, true, showStartupOverlay);
-            }, Qt::QueuedConnection);
-        },
-        [this](QThread* worker) { trackBackgroundThread(worker); });
-    thread->start();
-}
-
 void ProxySession::removeStaleTunAdapterAsync(const std::function<void(const OperationResult&)>& completion)
 {
+    // The wait has no timeout, by design -- killing a half-removed adapter
+    // helps nobody -- so its start and finish are the only evidence a stall
+    // report can offer. One line each, with the elapsed time on the finish.
+    emit logMessage(tr("TUN adapter cleanup started.")
+        + QStringLiteral(" | ") + activationTag(activationId_));
     const std::weak_ptr<char> guard = lifetimeGuard_;
     QThread* thread = launchBackgroundThread([this, completion, guard]() {
+        QElapsedTimer cleanupTimer;
+        cleanupTimer.start();
         const OperationResult result = deps_.environment.removeStaleTunAdapter();
-        QMetaObject::invokeMethod(this, [completion, result, guard]() {
+        const qint64 elapsedMs = cleanupTimer.elapsed();
+        QMetaObject::invokeMethod(this, [this, completion, result, guard, elapsedMs]() {
             if (guard.expired()) {
                 return;
             }
+            emit logMessage(tr("TUN adapter cleanup finished in %1 ms (success=%2).")
+                                .arg(elapsedMs)
+                                .arg(result.success ? QStringLiteral("true") : QStringLiteral("false"))
+                + QStringLiteral(" | ") + activationTag(activationId_));
             if (completion) {
                 completion(result);
             }
@@ -1751,7 +2133,13 @@ void ProxySession::removeStaleTunAdapterAsync(const std::function<void(const Ope
 
 void ProxySession::removeStaleTunAdapter()
 {
+    QElapsedTimer cleanupTimer;
+    cleanupTimer.start();
     const OperationResult result = deps_.environment.removeStaleTunAdapter();
+    emit logMessage(tr("TUN adapter cleanup finished in %1 ms (success=%2).")
+                        .arg(cleanupTimer.elapsed())
+                        .arg(result.success ? QStringLiteral("true") : QStringLiteral("false"))
+        + QStringLiteral(" | ") + activationTag(activationId_));
     emit logMessage(result.message);
 }
 
@@ -1829,14 +2217,22 @@ void ProxySession::scheduleCoreRestart(const QString& reason, bool auxiliary, in
             }
 
             if (auxiliary) {
-                // The relay died while the main core is still up: startInternal
-                // would be rejected as an overlapping start and TUN would keep
-                // pointing at a dead relay. Restart the whole session through
-                // the post-stop path instead.
+                // Reaching here means the sidecar died outside Proxying (a death
+                // while the session was up is recovered auxiliary-only, without
+                // touching the main core), so there is no live session to keep:
+                // restart the whole thing. With the main core still up,
+                // startInternal would be rejected as an overlapping start and TUN
+                // would keep pointing at a dead relay, so go through the
+                // post-stop path; with it already gone there is no exit event to
+                // resume from, and a direct start is the only way back.
                 emit logMessage(QCoreApplication::translate("ProxySession",
                     "TUN relay core exited; restarting the whole session."));
-                postStopAction_ = PostStop::Restart{false};
-                stopInternal(false, false);
+                if (deps_.mainCore.isRunning()) {
+                    postStopAction_ = PostStop::Restart{false};
+                    stopInternal(false, false);
+                } else {
+                    startInternal(false, false, false);
+                }
                 return;
             }
             startInternal(false, false, false);
@@ -1853,6 +2249,137 @@ void ProxySession::cancelPendingCoreRestarts()
     if (auxiliaryRestartTimer_ != nullptr) {
         auxiliaryRestartTimer_->stop();
     }
+    cancelAuxiliaryRecovery();
+}
+
+void ProxySession::cancelAuxiliaryRecovery()
+{
+    ++auxiliaryRecoveryGeneration_;
+    if (auxiliaryRecoveryTimer_ != nullptr) {
+        auxiliaryRecoveryTimer_->stop();
+    }
+    auxiliaryRecoveryActive_ = false;
+    auxiliaryRecoveryWarning_.clear();
+}
+
+void ProxySession::scheduleAuxiliaryRestart(int delayMs)
+{
+    if (shuttingDown_.load()) {
+        return;
+    }
+    if (auxiliaryRecoveryTimer_ == nullptr) {
+        auxiliaryRecoveryTimer_ = new QTimer(this);
+        auxiliaryRecoveryTimer_->setSingleShot(true);
+        QObject::connect(auxiliaryRecoveryTimer_, &QTimer::timeout, this, [this]() {
+            attemptAuxiliaryRestart(auxiliaryRecoveryGeneration_);
+        });
+    }
+    auxiliaryRecoveryTimer_->start(delayMs);
+}
+
+void ProxySession::attemptAuxiliaryRestart(quint64 generation)
+{
+    if (shuttingDown_.load() || generation != auxiliaryRecoveryGeneration_
+        || !auxiliaryRecoveryActive_) {
+        return;
+    }
+    if (phase_ != Phase::Proxying || !deps_.mainCore.isRunning()) {
+        // The session moved on (stop, switch, main-core death) while the
+        // retry was armed; that path owns the sidecar now.
+        cancelAuxiliaryRecovery();
+        return;
+    }
+    if (!auxiliaryLaunchTarget_.has_value()) {
+        escalateAuxiliaryRecoveryFailure(
+            tr("The auxiliary core cannot be restarted automatically: its launch configuration is no longer available."));
+        return;
+    }
+
+    // The dead sidecar may have left its adapter behind; remove it before
+    // relaunching, the same order a fresh activation uses. The wait is the
+    // bounded-diagnostic one: start and finish are logged, and a stop or
+    // switch during it retires this attempt through the generation.
+    setTunCleanupState(TunCleanupState::Cleaning);
+    removeStaleTunAdapterAsync([this, generation](const OperationResult& cleanupResult) {
+        setTunCleanupState(TunCleanupState::Idle);
+        if (shuttingDown_.load() || generation != auxiliaryRecoveryGeneration_
+            || !auxiliaryRecoveryActive_) {
+            return;
+        }
+        if (phase_ != Phase::Proxying || !deps_.mainCore.isRunning()) {
+            cancelAuxiliaryRecovery();
+            return;
+        }
+        if (!cleanupResult.success) {
+            const ProxyCrashRestartPolicy::Decision decision =
+                crashRestartPolicy_.decideAuxiliaryRecoveryFailure(
+                    tr("TUN adapter cleanup failed before the auxiliary core could restart."));
+            emit logMessage(decision.message);
+            if (decision.action == ProxyCrashRestartPolicy::Action::ScheduleRestart) {
+                scheduleAuxiliaryRestart(decision.delayMs);
+            } else {
+                escalateAuxiliaryRecoveryFailure(decision.message);
+            }
+            return;
+        }
+        if (!auxiliaryLaunchTarget_.has_value()) {
+            escalateAuxiliaryRecoveryFailure(
+                tr("The auxiliary core cannot be restarted automatically: its launch configuration is no longer available."));
+            return;
+        }
+
+        const StartupConfigCheckTarget target = *auxiliaryLaunchTarget_;
+        const OperationResult startResult = deps_.auxiliaryCore.start(
+            target.coreInfo, target.configPath,
+            [this](const QString& line) { emit auxiliaryCoreOutput(line); },
+            [this, generation](const QString&) {
+                if (generation != auxiliaryRecoveryGeneration_ || !auxiliaryRecoveryActive_) {
+                    return;
+                }
+                auxiliaryRecoveryActive_ = false;
+                emit logMessage(tr("Auxiliary core restarted; TUN traffic is back.")
+                    + QStringLiteral(" | ") + activationTag(activationId_));
+                if (currentServerWarning_ == auxiliaryRecoveryWarning_) {
+                    setServerWarning(QString());
+                }
+                auxiliaryRecoveryWarning_.clear();
+                emit statusSyncRequested();
+            },
+            [](const QString&) {},
+            [this](int code, QProcess::ExitStatus st, bool stopped) {
+                handleCoreExited(code, static_cast<int>(st), stopped, true);
+            });
+        if (!startResult.success) {
+            const ProxyCrashRestartPolicy::Decision decision =
+                crashRestartPolicy_.decideAuxiliaryRecoveryFailure(
+                    tr("The auxiliary core failed to restart: %1").arg(startResult.message));
+            emit logMessage(decision.message);
+            if (decision.action == ProxyCrashRestartPolicy::Action::ScheduleRestart) {
+                scheduleAuxiliaryRestart(decision.delayMs);
+            } else {
+                escalateAuxiliaryRecoveryFailure(decision.message);
+            }
+            return;
+        }
+        auxiliaryStartTime_ = QDateTime::currentMSecsSinceEpoch();
+    });
+}
+
+void ProxySession::escalateAuxiliaryRecoveryFailure(const QString& message)
+{
+    cancelAuxiliaryRecovery();
+    // Stop the sidecar cleanly so nothing half-running keeps intercepting
+    // traffic for a TUN path that is declared down. The main core and the
+    // system proxy stay up: they still work, and taking them down would
+    // punish the user for a sidecar they cannot fix from here.
+    stopAuxiliaryCore(false);
+    const QString warning = tr(
+        "Auxiliary core stopped and could not be restarted automatically; TUN traffic is down. Restart the proxy or check the node.");
+    setServerWarning(warning);
+    emit logMessage(message);
+    emit logMessage(warning + QStringLiteral(" | ") + activationTag(activationId_));
+    emit statusSyncRequested();
+    emit auxiliaryRecoveryFailed(warning);
 }
 
 // --- Node health watch --- lives in ProxyHealthWatchdog (a QObject child of this session).

@@ -105,6 +105,7 @@ enum class BackgroundTaskBlockReason {
     None,
     BackgroundTaskUnavailable,
     ProxyStartupInProgress,
+    ProxyInconsistent,
 };
 
 enum class ProxyToggleCommand {
@@ -131,15 +132,17 @@ ServerActionsController::SelectionSnapshot makeServerActionSelectionSnapshot(
     const ServerSelectionController* serverSelectionController,
     const ServerTableModel* serverModel,
     const QStringList& selectedShareLinks,
-    bool canStartTask)
+    bool canStartTask,
+    const QString& backgroundTaskBlockReason)
 {
     ServerActionsController::SelectionSnapshot snapshot;
     snapshot.selectedItems = serverSelectionController == nullptr
         ? QList<const ServerTableRow*>()
         : serverSelectionController->selectedServers();
-    snapshot.hasServers = serverModel != nullptr && serverModel->rowCount() > 1;
+    snapshot.hasMultipleServers = serverModel != nullptr && serverModel->rowCount() > 1;
     snapshot.canStartTask = canStartTask;
     snapshot.selectedShareLinks = selectedShareLinks;
+    snapshot.backgroundTaskBlockReason = backgroundTaskBlockReason;
     return snapshot;
 }
 
@@ -157,10 +160,35 @@ BackgroundTaskBlockReason backgroundTaskBlockReason(
         return BackgroundTaskBlockReason::ProxyStartupInProgress;
     }
     if (proxyUiState == ProxyUiState::Inconsistent) {
-        return BackgroundTaskBlockReason::BackgroundTaskUnavailable;
+        return BackgroundTaskBlockReason::ProxyInconsistent;
     }
 
     return BackgroundTaskBlockReason::None;
+}
+
+// The tooltip a disabled background-task action shows: which blocker, in words.
+// Empty when nothing blocks, which is also the signal to restore default tooltips.
+QString backgroundTaskDisabledReason(
+    BackgroundTaskBlockReason blockReason,
+    const QString& runningTaskDescription)
+{
+    switch (blockReason) {
+    case BackgroundTaskBlockReason::BackgroundTaskUnavailable:
+        return runningTaskDescription.trimmed().isEmpty()
+            ? QCoreApplication::translate(
+                  "MainWindow", "Unavailable while another background task is running.")
+            : QCoreApplication::translate("MainWindow", "Unavailable while %1 is running.")
+                  .arg(runningTaskDescription.trimmed());
+    case BackgroundTaskBlockReason::ProxyStartupInProgress:
+        return QCoreApplication::translate(
+            "MainWindow", "Unavailable while the proxy is starting.");
+    case BackgroundTaskBlockReason::ProxyInconsistent:
+        return QCoreApplication::translate(
+            "MainWindow", "Unavailable while the proxy state is inconsistent.");
+    case BackgroundTaskBlockReason::None:
+        break;
+    }
+    return {};
 }
 
 ProxyToggleDecision decideProxyToggle(
@@ -169,6 +197,14 @@ ProxyToggleDecision decideProxyToggle(
     const ServerTableRow* selectedServer)
 {
     if (snapshot.uiState == ProxyUiState::Active) {
+        return {ProxyToggleCommand::DisableProxy, {}};
+    }
+
+    // Inconsistent is not a state to start from: whatever the unmet condition
+    // is, the session behind it is the thing to stop. The toggle is enabled
+    // there for exactly this, and DisableProxy stops a running core through
+    // SystemProxyCoordinator (setMode ForcedClear stops when the core runs).
+    if (snapshot.uiState == ProxyUiState::Inconsistent) {
         return {ProxyToggleCommand::DisableProxy, {}};
     }
 
@@ -272,6 +308,22 @@ void MainWindow::setShareLinksExportProvider(std::function<QString(const QString
 void MainWindow::setClashYamlExportProvider(std::function<QString(const QStringList&)> provider)
 {
     clashYamlExportProvider_ = std::move(provider);
+}
+
+// Group activation from a location tab's context menu: the composition root answers "would
+// this group actually activate" (the generator's verdict, core capability included) so the
+// menu can refuse what would only fail after the click.
+void MainWindow::setLocationGroupActivatableProvider(std::function<bool(const QString&)> provider)
+{
+    locationGroupActivatableProvider_ = std::move(provider);
+}
+
+QString MainWindow::viewedLocationId() const
+{
+    if (subscriptionViewController_ == nullptr || !subscriptionViewController_->groupByLocation()) {
+        return {};
+    }
+    return SubscriptionViewSupport::locationIdFromTabKey(subscriptionViewController_->currentTabKey());
 }
 
 void MainWindow::exportServersToFile(
@@ -484,10 +536,24 @@ void MainWindow::setBackgroundTaskRunning(bool running)
     applyBackgroundTaskRunningState(running);
 }
 
+void MainWindow::setBackgroundTaskCancellable(bool cancellable)
+{
+    if (backgroundTaskCancellable_ == cancellable) {
+        return;
+    }
+    backgroundTaskCancellable_ = cancellable;
+    updateStatusPresentation();
+}
+
 void MainWindow::setBackgroundTaskDescription(const QString& description)
 {
+    if (backgroundTaskDescription_ == description.trimmed()) {
+        return;
+    }
     backgroundTaskDescription_ = description.trimmed();
     updateStatusPresentation();
+    // Disabled-action tooltips name the running task, so they follow the description.
+    updateActionState();
 }
 
 void MainWindow::setAvailableAppUpdateVersion(const QString& version)
@@ -528,14 +594,30 @@ void MainWindow::setCoreSelectedNodeText(const QString& text)
 void MainWindow::applyRuntimeState(const RuntimeStateSnapshot& snapshot)
 {
     currentServerName_ = snapshot.currentServerName.trimmed();
+    activeLocationGroupId_ = snapshot.activeLocationGroupId.trimmed();
+    currentInCoreServerId_ = snapshot.currentInCoreServerId.trimmed();
+    // While a group session runs, the highlighted row is the member the core actually uses
+    // (it moves as the auto-select group switches), not the anchor the config records. Until
+    // the first Clash-API answer arrives the anchor is the fallback -- the same fallback
+    // showCurrentServerInTable applies -- so the highlight is never simply dropped.
+    if (serverModel_ != nullptr) {
+        serverModel_->setActiveIndexId(
+            activeLocationGroupId_.isEmpty() || currentInCoreServerId_.isEmpty()
+                ? currentIndexId_
+                : currentInCoreServerId_);
+    }
     currentServerLocation_ = snapshot.currentServerLocation.trimmed();
     currentServerWarning_ = snapshot.currentServerWarning.trimmed();
     systemProxyUndoWarning_ = snapshot.systemProxyUndoWarning.trimmed();
     routingSummary_ = snapshot.routingSummary.trimmed();
     listenSummary_ = snapshot.listenSummary.trimmed();
     proxyUiState_ = snapshot.proxyUiState;
+    coreRunning_ = snapshot.coreRunning;
+    coreReady_ = snapshot.coreReady;
     systemProxyApplied_ = snapshot.systemProxyApplied;
     systemProxyExpected_ = expectedSystemProxyEnabled(snapshot.systemProxyMode);
+    outboundReachable_ = snapshot.outboundReachable;
+    exitUnverified_ = snapshot.exitUnverified;
 
     updateActionState();
     updateStatusPresentation(true);
@@ -556,6 +638,10 @@ void MainWindow::restoreUiState(const Config& config)
         sharePanel_->setPreviewVisible(qrPreviewVisible_);
     }
     proxyUiState_ = ProxyUiState::Idle;
+    coreRunning_ = false;
+    coreReady_ = false;
+    systemProxyApplied_ = false;
+    outboundReachable_ = false;
     tunEnabled_ = config.tun().tunModeItem.enableTun;
     updateRuntimeUiState();
     updateQrPanelActionText();
@@ -698,19 +784,28 @@ bool MainWindow::selectSubscriptionTab(const QString& selectionId)
 
 void MainWindow::updateActionState()
 {
-    const bool canStartTask = canStartBackgroundTask();
+    const BackgroundTaskBlockReason blockReason = backgroundTaskBlockReason(
+        backgroundTaskRunning_,
+        proxyUiState_,
+        coreStartupChecklistVisible_,
+        coreStartupChecklistFailed_);
+    const bool canStartTask = blockReason == BackgroundTaskBlockReason::None;
+    const QString disabledReason =
+        backgroundTaskDisabledReason(blockReason, backgroundTaskDescription_);
     if (serverActionsController_ != nullptr) {
         const ServerActionsController::SelectionSnapshot snapshot =
             makeServerActionSelectionSnapshot(
                 serverSelectionController_,
                 serverModel_,
                 selectedShareLinks(),
-                canStartTask);
+                canStartTask,
+                disabledReason);
         serverActionsController_->syncActionState(serverActionsController_->buildActionState(snapshot));
     }
 
     if (backgroundTaskActionsController_ != nullptr) {
-        backgroundTaskActionsController_->sync(BackgroundTaskActionsController::State{canStartTask});
+        backgroundTaskActionsController_->sync(
+            BackgroundTaskActionsController::State{canStartTask, disabledReason});
     }
 
     // The refresh button on the empty-state panel is a background task too, and this is
@@ -781,7 +876,12 @@ void MainWindow::updateSelectionForVisibleRows()
 
 void MainWindow::showCurrentServerInTable()
 {
-    if (currentIndexId_.trimmed().isEmpty()) {
+    // A group session's "current" row is the member the core actually uses; the anchor is the
+    // fallback while the core has not answered the poll yet.
+    const QString revealId = activeLocationGroupId_.isEmpty() || currentInCoreServerId_.isEmpty()
+        ? currentIndexId_
+        : currentInCoreServerId_;
+    if (revealId.trimmed().isEmpty()) {
         return;
     }
     if (serverModel_ == nullptr
@@ -791,7 +891,7 @@ void MainWindow::showCurrentServerInTable()
         return;
     }
 
-    const ServerTableRow* currentServer = serverModel_->itemByIndexId(currentIndexId_);
+    const ServerTableRow* currentServer = serverModel_->itemByIndexId(revealId);
     if (currentServer == nullptr) {
         return;
     }
@@ -808,7 +908,7 @@ void MainWindow::showCurrentServerInTable()
     const QModelIndex targetIndex = ServerSelection::visibleProxyIndexForServer(
         serverFilterModel_,
         serverModel_,
-        currentIndexId_);
+        revealId);
     if (!targetIndex.isValid()) {
         return;
     }
@@ -965,10 +1065,12 @@ void MainWindow::createToolbarActions()
     testAction_ = actions.testAction;
     setDefaultServerAction_ = actions.setDefaultServerAction;
     setDefaultServerWithTunAction_ = actions.setDefaultServerWithTunAction;
+    connectSoloServerAction_ = actions.connectSoloServerAction;
     settingsAction_ = actions.settingsAction;
     aboutAction_ = actions.aboutAction;
     shortcutsAction_ = actions.shortcutsAction;
     checkAppUpdateAction_ = actions.checkAppUpdateAction;
+    networkCheckAction_ = actions.networkCheckAction;
     uwpLoopbackAction_ = actions.uwpLoopbackAction;
     proxyToggleAction_ = actions.proxyToggleAction;
     tunToggleAction_ = actions.tunToggleAction;
@@ -1004,8 +1106,12 @@ void MainWindow::createToolbarMenus(QToolBar* toolBar, QMenu*& helpMenu)
 
     helpMenu = new QMenu(tr("Help"), toolBar);
     helpMenu->setObjectName(QStringLiteral("helpMenu"));
+    // QMenu hides action tooltips by default; the update entries below carry their blocker as
+    // the tooltip while disabled (BackgroundTaskActionsController), so the menu has to show it.
+    helpMenu->setToolTipsVisible(true);
     helpMenu->addAction(aboutAction_);
     helpMenu->addAction(shortcutsAction_);
+    helpMenu->addAction(networkCheckAction_);
     helpMenu->addAction(checkAppUpdateAction_);
     helpMenu->addSeparator();
     // The loopback exemption is a Windows-only concept, and there is no IUwpLoopbackService
@@ -1273,7 +1379,12 @@ void MainWindow::setupSubscriptionViewController()
                 }
                 emit reorderSubscriptionsRequested(orderedIds);
             },
-            [this]() { emit openSettingsAtSubscriptionsTabRequested(); }});
+            [this]() { emit openSettingsAtSubscriptionsTabRequested(); },
+            [this](const QString& locationId) { emit connectLocationGroupRequested(locationId); },
+            [this](const QString& locationId) {
+                return locationGroupActivatableProvider_
+                    && locationGroupActivatableProvider_(locationId);
+            }});
     if (serverWorkspace_ != nullptr) {
         serverWorkspace_->setCompactSelectionHandler([this](const QString&) {
             if (serverListController_ != nullptr) {
@@ -1293,7 +1404,11 @@ void MainWindow::setupSubscriptionViewController()
         // the value (see autoSwitchInGroupChanged wiring).
         serverWorkspace_->setGroupByLocationContextMenu(
             [this]() { return autoSwitchInGroup_; },
-            [this](bool enabled) { setAutoSwitchInGroup(enabled); });
+            // Through setAutoSwitchInGroup so the resident tab-row toggle
+            // stays in sync with the menu; the availability gate disables
+            // the menu item while a core auto-select group session runs.
+            [this](bool enabled) { setAutoSwitchInGroup(enabled); },
+            [this]() { return activeLocationGroupId_.isEmpty(); });
     }
 }
 
@@ -1340,7 +1455,8 @@ void MainWindow::setupStatusBarController()
         statusBar(),
         [this]() { showCurrentServerInTable(); },
         [this]() { emit downloadAppUpdateRequested(); },
-        [this]() { showLogPanel(); });
+        [this]() { showLogPanel(); },
+        [this]() { emit cancelBackgroundTaskRequested(); });
 }
 
 void MainWindow::setupServerSelectionController()
@@ -1374,7 +1490,8 @@ void MainWindow::setupServerActionsController()
             moveServerBottomAction_,
             testAction_,
             setDefaultServerAction_,
-            setDefaultServerWithTunAction_},
+            setDefaultServerWithTunAction_,
+            connectSoloServerAction_},
         [this]() { return serverSelectionController_ == nullptr ? QString() : serverSelectionController_->selectedServerId(); },
         [this]() { return serverSelectionController_ == nullptr ? QStringList() : serverSelectionController_->selectedServerIds(); },
         // Any unfavorited row makes the toggle read "add": the selection is what the menu acts
@@ -1391,6 +1508,9 @@ void MainWindow::setupServerActionsController()
             return false;
         },
         [this]() { return isUngroupedSubscriptionTabSelected(); },
+        // The context menu's group-session escape hatch is offered only while a location-group
+        // session runs; the flag comes from applyRuntimeState's snapshot, not the browsed tab.
+        [this]() { return !activeLocationGroupId_.isEmpty(); },
         [this]() { return ensureCanStartBackgroundTask(); },
         [this]() { updateActionState(); },
         [this](const QString& message) { appendLog(message); },
@@ -1470,7 +1590,15 @@ void MainWindow::setupHelpActionConnections()
     connect(aboutAction_, &QAction::triggered, this, &MainWindow::aboutRequested);
     connect(shortcutsAction_, &QAction::triggered, this, &MainWindow::shortcutsRequested);
     connect(checkAppUpdateAction_, &QAction::triggered, this, &MainWindow::checkAppUpdateRequested);
+    connect(networkCheckAction_, &QAction::triggered, this, &MainWindow::networkCheckRequested);
     connect(uwpLoopbackAction_, &QAction::triggered, this, &MainWindow::uwpLoopbackRequested);
+}
+
+void MainWindow::triggerProxyToggle()
+{
+    if (proxyToggleAction_ != nullptr && proxyToggleAction_->isEnabled()) {
+        proxyToggleAction_->trigger();
+    }
 }
 
 void MainWindow::setupToggleConnections()
@@ -1482,12 +1610,19 @@ void MainWindow::setupToggleConnections()
 
         ProxyToolbarController::Snapshot snapshot;
         snapshot.uiState = proxyUiState_;
+        snapshot.coreRunning = coreRunning_;
+        snapshot.coreReady = coreReady_;
+        snapshot.systemProxyApplied = systemProxyApplied_;
+        snapshot.outboundReachable = outboundReachable_;
         snapshot.tunEnabled = tunEnabled_;
+        snapshot.startupFailed = coreStartupChecklistFailed_;
         snapshot.existingCoreTypes = existingCoreTypes_;
         snapshot.coreTypeItems = configSnapshot_.coreTypeItems;
-        // Abnormal states turn START into RETRY (see ProxyToolbarController);
-        // the click retries startup instead of toggling a broken session.
-        if (proxyUiState_ == ProxyUiState::Inconsistent || coreStartupChecklistFailed_) {
+        // A failed startup checklist back in Idle turns START into RETRY
+        // (see ProxyToolbarController); the click retries startup. In
+        // Inconsistent the toggle is STOP instead: decideProxyToggle below
+        // stops the session, matching the tray item.
+        if (proxyUiState_ == ProxyUiState::Idle && coreStartupChecklistFailed_) {
             emit retryCoreStartupRequested();
             return;
         }
@@ -1667,7 +1802,9 @@ void MainWindow::setupShortcutController()
             testAction_,
             updateSubscriptionsAction_,
             updateCurrentSubscriptionShortcutAction_,
-            shortcutsAction_},
+            shortcutsAction_,
+            proxyToggleAction_,
+            tunToggleAction_},
         {
             [this]() { triggerCurrentSubscriptionUpdate(); },
             [this]() { requestExit(); },
@@ -1752,6 +1889,7 @@ void MainWindow::updateWindowTitle()
         currentCoreName_,
         currentServerName_,
         proxyUiState_,
+        exitUnverified_,
         tunEnabled_,
         fontMetrics(),
         WindowTitleServerNameMaximumWidth));
@@ -2016,6 +2154,7 @@ void MainWindow::syncStatusBarController()
     input.effective.listenSummary = listenSummary_;
     input.effective.coreName = currentCoreName_;
     input.backgroundTaskRunning = backgroundTaskRunning_;
+    input.backgroundTaskCancellable = backgroundTaskCancellable_;
     input.backgroundTaskDescription = backgroundTaskDescription_;
     // The notice segment carries the warning on demand; a proxy error with
     // no specific warning still names itself there, clickable to the log.
@@ -2175,6 +2314,10 @@ void MainWindow::syncProxyToolbarController()
 
     ProxyToolbarController::Snapshot snapshot;
     snapshot.uiState = proxyUiState_;
+    snapshot.coreRunning = coreRunning_;
+    snapshot.coreReady = coreReady_;
+    snapshot.systemProxyApplied = systemProxyApplied_;
+    snapshot.outboundReachable = outboundReachable_;
     snapshot.tunEnabled = tunEnabled_;
     snapshot.startupFailed = coreStartupChecklistFailed_;
     snapshot.existingCoreTypes = existingCoreTypes_;

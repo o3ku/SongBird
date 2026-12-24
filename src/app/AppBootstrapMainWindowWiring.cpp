@@ -1,8 +1,11 @@
 #include "app/AppBootstrap.h"
 #include "app/AppBootstrapObjects.h"
 
+#include <utility>
+
 #include <QCoreApplication>
 #include <QMessageBox>
+#include <QPixmapCache>
 #include <QStringList>
 
 #include "app/AutoSwitchCoordinator.h"
@@ -10,22 +13,31 @@
 #include "appcore/BackgroundTaskCoordinator.h"
 #include "app/CoreUpdateCoordinator.h"
 #include "app/DefaultServerSwitchCoordinator.h"
+#include "app/SessionFailureFallbackCoordinator.h"
+#include "app/NetworkCheckCoordinator.h"
+#include "app/ProcessMemoryTrimCoordinator.h"
 #include "app/GeoResourceUpdateCoordinator.h"
 #include "appcore/ProxySession.h"
 #include "app/ServerCollectionCoordinator.h"
 #include "app/ServerEditorCoordinator.h"
 #include "app/SpeedTestCoordinator.h"
 #include "app/SubscriptionWorkflowCoordinator.h"
+#include "app/UdpRelayDiagnosisCoordinator.h"
 #include "common/DialogUtils.h"
 #include "common/LogSeverity.h"
 #include "common/OperationResult.h"
+#include "common/ServerDisplayName.h"
 #include "common/SubscriptionOrder.h"
 #include "domain/models/Config.h"
 #include "domain/models/CoreTypeItem.h"
 #include "domain/models/RuntimeState.h"
+#include "platform/ISystemProxyService.h"
+#include "platform/ProcessMemory.h"
 #include "runtime/CoreLaunchCompatDecision.h"
 #include "common/DataSizeFormatter.h"
 #include "services/CoreControlApiClient.h"
+#include "services/ProxyGroupStatusPoller.h"
+#include "ui/dialogs/NetworkCheckDialog.h"
 #include "services/RoutingService.h"
 #include "services/ServerService.h"
 #include "ui/mainwindow/MainWindow.h"
@@ -107,6 +119,25 @@ void AppBootstrap::flushCoreLogSummaries()
 
 void AppBootstrap::wireProxySessionSignals()
 {
+    // Group activation: follows which member the core's auto-select group is on.
+    // syncStatusIndicators() starts and retargets it against the session's endpoint; this
+    // connection only translates the answer into the display name the snapshot carries.
+    // Created here, not in wireProxyStack(), because the poller's contract is the main
+    // window as parent (AppBootstrapObjects) and the proxy stack is wired before the
+    // window exists -- connecting against a null window never delivered the signal.
+    objects_->proxyGroupStatusPoller = std::make_unique<ProxyGroupStatusPoller>(objects_->mainWindow.get());
+    QObject::connect(
+        objects_->proxyGroupStatusPoller.get(),
+        &ProxyGroupStatusPoller::currentMemberChanged,
+        objects_->mainWindow.get(),
+        [this](const QString& indexId) {
+            const std::optional<VmessItem> server = indexId.trimmed().isEmpty()
+                ? std::nullopt
+                : findServerSnapshotById(indexId);
+            currentInCoreServerId_ = indexId.trimmed();
+            currentInCoreServerName_ = server.has_value() ? serverDisplayName(*server) : QString();
+            syncStatusIndicators();
+        });
     QObject::connect(objects_->proxySession.get(), &ProxySession::phaseChanged,
                      objects_->mainWindow.get(), [this](ProxySession::Phase phase) {
                          Q_UNUSED(phase);
@@ -149,8 +180,30 @@ void AppBootstrap::wireProxySessionSignals()
                          appendCoreOutput(
                              QStringLiteral("tun-compat"), tagged, logSeverityFromCoreOutput(line));
                      });
+    // One failure, one answer, decided in one place (SessionFailureFallbackCoordinator): the
+    // user's queued switch, else the leave-group offer for a spent target, else the in-group
+    // auto-switch. The failure's kind travels in failed() itself.
+    SessionFailureFallbackCoordinator::Callbacks fallbackCallbacks;
+    fallbackCallbacks.replayQueuedSwitch = [this]() {
+        return objects_->defaultServerSwitchCoordinator != nullptr
+            && objects_->defaultServerSwitchCoordinator->resumePendingActivationSwitch();
+    };
+    fallbackCallbacks.spendGroupTarget = [this](const QString& spentGroupTargetId) {
+        spendFailedGroupTarget(spentGroupTargetId);
+    };
+    fallbackCallbacks.offerLeaveGroupMode = [this](const QString& spentGroupTargetId, const QString& reason) {
+        offerSubscriptionModeAfterGroupTargetFailure(spentGroupTargetId, reason);
+    };
+    fallbackCallbacks.proxyOccupied = [this]() {
+        return objects_->proxySession != nullptr
+            && (objects_->proxySession->isActive() || objects_->proxySession->isActivationInProgress());
+    };
+    fallbackCallbacks.isShuttingDown = [this]() { return shuttingDown_.load(); };
+    fallbackCallbacks.autoSwitchWithinGroup = [this]() { autoSwitchWithinGroupOnFailure(); };
+    objects_->sessionFailureFallbackCoordinator =
+        std::make_unique<SessionFailureFallbackCoordinator>(std::move(fallbackCallbacks));
     QObject::connect(objects_->proxySession.get(), &ProxySession::failed,
-                     objects_->mainWindow.get(), [this](const QString& reason) {
+                     objects_->mainWindow.get(), [this](const QString& reason, const QString& spentGroupTargetId) {
                          appendResult(OperationResult::fail(reason));
                          saveSystemProxyMode(SystemProxyMode::ForcedClear);
                          if (setCurrentActivationPending_) {
@@ -178,12 +231,121 @@ void AppBootstrap::wireProxySessionSignals()
                          pendingGroupNodeCount_ = 0;
                          syncGroupPlanActiveFromSession();
                          syncStatusIndicators();
-                         // The auto-switch decision runs after the teardown above is done: the
-                         // session is stopped by the time failed arrives, so this handler is
-                         // already the post-teardown path and the switch is a plain "write the
-                         // next node, start the proxy".
-                         autoSwitchWithinGroupOnFailure();
+                         // The fallback runs after the teardown above is done: the session is
+                         // stopped by the time failed arrives, so this handler is already the
+                         // post-teardown path. A switch the user queued while this activation was
+                         // in flight replays first and, replayed, is the whole answer -- even when
+                         // it fails synchronously (it then comes back through here with its own
+                         // failure and its own kind).
+                         objects_->sessionFailureFallbackCoordinator->handleSessionFailure(
+                             reason, spentGroupTargetId);
                      });
+    // UDP relay diagnosis. TUN mode plus UDP Routing = "rule" is a promise that UDP leaves
+    // through the node; this asks that promise once per session and says something exactly once
+    // when the node cannot keep it. The prompt is global because the alternative -- a notice per
+    // activation, or per node -- is the repetition that made it noise; the log line still records
+    // every session, and Help -> Network check is there for a fresh look. It never changes the
+    // setting: falling back to "direct" would trade a visible failure for an invisible address
+    // leak, which is the exact trade this exists to refuse.
+    objects_->udpRelayDiagnosisCoordinator = std::make_unique<UdpRelayDiagnosisCoordinator>(
+        UdpRelayDiagnosisCoordinator::Dependencies{
+            [this]() { return config_.tun().tunModeItem.enableTun; },
+            [this]() { return config_.tun().tunModeItem.udpRouting; },
+            [this]() { return config_.ui().udpRelayNoticeShown; },
+            [this]() {
+                // In-memory only here: the flag is UI state, and persistUiState() is what writes
+                // it to the .state.json like every other UI field. What matters is that the next
+                // activation reads it back as spent, not when the file is flushed.
+                config_.ui().udpRelayNoticeShown = true;
+            },
+            [this](const QString& title, const QString& message) {
+                if (objects_->userFeedback != nullptr) {
+                    objects_->userFeedback->showTrayMessage(title, message, false, 15000);
+                }
+            },
+            [this](const QString& message, bool warning) {
+                appendResult(
+                    OperationResult::ok(message),
+                    warning ? LogSeverity::Warning : LogSeverity::Info);
+            }},
+        objects_->mainWindow.get());
+    QObject::connect(objects_->proxySession.get(), &ProxySession::activated,
+                     objects_->udpRelayDiagnosisCoordinator.get(), [this]() {
+                         if (objects_->udpRelayDiagnosisCoordinator != nullptr) {
+                             objects_->udpRelayDiagnosisCoordinator->noteSessionActivated();
+                         }
+                     });
+    QObject::connect(objects_->proxySession.get(), &ProxySession::auxiliaryRecoveryFailed,
+                     objects_->mainWindow.get(), [this](const QString& warning) {
+                         // Automatic recovery gave up while the session stayed up:
+                         // a status-bar warning alone is too easy to miss when
+                         // TUN traffic is down, so the tray says it too. The log
+                         // line is already written by the session.
+                         if (objects_->trayController != nullptr
+                             && objects_->trayController->isAvailable()) {
+                             objects_->trayController->showMessage(
+                                 QCoreApplication::translate("AppBootstrap", "TUN traffic is down"),
+                                 warning, true, 10000);
+                         }
+                         syncStatusIndicators();
+                     });
+    QObject::connect(objects_->proxySession.get(), &ProxySession::stopped,
+                     objects_->udpRelayDiagnosisCoordinator.get(), [this]() {
+                         if (objects_->udpRelayDiagnosisCoordinator != nullptr) {
+                             objects_->udpRelayDiagnosisCoordinator->noteSessionStopped();
+                         }
+                     });
+
+    // Network check. A manual, on-demand report: it reads the config, measures four things and
+    // says what they imply. It never feeds computeProxyUiState() (the location probe owns that)
+    // and never changes a setting -- see NetworkCheckCoordinator's header for why.
+    objects_->networkCheckCoordinator = std::make_unique<NetworkCheckCoordinator>(
+        NetworkCheckCoordinator::Dependencies{
+            [this]() { return config_; },
+            [this]() {
+                return objects_->systemProxyService != nullptr
+                    && objects_->systemProxyService->isEnabled();
+            }},
+        objects_->mainWindow.get());
+    auto* networkCheckDialog = new NetworkCheckDialog(objects_->mainWindow.get());
+    QObject::connect(
+        objects_->mainWindow.get(),
+        &MainWindow::networkCheckRequested,
+        networkCheckDialog,
+        [this, networkCheckDialog]() {
+            if (objects_->networkCheckCoordinator == nullptr) {
+                return;
+            }
+            networkCheckDialog->show();
+            networkCheckDialog->raise();
+            networkCheckDialog->activateWindow();
+            networkCheckDialog->setRunning(
+                QCoreApplication::translate("AppBootstrap", "Starting the check..."));
+            objects_->networkCheckCoordinator->start();
+        });
+    QObject::connect(
+        networkCheckDialog,
+        &NetworkCheckDialog::runAgainRequested,
+        networkCheckDialog,
+        [this, networkCheckDialog]() {
+            if (objects_->networkCheckCoordinator == nullptr) {
+                return;
+            }
+            networkCheckDialog->setRunning(
+                QCoreApplication::translate("AppBootstrap", "Starting the check..."));
+            objects_->networkCheckCoordinator->start();
+        });
+    QObject::connect(
+        objects_->networkCheckCoordinator.get(),
+        &NetworkCheckCoordinator::progress,
+        networkCheckDialog,
+        &NetworkCheckDialog::setRunning);
+    QObject::connect(
+        objects_->networkCheckCoordinator.get(),
+        &NetworkCheckCoordinator::finished,
+        networkCheckDialog,
+        &NetworkCheckDialog::setReport);
+
     QObject::connect(objects_->proxySession.get(), &ProxySession::activated,
                      objects_->mainWindow.get(), [this]() {
                          setCurrentActivationPending_ = false;
@@ -209,6 +371,13 @@ void AppBootstrap::wireProxySessionSignals()
                          startControlApiPolling();
                          if (objects_->mainWindow != nullptr) {
                              objects_->mainWindow->setCoreSelectedNodeText(groupModeStatusText());
+                         }
+                         // A switch queued while this activation was in flight replays now, as a
+                         // fresh click against the settled session (stop-and-switch when a core
+                         // runs, plain enable otherwise). Last, because the replay may stop this
+                         // session again; the next activation re-applies terminal proxy/polling.
+                         if (objects_->defaultServerSwitchCoordinator != nullptr) {
+                             objects_->defaultServerSwitchCoordinator->resumePendingActivationSwitch();
                          }
                      });
     if (objects_->coreControlApiClient != nullptr) {
@@ -266,6 +435,12 @@ void AppBootstrap::wireProxySessionSignals()
                      });
     QObject::connect(objects_->proxySession.get(), &ProxySession::stopped,
                      objects_->mainWindow.get(), [this]() {
+                         // The user's own stop outranks any switch queued while an activation
+                         // was in flight: replaying it would start the proxy they just asked
+                         // to have off. (A failed startup does not land here; it resumes.)
+                         if (objects_->defaultServerSwitchCoordinator != nullptr) {
+                             objects_->defaultServerSwitchCoordinator->discardPendingActivationSwitch();
+                         }
                          if (!objects_->proxySession->isTransitioning()) {
                              restoreTerminalProxy();
                              // Generated configs carry credentials and are
@@ -327,6 +502,59 @@ void AppBootstrap::wireProxySessionSignals()
     });
 }
 
+// A start failed because its group target cannot run at all (no embeddable member, or a
+// launch core that cannot build an auto-select group): a START would only fail on it again, so
+// the target is spent right away, before any queued switch replays. Only the target that failed
+// is cleared -- a group the user picked since stays.
+void AppBootstrap::spendFailedGroupTarget(const QString& locationId)
+{
+    const QString failedTarget = config_.ui().activeLocationGroupId.trimmed();
+    if (failedTarget.isEmpty() || failedTarget.compare(locationId.trimmed(), Qt::CaseInsensitive) != 0) {
+        return;
+    }
+    config_.ui().activeLocationGroupId.clear();
+    if (objects_->serverService != nullptr) {
+        appendResult(objects_->serverService->save(config_));
+        appendResult(OperationResult::ok(QCoreApplication::translate(
+            "AppBootstrap", "The active location group target was cleared because it cannot run.")));
+    }
+    syncStatusIndicators();
+}
+
+// The leave-group-mode offer after a spent group target (SessionFailureFallbackCoordinator,
+// queued, only when no queued switch replayed and nothing is activating by now). The target is
+// already spent. "Yes" returns the server list to subscription grouping and starts the current
+// single node, the pre-group shape whose core resolution is the single-node path's own.
+void AppBootstrap::offerSubscriptionModeAfterGroupTargetFailure(const QString& locationId, const QString& reason)
+{
+    if (shuttingDown_.load() || objects_->mainWindow == nullptr) {
+        return;
+    }
+
+    const QMessageBox::StandardButton choice = DialogUtils::askYesNoQuestion(
+        objects_->mainWindow.get(),
+        QCoreApplication::translate("AppBootstrap", "Location Group Unavailable"),
+        QCoreApplication::translate(
+            "AppBootstrap",
+            "The location group '%1' cannot run as an auto-select group:\n%2\n\nSwitch to subscription grouping and connect the current server as a single node?")
+            .arg(locationId, reason));
+    if (choice != QMessageBox::Yes) {
+        return;
+    }
+
+    config_.ui().mainGroupByLocation = false;
+    if (objects_->serverService != nullptr) {
+        appendResult(objects_->serverService->save(config_));
+    }
+    syncWindow();
+    if (resolveActiveServerSnapshot().has_value()) {
+        enableSystemProxy(true);
+    } else {
+        appendResult(OperationResult::fail(QCoreApplication::translate(
+            "AppBootstrap", "No server is selected; pick a single server to connect.")));
+    }
+}
+
 void AppBootstrap::wireRuntimeStateSignals()
 {
     QObject::connect(objects_->runtimeState.get(), &RuntimeState::snapshotApplied,
@@ -343,6 +571,12 @@ void AppBootstrap::wireRuntimeStateSignals()
                              return;
                          }
                          objects_->trayController->setProxyUiState(state);
+                     });
+    QObject::connect(objects_->runtimeState.get(), &RuntimeState::exitUnverifiedChanged,
+                     objects_->trayController.get(), [this](bool exitUnverified) {
+                         if (objects_->trayController != nullptr) {
+                             objects_->trayController->setExitUnverified(exitUnverified);
+                         }
                      });
     QObject::connect(objects_->runtimeState.get(), &RuntimeState::systemProxyStateChanged,
                      objects_->trayController.get(), [this](int mode, bool enabled) {
@@ -366,14 +600,38 @@ void AppBootstrap::wireRuntimeStateSignals()
 
 void AppBootstrap::wireBackgroundTaskSignals()
 {
+    QObject::connect(objects_->backgroundTasks.get(), &BackgroundTaskCoordinator::activeKindChanged,
+                     objects_->mainWindow.get(), [this](BackgroundTaskCoordinator::Kind kind) {
+                         if (objects_->mainWindow != nullptr) {
+                             objects_->mainWindow->setBackgroundTaskCancellable(
+                                 kind == BackgroundTaskCoordinator::Kind::SpeedTest
+                                 || kind == BackgroundTaskCoordinator::Kind::SubscriptionUpdate);
+                         }
+                     });
     QObject::connect(objects_->backgroundTasks.get(), &BackgroundTaskCoordinator::runningChanged,
                      objects_->mainWindow.get(), &MainWindow::setBackgroundTaskRunning);
+    QObject::connect(objects_->mainWindow.get(), &MainWindow::cancelBackgroundTaskRequested,
+                     objects_->mainWindow.get(), [this]() { cancelActiveBackgroundTask(); });
     QObject::connect(objects_->backgroundTasks.get(), &BackgroundTaskCoordinator::descriptionChanged,
                      objects_->mainWindow.get(), &MainWindow::setBackgroundTaskDescription);
     QObject::connect(objects_->backgroundTasks.get(), &BackgroundTaskCoordinator::runningChanged,
                      objects_->trayController.get(), &TrayController::setBackgroundTaskRunning);
     QObject::connect(objects_->backgroundTasks.get(), &BackgroundTaskCoordinator::descriptionChanged,
                      objects_->trayController.get(), &TrayController::setBackgroundTaskDescription);
+
+    // Memory hand-back. Every subscription update and import, speed test (including the
+    // auto-switch warm rounds) and core/geo/app download holds the single background task
+    // slot, so its running -> idle edge is the "a big job just finished" moment; the window's
+    // own hide is the "gone to the tray" moment. The coordinator debounces both.
+    objects_->processMemoryTrimCoordinator = std::make_unique<ProcessMemoryTrimCoordinator>(
+        ProcessMemoryTrimCoordinator::Operations{
+            []() { ProcessMemory::releaseFreeHeapMemory(); },
+            []() { ProcessMemory::trimWorkingSet(); },
+            []() { QPixmapCache::clear(); }});
+    objects_->processMemoryTrimCoordinator->watchWindow(objects_->mainWindow.get());
+    QObject::connect(objects_->backgroundTasks.get(), &BackgroundTaskCoordinator::runningChanged,
+                     objects_->processMemoryTrimCoordinator.get(),
+                     &ProcessMemoryTrimCoordinator::noteBackgroundTaskRunning);
 }
 
 void AppBootstrap::wireMainWindowCommands()
@@ -571,6 +829,20 @@ void AppBootstrap::wireMainWindowCommands()
     });
 
     QObject::connect(objects_->mainWindow.get(), &MainWindow::setDefaultServerRequested, objects_->mainWindow.get(), [this](const QString& indexId) {
+        // The tab the click came from decides which group a node in two groups means.
+        routeServerActivationGesture(indexId, objects_->mainWindow->viewedLocationId());
+    });
+    QObject::connect(objects_->mainWindow.get(), &MainWindow::connectLocationGroupRequested, objects_->mainWindow.get(), [this](const QString& locationId) {
+        if (objects_->defaultServerSwitchCoordinator != nullptr) {
+            objects_->defaultServerSwitchCoordinator->activateLocationGroup(locationId);
+        }
+    });
+    // The group-session escape hatch: during a location-group session every ordinary click is
+    // gesture-routed (same group no-op / other group switch), so leaving the auto-select group
+    // for a plain single-node session needs this explicit entry. It goes straight to the
+    // coordinator -- the same deliberate gesture bypass "Set Current with TUN On" and the
+    // auto-switch failure fallback use (the bypass also clears the group target).
+    QObject::connect(objects_->mainWindow.get(), &MainWindow::connectSoloServerRequested, objects_->mainWindow.get(), [this](const QString& indexId) {
         if (objects_->defaultServerSwitchCoordinator != nullptr) {
             objects_->defaultServerSwitchCoordinator->setDefaultServer(indexId);
         }
@@ -593,10 +865,13 @@ void AppBootstrap::wireMainWindowCommands()
 
 void AppBootstrap::wireTraySignals()
 {
+    QObject::connect(objects_->trayController.get(), &TrayController::proxyToggleRequested,
+                     objects_->mainWindow.get(), [this]() {
+                         objects_->mainWindow->triggerProxyToggle();
+                     });
+
     QObject::connect(objects_->trayController.get(), &TrayController::defaultServerRequested, objects_->mainWindow.get(), [this](const QString& indexId) {
-        if (objects_->defaultServerSwitchCoordinator != nullptr) {
-            objects_->defaultServerSwitchCoordinator->setDefaultServer(indexId);
-        }
+        routeServerActivationGesture(indexId);
     });
 
     QObject::connect(objects_->trayController.get(), &TrayController::routingRequested, objects_->mainWindow.get(), [this](const QString& routingModeId) {

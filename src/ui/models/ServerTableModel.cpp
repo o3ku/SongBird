@@ -30,11 +30,10 @@ ServerTableModel::ServerTableModel(QObject* parent)
 
 void ServerTableModel::setItems(const QList<VmessItem>& items, QString currentIndexId)
 {
-    beginResetModel();
-    items_.clear();
-    items_.reserve(items.size());
+    QList<ServerTableRow> rows;
+    rows.reserve(items.size());
     for (const VmessItem& item : items) {
-        items_.append(ServerTableRow{
+        rows.append(ServerTableRow{
             item.indexId,
             item.configType,
             serverDisplayName(item),
@@ -45,6 +44,17 @@ void ServerTableModel::setItems(const QList<VmessItem>& items, QString currentIn
             item.locationOverride,
             item.favorite});
     }
+
+    // Activating another node re-syncs the whole window with an unchanged server list. A model
+    // reset there rebuilds every view and proxy row (and drops the selection) just to move the
+    // "current" mark, so when only the current id changed the mark is moved in place instead.
+    if (rows == items_) {
+        setActiveIndexId(currentIndexId);
+        return;
+    }
+
+    beginResetModel();
+    items_ = std::move(rows);
     rowByIndexId_.clear();
     rowByIndexId_.reserve(items_.size());
     for (int row = 0; row < items_.size(); ++row) {
@@ -55,6 +65,36 @@ void ServerTableModel::setItems(const QList<VmessItem>& items, QString currentIn
     }
     currentIndexId_ = std::move(currentIndexId);
     endResetModel();
+}
+
+void ServerTableModel::setActiveIndexId(const QString& indexId)
+{
+    const QString trimmedId = indexId.trimmed();
+    if (trimmedId == currentIndexId_) {
+        return;
+    }
+
+    const int previousRow = rowByIndexId_.value(currentIndexId_, -1);
+    const int nextRow = rowByIndexId_.value(trimmedId, -1);
+    currentIndexId_ = trimmedId;
+
+    if (previousRow < 0 && nextRow < 0) {
+        return;
+    }
+    // Repaint the union of the old and the new row, in either direction. The old pair clamped
+    // the range the wrong way for a switch to an *earlier* row (nextRow < previousRow): it
+    // produced [previousRow, previousRow] and left the newly marked row unrepainted. Fold the
+    // absent row (-1) into the present one so a first activation and a deactivation also work.
+    int firstRow = nextRow;
+    int lastRow = nextRow;
+    if (previousRow >= 0) {
+        firstRow = nextRow >= 0 ? qMin(previousRow, nextRow) : previousRow;
+        lastRow = nextRow >= 0 ? qMax(previousRow, nextRow) : previousRow;
+    }
+    emit dataChanged(
+        index(firstRow, 0),
+        index(lastRow, static_cast<int>(Column::ColumnCount) - 1),
+        {Qt::DisplayRole, Qt::DecorationRole, Qt::ForegroundRole, IsCurrentServerRole});
 }
 
 bool ServerTableModel::updateTestResult(const QString& indexId, const QString& result)

@@ -18,6 +18,10 @@ QJsonObject buildClientRoot(
     const Config& config,
     const VmessItem& server,
     const std::optional<GroupPlan>& groupPlan);
+// Native auto-select group over the ordered members (url-test group named
+// "proxy", the name the rules already reference). Empty when no member
+// renders a proxy.
+QJsonObject buildClientGroupRoot(const Config& config, const QList<VmessItem>& members);
 QJsonObject buildPrimaryProxy(const Config& config, const VmessItem& server, const QString& name);
 
 } // namespace MihomoConfigFragments

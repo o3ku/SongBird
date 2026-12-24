@@ -1,5 +1,6 @@
 #include "subscription/SubscriptionYamlFlowValueParser.h"
 
+#include <QDebug>
 #include <QJsonArray>
 #include <QJsonObject>
 
@@ -9,13 +10,16 @@
 
 namespace {
 
-// Flow values nest by recursion, and the input is a subscription document
-// from the network: one line of `[[[[...` would otherwise recurse until
-// the stack overflows and takes the process (and, via the job object,
-// the running core) down with it. Real Clash entries nest a handful of
-// levels; past this the value is malformed and fails like any other
-// unparseable flow value.
-constexpr int kMaxFlowDepth = 64;
+// Deepest flow-style nesting the reader accepts. Flow values nest by
+// recursion, and the input is a subscription document from the network: one
+// line of `[[[[...` would otherwise recurse until the stack overflows and
+// takes the process (and, via the job object, the running core) down with
+// it. Real Clash subscriptions nest a handful of levels (proxies -> node ->
+// ws-opts -> headers); 64 leaves generous headroom while keeping the
+// recursive descent -- and the QJsonValue destructor behind it -- far from
+// the stack limit. Past this the value is malformed and fails like any
+// other unparseable flow value.
+constexpr int kMaxFlowNestingDepth = 64;
 
 void skipFlowWhitespace(const QString& text, int* position)
 {
@@ -82,9 +86,9 @@ QString parseFlowQuotedString(const QString& text, int* position, bool* ok)
     return doubleQuoted ? SubscriptionYamlEscape::unescape(body) : body;
 }
 
-QJsonValue parseFlowValue(const QString& text, int* position, bool* ok, int depth);
+QJsonValue parseFlowValue(const QString& text, int* position, bool* ok, int depth, bool* depthExceeded);
 
-QJsonArray parseFlowArray(const QString& text, int* position, bool* ok, int depth)
+QJsonArray parseFlowArray(const QString& text, int* position, bool* ok, int depth, bool* depthExceeded)
 {
     QJsonArray array;
     if (ok != nullptr) {
@@ -106,7 +110,7 @@ QJsonArray parseFlowArray(const QString& text, int* position, bool* ok, int dept
         }
 
         bool valueOk = false;
-        const QJsonValue value = parseFlowValue(text, position, &valueOk, depth + 1);
+        const QJsonValue value = parseFlowValue(text, position, &valueOk, depth + 1, depthExceeded);
         if (!valueOk) {
             return {};
         }
@@ -133,7 +137,7 @@ QJsonArray parseFlowArray(const QString& text, int* position, bool* ok, int dept
     return {};
 }
 
-QJsonObject parseFlowObject(const QString& text, int* position, bool* ok, int depth)
+QJsonObject parseFlowObject(const QString& text, int* position, bool* ok, int depth, bool* depthExceeded)
 {
     QJsonObject object;
     if (ok != nullptr) {
@@ -180,7 +184,7 @@ QJsonObject parseFlowObject(const QString& text, int* position, bool* ok, int de
         skipFlowWhitespace(text, position);
 
         bool valueOk = false;
-        const QJsonValue value = parseFlowValue(text, position, &valueOk, depth + 1);
+        const QJsonValue value = parseFlowValue(text, position, &valueOk, depth + 1, depthExceeded);
         if (!valueOk) {
             return {};
         }
@@ -207,12 +211,12 @@ QJsonObject parseFlowObject(const QString& text, int* position, bool* ok, int de
     return {};
 }
 
-QJsonValue parseFlowValue(const QString& text, int* position, bool* ok, int depth)
+QJsonValue parseFlowValue(const QString& text, int* position, bool* ok, int depth, bool* depthExceeded)
 {
     if (ok != nullptr) {
         *ok = false;
     }
-    if (position == nullptr || depth > kMaxFlowDepth) {
+    if (position == nullptr) {
         return {};
     }
 
@@ -222,9 +226,15 @@ QJsonValue parseFlowValue(const QString& text, int* position, bool* ok, int dept
     }
 
     const QChar current = text.at(*position);
+    if ((current == QChar('{') || current == QChar('[')) && depth > kMaxFlowNestingDepth) {
+        if (depthExceeded != nullptr) {
+            *depthExceeded = true;
+        }
+        return {};
+    }
     if (current == QChar('{')) {
         bool objectOk = false;
-        const QJsonObject object = parseFlowObject(text, position, &objectOk, depth);
+        const QJsonObject object = parseFlowObject(text, position, &objectOk, depth, depthExceeded);
         if (ok != nullptr) {
             *ok = objectOk;
         }
@@ -232,7 +242,7 @@ QJsonValue parseFlowValue(const QString& text, int* position, bool* ok, int dept
     }
     if (current == QChar('[')) {
         bool arrayOk = false;
-        const QJsonArray array = parseFlowArray(text, position, &arrayOk, depth);
+        const QJsonArray array = parseFlowArray(text, position, &arrayOk, depth, depthExceeded);
         if (ok != nullptr) {
             *ok = arrayOk;
         }
@@ -271,10 +281,11 @@ QJsonValue SubscriptionYamlFlowValueParser::parseValue(const QString& text)
         return QString();
     }
 
+    bool depthExceeded = false;
     if (trimmed.startsWith(QChar('{'))) {
         int position = 0;
         bool ok = false;
-        const QJsonObject object = parseFlowObject(trimmed, &position, &ok, 0);
+        const QJsonObject object = parseFlowObject(trimmed, &position, &ok, 1, &depthExceeded);
         skipFlowWhitespace(trimmed, &position);
         if (ok && position == trimmed.size()) {
             return object;
@@ -284,11 +295,22 @@ QJsonValue SubscriptionYamlFlowValueParser::parseValue(const QString& text)
     if (trimmed.startsWith(QChar('['))) {
         int position = 0;
         bool ok = false;
-        const QJsonArray array = parseFlowArray(trimmed, &position, &ok, 0);
+        const QJsonArray array = parseFlowArray(trimmed, &position, &ok, 1, &depthExceeded);
         skipFlowWhitespace(trimmed, &position);
         if (ok && position == trimmed.size()) {
             return array;
         }
+    }
+
+    if (depthExceeded) {
+        // Not the scalar fallback below: handing back the raw text as a string
+        // would silently turn a rejected value into data. Undefined is the
+        // caller's signal that this value could not be read; a flow item then
+        // lands in the skipped-node report instead of becoming a node.
+        qWarning() << "SubscriptionYamlFlowValueParser: flow value nesting exceeds"
+                   << kMaxFlowNestingDepth << "levels (value length" << trimmed.size()
+                   << "); the value was rejected";
+        return QJsonValue(QJsonValue::Undefined);
     }
 
     return SubscriptionYamlScalarValueParser::parse(trimmed);

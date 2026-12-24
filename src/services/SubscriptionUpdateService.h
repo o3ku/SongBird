@@ -15,6 +15,19 @@ class QNetworkAccessManager;
 
 class SubscriptionUpdateService {
 public:
+    // Why an in-flight update was interrupted. The worker thread only knows
+    // that interruption was requested; the coordinator that requested it owns
+    // the reason, and the result text must not guess "shutdown" for a user
+    // pressing Cancel or for proxy startup taking the task slot back.
+    enum class CancellationReason {
+        None,
+        User,
+        Startup,
+        Shutdown
+    };
+
+    using CancellationReasonProvider = std::function<CancellationReason()>;
+
     SubscriptionUpdateService(
         IConfigRepository& repository,
         SubscriptionService& subscriptionService,
@@ -34,7 +47,18 @@ public:
     // projection; this keeps the original bytes recoverable. Empty (the default)
     // disables archiving.
     void setRawBackupDirectory(const QString& directoryPath);
+    void setCancellationReasonProvider(CancellationReasonProvider provider);
 private:
+    CancellationReason cancellationReason() const;
+    // True once cancellation was requested through the coordinator (reason set)
+    // or directly on the worker thread (shutdown backstop). Import paths check
+    // this before their save/commit point: parsing is discardable, a saved
+    // import the user already cancelled is not.
+    bool cancellationRequested() const;
+    OperationResult cancelledResult(const QString& displayName) const;
+    OperationResult downloadCancelledResult() const;
+    OperationResult importCancelledResult() const;
+    QString batchCancelledLine() const;
     OperationResult updateInternal(Config& config, const QList<SubItem>& items, bool useProxy, const ProgressCallback& progressCallback = {});
     OperationResult updateSingle(Config& config, const SubItem& item, int* importedCount, bool useProxy);
     OperationResult downloadText(
@@ -52,4 +76,5 @@ private:
     SubscriptionService& subscriptionService_;
     QNetworkAccessManager& networkAccessManager_;
     QString rawBackupDirectory_;
+    CancellationReasonProvider cancellationReasonProvider_;
 };

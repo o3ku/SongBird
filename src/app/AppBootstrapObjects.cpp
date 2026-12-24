@@ -12,6 +12,7 @@
 #include "appcore/CoreProcessCleanupService.h"
 #include "app/CoreUpdateCoordinator.h"
 #include "app/DefaultServerSwitchCoordinator.h"
+#include "app/SessionFailureFallbackCoordinator.h"
 #include "app/GeoResourceUpdateCoordinator.h"
 // Owned as unique_ptr members, so the destructor defined at the bottom of this file needs
 // the complete types. The interfaces, not the platform implementations: this file must not
@@ -35,6 +36,9 @@
 #include "app/SubscriptionWorkflowCoordinator.h"
 #include "app/SystemProxyCoordinator.h"
 #include "app/TunModeCoordinator.h"
+#include "app/NetworkCheckCoordinator.h"
+#include "app/ProcessMemoryTrimCoordinator.h"
+#include "app/UdpRelayDiagnosisCoordinator.h"
 #include "appcore/TunRuntimeService.h"
 #include "common/LogFileWriter.h"
 #include "persistence/JsonConfigRepository.h"

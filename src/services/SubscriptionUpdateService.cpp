@@ -19,7 +19,6 @@
 #include <QUrl>
 #include <QUuid>
 
-#include "common/DownloadIntegrity.h"
 #include "common/LocalInboundPorts.h"
 #include "common/UserAgent.h"
 #include "services/ServiceTimeouts.h"
@@ -28,12 +27,36 @@
 #include "services/SubscriptionUpdateOrder.h"
 #include "subscription/ShareUrlParser.h"
 #include "subscription/SubscriptionContentParser.h"
+#include "subscription/SubscriptionImportTextParser.h"
 
 namespace {
 constexpr int kSubscriptionDownloadTimeoutMs = ServiceTimeouts::kDefaultNetworkTimeoutMs;
 constexpr int kCancellationPollIntervalMs = ServiceTimeouts::kCancellationPollIntervalMs;
+// A subscription document is a list of node links; 10 MiB is orders of magnitude above any
+// legitimate one, and a server that streams past it is either broken or hostile. The reply
+// is aborted at this size, never buffered whole.
+constexpr qint64 kMaxSubscriptionBodyBytes = 10 * 1024 * 1024;
 const QString kLoopbackAddress = QStringLiteral("127.0.0.1");
 
+
+// Deletes a finished (or abandoned) reply on the calling thread.
+//
+// download() runs on a fresh worker thread per subscription update. A
+// deleteLater() posted there is dropped when the thread exits without spinning
+// its event loop again, and the reply -- header buffer, connection-cache entry
+// and body -- is retained. The guarded-delete shape the outbound probe services
+// already use.
+void disposeReply(QNetworkReply* reply)
+{
+    if (reply == nullptr) {
+        return;
+    }
+    QObject::disconnect(reply, nullptr, nullptr, nullptr);
+    if (!reply->isFinished()) {
+        reply->abort();
+    }
+    delete reply;
+}
 // Filename-safe form of the subscription identity for the raw backup: Windows-invalid
 // characters collapse to '_', the id suffix keeps two subscriptions whose remarks
 // collide from overwriting each other's archive.
@@ -202,6 +225,12 @@ QString appendDedupeNote(const QString& message, const DedupeOutcome& outcome)
 QString appendParseNotes(const QString& message, const SubscriptionParseReport& report)
 {
     QString detail = message;
+    // A document the reader recognised but could not read names its own reason, and
+    // it belongs on the first line with the failure: it is the answer, not a detail
+    // for the trail behind it.
+    if (!report.parseError.isEmpty()) {
+        detail = QStringLiteral("%1 %2").arg(detail, report.parseError);
+    }
     if (report.hasSkippedNodes()) {
         detail = QStringLiteral("%1 %2").arg(detail, report.skippedSummary());
     }
@@ -275,6 +304,99 @@ void SubscriptionUpdateService::setRawBackupDirectory(const QString& directoryPa
 {
     rawBackupDirectory_ = directoryPath;
 }
+
+void SubscriptionUpdateService::setCancellationReasonProvider(CancellationReasonProvider provider)
+{
+    cancellationReasonProvider_ = std::move(provider);
+}
+
+SubscriptionUpdateService::CancellationReason SubscriptionUpdateService::cancellationReason() const
+{
+    return cancellationReasonProvider_ ? cancellationReasonProvider_() : CancellationReason::None;
+}
+
+bool SubscriptionUpdateService::cancellationRequested() const
+{
+    return cancellationReason() != CancellationReason::None
+        || QThread::currentThread()->isInterruptionRequested();
+}
+
+OperationResult SubscriptionUpdateService::importCancelledResult() const
+{
+    switch (cancellationReason()) {
+    case CancellationReason::User:
+        return OperationResult::cancel(QCoreApplication::translate(
+            "SubscriptionUpdateService", "Subscription import cancelled by user."));
+    case CancellationReason::Startup:
+        return OperationResult::cancel(QCoreApplication::translate(
+            "SubscriptionUpdateService", "Subscription import cancelled to start the proxy."));
+    case CancellationReason::Shutdown:
+        return OperationResult::cancel(QCoreApplication::translate(
+            "SubscriptionUpdateService", "Subscription import cancelled by shutdown."));
+    case CancellationReason::None:
+    default:
+        return OperationResult::cancel(QCoreApplication::translate(
+            "SubscriptionUpdateService", "Subscription import cancelled."));
+    }
+}
+
+OperationResult SubscriptionUpdateService::cancelledResult(const QString& displayName) const
+{
+    switch (cancellationReason()) {
+    case CancellationReason::User:
+        return OperationResult::cancel(QCoreApplication::translate(
+            "SubscriptionUpdateService", "%1 update cancelled by user.").arg(displayName));
+    case CancellationReason::Startup:
+        return OperationResult::cancel(QCoreApplication::translate(
+            "SubscriptionUpdateService", "%1 update cancelled to start the proxy.").arg(displayName));
+    case CancellationReason::Shutdown:
+        return OperationResult::cancel(QCoreApplication::translate(
+            "SubscriptionUpdateService", "%1 update cancelled by shutdown.").arg(displayName));
+    case CancellationReason::None:
+    default:
+        return OperationResult::cancel(QCoreApplication::translate(
+            "SubscriptionUpdateService", "%1 update cancelled.").arg(displayName));
+    }
+}
+
+OperationResult SubscriptionUpdateService::downloadCancelledResult() const
+{
+    switch (cancellationReason()) {
+    case CancellationReason::User:
+        return OperationResult::cancel(QCoreApplication::translate(
+            "SubscriptionUpdateService", "Subscription download cancelled by user."));
+    case CancellationReason::Startup:
+        return OperationResult::cancel(QCoreApplication::translate(
+            "SubscriptionUpdateService", "Subscription download cancelled to start the proxy."));
+    case CancellationReason::Shutdown:
+        return OperationResult::cancel(QCoreApplication::translate(
+            "SubscriptionUpdateService", "Subscription download cancelled by shutdown."));
+    case CancellationReason::None:
+    default:
+        return OperationResult::cancel(QCoreApplication::translate(
+            "SubscriptionUpdateService", "Subscription download cancelled."));
+    }
+}
+
+QString SubscriptionUpdateService::batchCancelledLine() const
+{
+    switch (cancellationReason()) {
+    case CancellationReason::User:
+        return QCoreApplication::translate(
+            "SubscriptionUpdateService", "Subscription update cancelled by user.");
+    case CancellationReason::Startup:
+        return QCoreApplication::translate(
+            "SubscriptionUpdateService", "Subscription update cancelled to start the proxy.");
+    case CancellationReason::Shutdown:
+        return QCoreApplication::translate(
+            "SubscriptionUpdateService", "Subscription update cancelled by shutdown.");
+    case CancellationReason::None:
+    default:
+        return QCoreApplication::translate(
+            "SubscriptionUpdateService", "Subscription update cancelled.");
+    }
+}
+
 OperationResult SubscriptionUpdateService::updateAll(Config& config, bool useProxy)
 {
     QList<SubItem> items;
@@ -342,6 +464,10 @@ OperationResult SubscriptionUpdateService::updateAllWithProgress(
 
 OperationResult SubscriptionUpdateService::importFromText(Config& config, const QString& text)
 {
+    if (cancellationRequested()) {
+        return importCancelledResult();
+    }
+
     const SubscriptionParseReport report = SubscriptionContentParser::parseManyWithReport(text);
     QList<VmessItem> servers = report.items;
     if (servers.isEmpty()) {
@@ -354,6 +480,12 @@ OperationResult SubscriptionUpdateService::importFromText(Config& config, const 
         return OperationResult::fail(appendParseNotes(
             QCoreApplication::translate("SubscriptionUpdateService", "No supported share URL or subscription payload was detected."),
             report));
+    }
+
+    // The commit point: cancelling during the parse above must not import
+    // anyway and report success. Nothing has touched the config yet.
+    if (cancellationRequested()) {
+        return importCancelledResult();
     }
 
     const DedupeOutcome dedupeOutcome = dedupeAndCapServers(servers);
@@ -390,6 +522,7 @@ OperationResult SubscriptionUpdateService::updateInternal(
     // that needs "why did *this* one fail" is handed the id instead of parsing it back out.
     QList<OperationResult::SubjectFailure> subjectFailures;
     int completedCount = 0;
+    bool cancelled = false;
 
     // Walk the batch in an order that spreads subscriptions sharing a host apart and defers the ones
     // that keep failing. The loop itself stays serial -- config is shared mutable state and
@@ -398,12 +531,15 @@ OperationResult SubscriptionUpdateService::updateInternal(
     const QList<SubItem> orderedItems = SubscriptionUpdateOrder::orderForUpdate(items);
 
     for (const SubItem& item : orderedItems) {
-        // Honor cancellation requested by AppBootstrap::waitForBackgroundThreads()
-        // at shutdown so we don't keep downloading subscriptions while the app
-        // is trying to exit. Per-request timeouts already bound the in-flight
-        // call below; this just stops scheduling new ones.
+        // Honor cooperative cancellation (user, proxy startup, or shutdown)
+        // between subscriptions. Per-request polling bounds the in-flight
+        // call below; this stops scheduling new ones. Subscriptions already
+        // updated in this batch were saved one at a time by
+        // replaceSubscriptionServers(), so stopping here keeps those partial
+        // results without leaving a half-replaced subscription behind.
         if (currentThreadInterruptionRequested()) {
-            failureLines.append(QStringLiteral("Subscription update cancelled by shutdown."));
+            cancelled = true;
+            failureLines.append(batchCancelledLine());
             break;
         }
 
@@ -421,9 +557,16 @@ OperationResult SubscriptionUpdateService::updateInternal(
         }
 
         failureLines.append(result.message);
-        subjectFailures.append({item.id, result.message});
+        if (result.cancelled) {
+            cancelled = true;
+        } else {
+            subjectFailures.append({item.id, result.message});
+        }
         if (progressCallback) {
             progressCallback(completedCount, items.size(), result.message);
+        }
+        if (cancelled) {
+            break;
         }
     }
 
@@ -459,7 +602,9 @@ OperationResult SubscriptionUpdateService::updateInternal(
         return OperationResult::ok(lines.join(QStringLiteral("\n")));
     }
 
-    OperationResult result = OperationResult::fail(lines.join(QStringLiteral("\n")));
+    OperationResult result = cancelled
+        ? OperationResult::cancel(lines.join(QStringLiteral("\n")))
+        : OperationResult::fail(lines.join(QStringLiteral("\n")));
     result.subjectFailures = subjectFailures;
     return result;
 }
@@ -479,7 +624,7 @@ OperationResult SubscriptionUpdateService::updateSingle(Config& config, const Su
         return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "%1 has an empty URL.").arg(displayName));
     }
     if (currentThreadInterruptionRequested()) {
-        return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "%1 update cancelled.").arg(displayName));
+        return cancelledResult(displayName);
     }
 
     // Plain http sends the subscription token (usually in the URL) and the
@@ -504,7 +649,7 @@ OperationResult SubscriptionUpdateService::updateSingle(Config& config, const Su
     OperationResult downloadResult = OperationResult::fail(QString());
     for (int attempt = 0; attempt < kMaxDownloadAttempts; ++attempt) {
         if (currentThreadInterruptionRequested()) {
-            return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "%1 update cancelled.").arg(displayName));
+            return cancelledResult(displayName);
         }
 
         bool notModified = false;
@@ -540,6 +685,13 @@ OperationResult SubscriptionUpdateService::updateSingle(Config& config, const Su
         if (downloadResult.success) {
             break;
         }
+        // A cancelled download is not a failed attempt. On the first two tries the back-off
+        // sleep below notices the interruption and returns here without touching the streak;
+        // on the last try there is no sleep, and the last-attempt bookkeeping used to record
+        // the cancellation as the third failure. Checked here so every attempt agrees.
+        if (downloadResult.cancelled) {
+            return cancelledResult(displayName);
+        }
 
         // Transient failure: update fail-streak now so it persists even if we
         // eventually give up. Persist after last attempt to avoid redundant saves.
@@ -552,15 +704,18 @@ OperationResult SubscriptionUpdateService::updateSingle(Config& config, const Su
 
         // Back-off before the next attempt.
         if (!interruptibleSleep(kRetryIntervalMs[attempt])) {
-            return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "%1 update cancelled.").arg(displayName));
+            return cancelledResult(displayName);
         }
     }
 
     if (!downloadResult.success) {
+        if (downloadResult.cancelled) {
+            return cancelledResult(displayName);
+        }
         return OperationResult::fail(httpWarning + QCoreApplication::translate("SubscriptionUpdateService", "%1 download failed: %2").arg(displayName, downloadResult.message));
     }
     if (currentThreadInterruptionRequested()) {
-        return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "%1 update cancelled.").arg(displayName));
+        return cancelledResult(displayName);
     }
     if (!rawBackupDirectory_.trimmed().isEmpty() && !content.trimmed().isEmpty()) {
         writeRawSubscriptionBackup(
@@ -587,7 +742,7 @@ OperationResult SubscriptionUpdateService::updateSingle(Config& config, const Su
             report));
     }
     if (currentThreadInterruptionRequested()) {
-        return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "%1 update cancelled.").arg(displayName));
+        return cancelledResult(displayName);
     }
 
     // A provider whose subscription expired, or a truncated document,
@@ -661,12 +816,20 @@ OperationResult SubscriptionUpdateService::downloadText(
         return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "Download target buffer is null."));
     }
     if (currentThreadInterruptionRequested()) {
-        return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "Subscription download cancelled."));
+        return downloadCancelledResult();
     }
 
     const QUrl parsedUrl = QUrl::fromUserInput(url.trimmed());
     if (!parsedUrl.isValid() || parsedUrl.scheme().trimmed().isEmpty()) {
         return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "Subscription URL is invalid."));
+    }
+
+    // Plain http sends the subscription content -- node credentials included -- in clear
+    // text, so it is only allowed to a loopback host (a local test server or a LAN tool
+    // on this machine). Anything else must be https. This is checked here, before any
+    // network I/O, and again on the final URL after redirects below.
+    if (!SubscriptionImportTextParser::isAllowedSubscriptionUrl(parsedUrl)) {
+        return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "Subscription URL is not allowed: use https, or http only for a loopback host (127.0.0.1, localhost, ::1)."));
     }
 
     QNetworkRequest request{parsedUrl};
@@ -692,13 +855,17 @@ OperationResult SubscriptionUpdateService::downloadText(
     cancellationTimer.setInterval(kCancellationPollIntervalMs);
     bool timedOut = false;
     bool cancelled = false;
-    bool tooLarge = false;
+    bool bodyTooLarge = false;
     QNetworkReply* reply = networkAccessManager_.get(request);
-    QObject::connect(reply, &QNetworkReply::downloadProgress, reply,
-        [reply, &tooLarge](qint64 received, qint64) {
-            if (received > DownloadLimits::kSubscriptionBytes) { tooLarge = true; reply->abort(); }
-        });
     QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    QObject::connect(reply, &QNetworkReply::downloadProgress, &loop, [&](qint64 bytesReceived, qint64) {
+        if (bytesReceived <= kMaxSubscriptionBodyBytes) {
+            return;
+        }
+        bodyTooLarge = true;
+        reply->abort();
+        loop.quit();
+    });
     QObject::connect(&timeoutTimer, &QTimer::timeout, &loop, [&]() {
         timedOut = true;
         reply->abort();
@@ -721,30 +888,40 @@ OperationResult SubscriptionUpdateService::downloadText(
     const int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (cancelled) {
         networkAccessManager_.setProxy(previousProxy);
-        reply->deleteLater();
-        return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "Subscription download cancelled."));
+        disposeReply(reply);
+        return downloadCancelledResult();
     }
 
-    if (tooLarge) {
-        networkAccessManager_.setProxy(previousProxy);
-        reply->deleteLater();
-        return OperationResult::fail(QCoreApplication::translate(
-            "SubscriptionUpdateService", "Download exceeded the %1 MB size limit and was aborted.")
-            .arg(DownloadLimits::kSubscriptionBytes / (1024 * 1024)));
-    }
     if (timedOut) {
         networkAccessManager_.setProxy(previousProxy);
-        reply->deleteLater();
+        disposeReply(reply);
         return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "Subscription download timed out."));
+    }
+
+    // The abort() above sets a generic cancellation error on the reply, so the size
+    // refusal is checked first: the user needs to hear "too large", not "cancelled".
+    if (bodyTooLarge) {
+        networkAccessManager_.setProxy(previousProxy);
+        disposeReply(reply);
+        return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "Subscription response exceeds the 10 MiB limit."));
     }
 
     if (reply->error() != QNetworkReply::NoError) {
         const QString error = reply->errorString();
         networkAccessManager_.setProxy(previousProxy);
-        reply->deleteLater();
+        disposeReply(reply);
         return statusCode > 0
             ? OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "HTTP %1: %2").arg(statusCode).arg(error))
             : OperationResult::fail(error);
+    }
+
+    // NoLessSafeRedirectPolicy stops https -> http downgrades, but a loopback http URL
+    // may still redirect to a plain-http host on the network, so the final URL gets
+    // the same policy check as the requested one before the body is trusted.
+    if (!SubscriptionImportTextParser::isAllowedSubscriptionUrl(reply->url())) {
+        networkAccessManager_.setProxy(previousProxy);
+        disposeReply(reply);
+        return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "Subscription URL is not allowed: use https, or http only for a loopback host (127.0.0.1, localhost, ::1)."));
     }
 
     // Capture caching headers before reading the body so callers can persist
@@ -761,7 +938,7 @@ OperationResult SubscriptionUpdateService::downloadText(
     // 304 Not Modified: body is intentionally empty; this is a success path.
     if (statusCode == 304) {
         networkAccessManager_.setProxy(previousProxy);
-        reply->deleteLater();
+        disposeReply(reply);
         if (outNotModified != nullptr) {
             *outNotModified = true;
         }
@@ -771,17 +948,17 @@ OperationResult SubscriptionUpdateService::downloadText(
         *outNotModified = false;
     }
 
-    const QByteArray body = reply->readAll();
-    if (body.size() > DownloadLimits::kSubscriptionBytes) {
+    // Bounded read: the downloadProgress handler aborts past the limit, but the reply
+    // may already hold more than the limit when the loop exits, so never readAll().
+    const QByteArray rawBody = reply->read(kMaxSubscriptionBodyBytes + 1);
+    if (rawBody.size() > kMaxSubscriptionBodyBytes) {
         networkAccessManager_.setProxy(previousProxy);
-        reply->deleteLater();
-        return OperationResult::fail(QCoreApplication::translate(
-            "SubscriptionUpdateService", "Download exceeded the %1 MB size limit and was aborted.")
-            .arg(DownloadLimits::kSubscriptionBytes / (1024 * 1024)));
+        disposeReply(reply);
+        return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "Subscription response exceeds the 10 MiB limit."));
     }
-    *content = QString::fromUtf8(body).trimmed();
+    *content = QString::fromUtf8(rawBody).trimmed();
     networkAccessManager_.setProxy(previousProxy);
-    reply->deleteLater();
+    disposeReply(reply);
 
     if (statusCode >= 400) {
         return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "HTTP %1").arg(statusCode));

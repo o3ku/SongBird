@@ -74,7 +74,7 @@ bool parseGitHubReleasePayload(
         convertedRelease.prerelease = parsedRelease.prerelease;
         for (const GitHubReleaseParsing::ReleaseAsset& asset : parsedRelease.assets) {
             convertedRelease.assets.append(GitHubReleaseAsset{
-                asset.name, asset.downloadUrl, asset.sha256Digest, asset.sizeBytes});
+                asset.name, asset.downloadUrl, asset.sha256Digest, asset.sizeBytes, asset.digest});
         }
 
         if (!convertedRelease.tagName.isEmpty()) {

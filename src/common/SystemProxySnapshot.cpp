@@ -1,13 +1,11 @@
 #include "common/SystemProxySnapshot.h"
 
-namespace {
-
 // The registry holds either a bare "host:port" or the per-scheme form
 // "http=host:port;https=host:port;ftp=host:port". Each entry is compared
 // exactly: a substring test would call 127.0.0.1:10808 self-referential
 // when our port is 1080, and clearing another client's snapshot on that
 // basis destroys a configuration that was never ours.
-bool snapshotMentionsServer(const SystemProxySnapshot& snapshot, const QString& server)
+bool systemProxySnapshotMentionsServer(const SystemProxySnapshot& snapshot, const QString& server)
 {
     if (!snapshot.enabled || !snapshot.server.has_value()) {
         return false;
@@ -30,13 +28,11 @@ bool snapshotMentionsServer(const SystemProxySnapshot& snapshot, const QString& 
     return false;
 }
 
-} // namespace
-
 SystemProxySnapshot sanitizeSelfReferentialSnapshot(
     const SystemProxySnapshot& snapshot,
     const QString& ourServer)
 {
-    if (!snapshotMentionsServer(snapshot, ourServer)) {
+    if (!systemProxySnapshotMentionsServer(snapshot, ourServer)) {
         return snapshot;
     }
 

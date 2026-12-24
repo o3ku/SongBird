@@ -112,6 +112,9 @@ void AppBootstrap::wireCoreServices()
     restartCallbacks.setShutdownUiStatePersisted = [this](bool persisted) {
         shutdownUiStatePersisted_ = persisted;
     };
+    restartCallbacks.recordPendingAppUpdate = [this](const QString& version, qint64 startedAtMs) {
+        return writePendingAppUpdateMarker(version, startedAtMs);
+    };
     objects_->applicationRestartCoordinator = std::make_unique<ApplicationRestartCoordinator>(
         ApplicationRestartCoordinator::Dependencies{objects_->appUpdateInstallService.get()},
         std::move(restartCallbacks));

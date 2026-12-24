@@ -30,6 +30,11 @@ struct TrayRoutingEntry {
 namespace TrayMenuSupport {
 
 QString formatTestResult(const QString& value);
+// The tray's single start/stop item, mirroring the toolbar toggle: Idle starts,
+// Active/Inconsistent stops, and a transition in flight disables it rather than
+// promising either.
+QString proxyToggleActionText(ProxyUiState proxyUiState);
+bool proxyToggleActionEnabled(ProxyUiState proxyUiState);
 QString currentServerActionText(QMenu* menu, const QString& currentServerName);
 QString currentServerActionToolTip(QMenu* menu, const QString& currentServerName);
 QString formatServerMenuText(QMenu* menu, const TrayServerEntry& item);
@@ -39,6 +44,7 @@ QString buildToolTip(
     const QString& appVersion,
     const QString& currentServerName,
     ProxyUiState proxyUiState,
+    bool exitUnverified,
     bool systemProxyApplied,
     bool autoRunEnabled,
     bool tunEnabled,

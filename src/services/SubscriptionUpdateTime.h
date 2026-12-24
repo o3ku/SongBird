@@ -13,9 +13,9 @@ namespace SubscriptionUpdateTime {
 
 // Age in whole minutes, clamped at 0.
 //
-// A negative age is real: `.state.json` and the primary config travel between machines, and a
-// config written by a clock that is ahead arrives with a timestamp in the future. Reporting
-// that as "53 years ago" (the unsigned underflow) is worse than reporting it as "just now", so
+// A negative age is real: the primary config travels between machines (a synced portable
+// folder carries it, while the `.state.json` stays machine-local), and a config written by a
+// clock that is ahead arrives with a timestamp in the future. Reporting that as "53 years ago" (the unsigned underflow) is worse than reporting it as "just now", so
 // the future reads as fresh.
 qint64 ageMinutes(qint64 updatedAtMs, qint64 nowMs);
 

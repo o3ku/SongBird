@@ -1,3 +1,6 @@
+#include "common/ServerDisplayName.h"
+#include "app/DefaultServerSwitchCoordinator.h"
+#include "app/ServerActivationGestureLogic.h"
 #include "app/AppBootstrap.h"
 #include "app/AppBootstrapObjects.h"
 
@@ -8,6 +11,7 @@
 #include <QWidget>
 
 #include "appcore/AppRuntimeResolver.h"
+#include "appcore/LocationCatalog.h"
 #include "appcore/BackgroundTaskCoordinator.h"
 #include "appcore/OutboundLivenessProbeService.h"
 #include "appcore/OutboundLocationProbeService.h"
@@ -51,6 +55,11 @@ void AppBootstrap::wireProxyStack()
         });
 
     objects_->runtimeState = std::make_unique<RuntimeState>();
+
+    // Group activation's status poller is created in wireProxySessionSignals() (main-window
+    // wiring), not here: its documented contract is the main window as parent, and the
+    // proxy stack is wired before the window exists -- a connect made with a null window
+    // never delivered currentMemberChanged, so the group display stayed member-blind.
     SystemProxyCoordinator::Callbacks systemProxyCallbacks;
     systemProxyCallbacks.appendResult = [this](const OperationResult& result) { appendResult(result); };
     systemProxyCallbacks.syncStatusIndicators = [this]() { syncStatusIndicators(); };
@@ -101,4 +110,32 @@ void AppBootstrap::wireProxyStack()
                 QCoreApplication::translate("AppBootstrap", "%1 is already running. Please wait for it to finish.")
                     .arg(description)));
         });
+}
+
+// What a server click means depends on the running session: with a group session active,
+// clicking a node of the same group is a no-op and a node of another group switches the
+// auto-select to that group (ServerActivationGestureLogic); every other case keeps the
+// single-node behavior the app always had.
+void AppBootstrap::routeServerActivationGesture(const QString& indexId, const QString& viewedLocationId)
+{
+    if (objects_->defaultServerSwitchCoordinator == nullptr) {
+        return;
+    }
+
+    const auto gesture = ServerActivationGestureLogic::resolveServerActivationGesture(
+        isCoreRunning(),
+        LocationCatalog::groupTargetId(config_.ui().activeLocationGroupId),
+        config_.collection().servers,
+        indexId,
+        viewedLocationId);
+    switch (gesture.kind) {
+    case ServerActivationGestureLogic::ActivationGesture::Kind::ActivateNode:
+        objects_->defaultServerSwitchCoordinator->setDefaultServer(gesture.indexId);
+        return;
+    case ServerActivationGestureLogic::ActivationGesture::Kind::ActivateGroup:
+        objects_->defaultServerSwitchCoordinator->activateLocationGroup(gesture.locationId);
+        return;
+    case ServerActivationGestureLogic::ActivationGesture::Kind::NoOp:
+        return;
+    }
 }

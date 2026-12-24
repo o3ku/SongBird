@@ -14,6 +14,7 @@
 #include <QHeaderView>
 #include <QImage>
 #include <QPalette>
+#include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -62,6 +63,7 @@ private slots:
     void themeComboStoresFollowSystemPreference();
     void tunSettingsRoundTripsConfig();
     void tunToggleControlsDependentFields();
+    void tunRouteExcludeAddressRoundTripsAndFollowsAutoRoute();
     void tunToggleControlsCoreLegacyProtect();
     void mux4SboxProtocolComboRoundTripsConfig();
     void updateTabDoesNotExposeRemovedTls13Option();
@@ -618,6 +620,7 @@ void SettingsDialogTests::tunSettingsRoundTripsConfig()
     auto* ipv6Check = dialog.findChild<QCheckBox*>(QStringLiteral("settingsTunEnableIPv6AddressCheck"));
     auto* icmpCombo = dialog.findChild<QComboBox*>(QStringLiteral("settingsTunIcmpRoutingCombo"));
     auto* udpCombo = dialog.findChild<QComboBox*>(QStringLiteral("settingsTunUdpRoutingCombo"));
+    auto* udpHint = dialog.findChild<QLabel*>(QStringLiteral("settingsTunUdpRoutingHint"));
     QVERIFY(enableCheck != nullptr);
     QVERIFY(autoRouteCheck != nullptr);
     QVERIFY(strictRouteCheck != nullptr);
@@ -626,15 +629,24 @@ void SettingsDialogTests::tunSettingsRoundTripsConfig()
     QVERIFY(ipv6Check != nullptr);
     QVERIFY(icmpCombo != nullptr);
     QVERIFY(udpCombo != nullptr);
+    QVERIFY(udpHint != nullptr);
     QVERIFY(enableCheck->isChecked());
     QVERIFY(autoRouteCheck->isEnabled());
     QCOMPARE(mtuSpin->value(), 1400);
     QCOMPARE(stackCombo->currentText(), QStringLiteral("gvisor"));
 
+    // "direct" is the policy that hands the real public address to WebRTC and QUIC, so the row
+    // has to say out loud what it means -- a user who never hears about the leak cannot weigh it.
+    QCOMPARE(udpCombo->currentText(), QStringLiteral("Send directly (direct)"));
+    QVERIFY(!udpHint->text().isEmpty());
+    QVERIFY(udpHint->text().contains(QStringLiteral("WebRTC")));
+
     mtuSpin->setValue(1500);
     stackCombo->setCurrentText(QStringLiteral("mixed"));
     icmpCombo->setCurrentText(QStringLiteral("udp"));
     udpCombo->setCurrentText(QStringLiteral("rule"));
+    QVERIFY(!udpHint->text().isEmpty());
+    QVERIFY(!udpHint->text().contains(QStringLiteral("WebRTC")));
     strictRouteCheck->setChecked(true);
     ipv6Check->setChecked(false);
 
@@ -670,6 +682,43 @@ void SettingsDialogTests::tunToggleControlsDependentFields()
     enableCheck->setChecked(true);
     QVERIFY(autoRouteCheck->isEnabled());
     QVERIFY(mtuSpin->isEnabled());
+}
+
+void SettingsDialogTests::tunRouteExcludeAddressRoundTripsAndFollowsAutoRoute()
+{
+    Config config;
+    config.tun().tunModeItem.enableTun = true;
+    config.tun().tunModeItem.autoRoute = true;
+    config.tun().tunModeItem.routeExcludeAddress = QStringList{QStringLiteral("192.168.0.0/16")};
+
+    SettingsDialog dialog;
+    dialog.setConfig(config);
+
+    auto* autoRouteCheck = dialog.findChild<QCheckBox*>(QStringLiteral("settingsTunAutoRouteCheck"));
+    auto* excludeEdit = dialog.findChild<QPlainTextEdit*>(QStringLiteral("settingsTunRouteExcludeEdit"));
+    auto* warningLabel = dialog.findChild<QLabel*>(QStringLiteral("settingsTunRouteExcludeWarningLabel"));
+    QVERIFY(autoRouteCheck != nullptr);
+    QVERIFY(excludeEdit != nullptr);
+    QVERIFY(warningLabel != nullptr);
+
+    QCOMPARE(excludeEdit->toPlainText(), QStringLiteral("192.168.0.0/16"));
+    QVERIFY(excludeEdit->isEnabled());
+    QVERIFY(warningLabel->isHidden());
+    // The private ranges are a hint, not a value: an empty list stays empty.
+    QVERIFY(excludeEdit->placeholderText().contains(QStringLiteral("10.0.0.0/8")));
+
+    excludeEdit->setPlainText(QStringLiteral("192.168.1.0/24\nnot-a-cidr\n fd00::/8 \n"));
+    QVERIFY(!warningLabel->isHidden());
+    QVERIFY(warningLabel->text().contains(QStringLiteral("not-a-cidr")));
+
+    const Config updated = dialog.config();
+    QCOMPARE(updated.tun().tunModeItem.routeExcludeAddress,
+             (QStringList{QStringLiteral("192.168.1.0/24"), QStringLiteral("fd00::/8")}));
+
+    autoRouteCheck->setChecked(false);
+    QVERIFY(!excludeEdit->isEnabled());
+    autoRouteCheck->setChecked(true);
+    QVERIFY(excludeEdit->isEnabled());
 }
 
 void SettingsDialogTests::tunToggleControlsCoreLegacyProtect()

@@ -9,6 +9,7 @@ class ProxyUiStateDecisionTests : public QObject
 private slots:
     void activeWhenTheCoreIsReadyTheProxyIsAppliedAndTheOutboundAnswers();
     void activeIsRefusedWithoutAReachabilitySignal();
+    void externalProxyOffWhileTheCoreRunsIsInconsistent();
     void transitioningWinsOverEveryOtherInput();
     void idleOnlyWhenTheCoreIsNeitherReadyNorRunning();
     void aRunningButNotReadyCoreIsInconsistent();
@@ -25,6 +26,14 @@ void ProxyUiStateDecisionTests::activeWhenTheCoreIsReadyTheProxyIsAppliedAndTheO
 void ProxyUiStateDecisionTests::activeIsRefusedWithoutAReachabilitySignal()
 {
     QCOMPARE(decideProxyUiState(false, true, true, true, false), ProxyUiState::Inconsistent);
+}
+
+// The #4 shape: the core is up and the outbound answers, but the system proxy
+// is off -- somebody turned it off outside the app while the session runs.
+// That is Inconsistent, not Active, because traffic is no longer proxied.
+void ProxyUiStateDecisionTests::externalProxyOffWhileTheCoreRunsIsInconsistent()
+{
+    QCOMPARE(decideProxyUiState(false, true, true, false, true), ProxyUiState::Inconsistent);
 }
 
 void ProxyUiStateDecisionTests::transitioningWinsOverEveryOtherInput()

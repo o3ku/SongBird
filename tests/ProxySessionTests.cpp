@@ -1,11 +1,13 @@
 #include <QtTest>
 
 #include <QEvent>
+#include <QFile>
 #include <QHash>
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QList>
+#include <QMap>
 #include <QPointer>
 #include <QSet>
 #include <QSignalSpy>
@@ -21,10 +23,14 @@
 #include <optional>
 #include <utility>
 
+#include "app/DefaultServerSwitchCoordinator.h"
+#include "app/SessionFailureFallbackCoordinator.h"
 #include "appcore/BackgroundTaskCoordinator.h"
+#include "appcore/CoreStartupChecklist.h"
 #include "appcore/OutboundLivenessProbeService.h"
 #include "appcore/OutboundLocationProbeService.h"
 #include "appcore/ProxySession.h"
+#include "common/LocalPortConflictCheck.h"
 #include "runtime/ClientConfigWriter.h"
 #include "runtime/CoreInfo.h"
 #include "runtime/ICoreProcessHost.h"
@@ -35,10 +41,28 @@ class ProxySessionTests : public QObject
 
 private slots:
     void startFailsWhenNoActiveServer();
+    void startFailsWhenLocalPortIsOccupied();
+    void startFailsWhenHttpInboundPortIsOccupied();
+    void startFailsWhenLocationProbePortIsOccupied();
+    void groupStartWritesAutoSelectConfigAndReachesProxying();
+    void groupStartFailsWhenTheGroupHasNoEmbeddableMember();
+    void groupStartEmitsTargetUnavailableWhenTheCoreCannotBuildTheGroup();
+    void groupStartCapsTheAutoSelectGroupAndLogsTheTruncation();
+    void groupStartReachesProxyingWhenTheCurrentNodeIsOutsideTheGroup();
+    void groupStartLaunchesTheCoreOfTheReAnchoredMember();
+    void groupStartFiltersForeignMembersBeforeTheCap();
+    void aSpentGroupTargetTravelsInItsOneFailedEvent();
+    void groupStartOnALegacyOtherTargetActivatesTheCurrentNode();
+    void hostSpentTargetOnADirectStartOffersOnlyLeavingGroupMode();
+    void hostQueuedGroupSwitchFailingSynchronouslyHasOneFallback();
+    void hostQueuedNodeSwitchFailingSynchronouslyHasOneFallback();
+    void hostAsyncGroupFailureAutoSwitchesOnly();
+    void hostRestartIntoASpentTargetOffersOnlyLeavingGroupMode();
     void startReachesProxyingWhenCoreListensAndLocationResolves();
     void startFailsWhenTheOutboundNeverAnswers();
     void skipOutboundCheckAppliesTheProxyWithoutProbing();
     void gateFailureWithNoLocalConnectivityAppliesTheProxyAnyway();
+    void waivedWarningRetractionClearsExitUnverified();
     void theGateResultAndTheActivationIdReachTheLog();
     void anUnresolvableLocationDoesNotFailTheStartup();
     void stopDuringHeldOutboundCheckIgnoresLateResult();
@@ -61,6 +85,7 @@ private slots:
     void stopCancelsPendingRestartResume();
     void stopCancelsARestartScheduledAfterTheCoreExited();
     void stopDuringTunCleanupCancelsStartupResume();
+    void startDuringTunCleanupRecoversInsteadOfSticking();
     void stopClearsAdoptedManagedSystemProxy();
     void stopForCoreUpdateKeepsManagedProxyFlagWhenTheClearFails();
     void stopRestoresThroughTheCapturedSnapshotWhenWired();
@@ -75,6 +100,11 @@ private slots:
     void aSpentRestartBudgetOnTheMainCoreAnnouncesOneEvent();
     void aSpentRestartBudgetOnTheAuxiliaryCoreAnnouncesOneEvent();
     void aSpentRestartBudgetOnTheAuxiliaryCoreForgetsOwnershipOnce();
+    void aSpentMainCoreRestartBudgetStopsTheTunSidecar();
+    void auxiliaryCrashWarnsThatTunTrafficIsDown();
+    void auxiliaryDeathRestartsOnlyTheSidecarAndClearsWarning();
+    void auxiliaryRecoveryBudgetExhaustionEscalates();
+    void stopDuringAuxiliaryRecoveryCancelsRestart();
     void theDeadCoreForgetNeverWritesToADestroyedSession();
 
     void healthWatchWarnsAfterTwoConsecutiveFailedProbes();
@@ -82,6 +112,13 @@ private slots:
     void healthWatchClearsTheWarningWhenTheNodeAnswersAgain();
     void healthWatchDoesNotRunWithoutAnInjectedCheck();
     void healthWatchStopsWhenTheSessionStops();
+
+    void aNormalStartDoesNotRunTheCoreConfigCheck();
+    void aCoreThatExitsBeforeReadyWithARejectedConfigFailsTheStartup();
+    void aCoreThatExitsBeforeReadyWithAValidConfigIsRestartedAsBefore();
+    void anExitAfterTheSessionIsUpDoesNotRunTheConfigCheck();
+    void theActivationTimingLineReachesTheLog();
+    void checklistClearGiveUpsReachTheLogOnce();
 };
 
 namespace {
@@ -100,8 +137,8 @@ public:
         StartFailedCallback startFailed,
         ExitedCallback exited) override
     {
-        Q_UNUSED(coreInfo)
         Q_UNUSED(configFilePath)
+        lastCoreInfo = coreInfo;
         outputReceived_ = std::move(outputReceived);
         startedCallback_ = std::move(started);
         startFailedCallback_ = std::move(startFailed);
@@ -134,6 +171,7 @@ public:
     }
 
     bool running = false;
+    CoreInfo lastCoreInfo;
     int startCount = 0;
     int stopCount = 0;
     int reloadCount = 0;
@@ -159,6 +197,16 @@ public:
     void setExitedCallback(ExitedCallback exited)
     {
         exitedCallback_ = std::move(exited);
+    }
+
+    // A launched process that reports it never came up (the real host's errorOccurred before
+    // started): the asynchronous failure of an activation that was already in flight.
+    void triggerStartFailed(const QString& message = QStringLiteral("core failed to start"))
+    {
+        running = false;
+        if (startFailedCallback_) {
+            startFailedCallback_(message);
+        }
     }
 
 private:
@@ -392,6 +440,10 @@ struct ProxySessionHarness final
             directConnectivityCheckCount.fetch_add(1);
             return directConnectivityAvailable.load();
         });
+        // The start tests stand up a fake proxy on the config's own ports, so the real
+        // loopback bind probe would report the harness's own listener as a conflict.
+        // Conflict tests override this per test with the real probe.
+        session->setLocalPortAvailabilityCheck([](int) { return true; });
     }
 
     std::optional<VmessItem> resolveActiveServer() const override
@@ -399,14 +451,21 @@ struct ProxySessionHarness final
         return activeServer;
     }
 
+    QList<VmessItem> resolveGroupServers(const QString&) const override
+    {
+        return groupServers;
+    }
+
     CoreType resolveLaunchCoreType(const VmessItem& server) const override
     {
         return ::resolveRuntimeCoreType(server.coreType);
     }
 
-    CoreInfo resolveCoreInfo(const VmessItem&) const override
+    CoreInfo resolveCoreInfo(const VmessItem& server) const override
     {
-        return coreInfo;
+        return coreInfoByType.isEmpty()
+            ? coreInfo
+            : coreInfoByType.value(resolveLaunchCoreType(server));
     }
 
     QString resolveRuntimeConfigPath(const VmessItem&) const override
@@ -421,7 +480,7 @@ struct ProxySessionHarness final
 
     QString locateFirstExistingFile(const QStringList&) const override
     {
-        return {};
+        return locatedCoreProgram;
     }
 
     QString currentIndexId() const override
@@ -454,7 +513,7 @@ struct ProxySessionHarness final
 
     bool skipCoreChecks() const override
     {
-        return true;
+        return skipCoreChecksValue;
     }
 
     bool isWindowsPlatform() const override
@@ -558,6 +617,8 @@ struct ProxySessionHarness final
     }
 
     QTemporaryDir tempDir;
+    // Group-activation members the resolver answers with; empty unless a test sets it.
+    QList<VmessItem> groupServers;
     FakeHttpProxyServer proxyServer;
     FakeCoreProcessHost mainCore;
     FakeCoreProcessHost auxiliaryCore;
@@ -568,8 +629,17 @@ struct ProxySessionHarness final
     std::unique_ptr<ProxySession> session;
     std::optional<VmessItem> activeServer;
     CoreInfo coreInfo;
+    // What locateFirstExistingFile answers; empty unless a test drives the
+    // TUN sidecar, whose program is resolved through it.
+    QString locatedCoreProgram;
+    // When set, resolveCoreInfo answers per launch core (the server's coreType) instead of the
+    // single coreInfo above -- what a test needs to see which core a start actually launches.
+    QMap<CoreType, CoreInfo> coreInfoByType;
     QString currentServerIndexId;
     bool systemProxyEnabled = false;
+    // True for every test written before the config check moved off the start path; the
+    // early-exit diagnostic tests turn it off to run the (scripted) check.
+    bool skipCoreChecksValue = true;
     bool proxyUpdateSucceeds = true;
     int proxyUpdateCount = 0;
     int cancelBackgroundTaskCount = 0;
@@ -613,6 +683,18 @@ ProxySession::AvailabilityCheck makeScriptedCheck(const std::shared_ptr<Scripted
     };
 }
 
+// One free loopback port number: bound and released, the same shape as
+// ProxySession::pickFreeLoopbackPort. A caller that needs the port held keeps its own
+// QTcpServer listening on it.
+int takeFreeLoopbackPort()
+{
+    QTcpServer probe;
+    if (!probe.listen(QHostAddress::LocalHost, 0)) {
+        return 0;
+    }
+    return probe.serverPort();
+}
+
 // Drives the session through the real startup cascade to Proxying, the only phase the health watch
 // runs in. Returns false instead of asserting so the caller can QVERIFY2 it with a message: the
 // QTest macros need to `return` from the test function and cannot be used from here.
@@ -632,6 +714,49 @@ bool driveToProxying(ProxySessionHarness& harness)
     return QTest::qWaitFor(
         [&harness]() { return harness.session->phase() == ProxySession::Phase::Proxying; },
         5000);
+}
+
+// Drives an Xray + TUN session to Proxying, so the sing-box sidecar was
+// really launched by the startup path and its launch target is recorded.
+bool driveToProxyingWithAuxiliary(ProxySessionHarness& harness)
+{
+    if (!harness.tempDir.isValid() || !harness.proxyServer.listen()) {
+        return false;
+    }
+    harness.coreInfo.type = CoreType::Xray;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("xray.exe"));
+    harness.locatedCoreProgram = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+    // Xray startup validates its geo databases before launching; placeholder
+    // files keep the activation off the download-and-resume path.
+    for (const QString& geoFile : {QStringLiteral("geoip.dat"), QStringLiteral("geosite.dat")}) {
+        QFile file(harness.tempDir.filePath(geoFile));
+        if (!file.open(QIODevice::WriteOnly) || file.write("geo") != 3) {
+            return false;
+        }
+    }
+    harness.activeServer = harness.launchableServer();
+    harness.activeServer->coreType = CoreType::Xray;
+    harness.currentServerIndexId = harness.activeServer->indexId;
+
+    ProxySession::StartRequest request = harness.launchableRequest();
+    request.config.tun().tunModeItem.enableTun = true;
+    // VMess defaults to sing-box, which needs no sidecar; pin it to Xray so
+    // the TUN compatibility relay is part of the activation.
+    request.config.policy().coreTypeItems.append(CoreTypeItem{
+        static_cast<int>(ConfigType::VMess), static_cast<int>(CoreType::Xray)});
+    request.existingCoreTypes = {CoreType::Xray, CoreType::SingBox};
+    harness.session->start(request);
+    // TUN cleanup is asynchronous, so the cores launch after start() returns;
+    // report the main core up only once it has actually been started.
+    if (!QTest::qWaitFor([&harness]() { return harness.mainCore.startCount == 1; }, 5000)) {
+        return false;
+    }
+    harness.mainCore.triggerStarted(QStringLiteral("core is up"));
+
+    return QTest::qWaitFor(
+               [&harness]() { return harness.session->phase() == ProxySession::Phase::Proxying; },
+               5000)
+        && harness.auxiliaryCore.startCount == 1;
 }
 
 QStringList logLines(const QSignalSpy& spy)
@@ -661,7 +786,7 @@ void ProxySessionTests::startFailsWhenNoActiveServer()
     ProxySessionHarness harness;
     QVERIFY(harness.tempDir.isValid());
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
 
     ProxySession::StartRequest request;
     request.config = Config{};
@@ -673,6 +798,473 @@ void ProxySessionTests::startFailsWhenNoActiveServer()
     QVERIFY(!harness.session->isActive());
     QVERIFY(!harness.session->isActivationInProgress());
     QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
+}
+
+void ProxySessionTests::startFailsWhenLocalPortIsOccupied()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+    harness.activeServer = harness.launchableServer();
+    harness.currentServerIndexId = harness.activeServer->indexId;
+
+    QTcpServer occupant;
+    QVERIFY(occupant.listen(QHostAddress::LocalHost, 0));
+    const int occupiedPort = occupant.serverPort();
+
+    ProxySession::StartRequest request = harness.launchableRequest();
+    request.config.localPort = occupiedPort;
+    request.config.localHttpPort = 0;
+    request.config.localLocationProbePort = takeFreeLoopbackPort();
+    QVERIFY(request.config.localLocationProbePort > 0);
+    // The other two inbounds must be free, or the failure would name them instead.
+    QVERIFY(LocalPortConflictCheck::isLocalTcpPortFree(occupiedPort + 1));
+    QVERIFY(LocalPortConflictCheck::isLocalTcpPortFree(request.config.localLocationProbePort));
+
+    harness.session->setLocalPortAvailabilityCheck(&LocalPortConflictCheck::isLocalTcpPortFree);
+
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
+    harness.session->start(request);
+
+    QCOMPARE(failedSpy.count(), 1);
+    const QString message = failedSpy.takeFirst().at(0).toString();
+    QVERIFY(message.contains(QString::number(occupiedPort)));
+    QVERIFY(message.contains(QStringLiteral("SOCKS")));
+    QCOMPARE(harness.mainCore.startCount, 0);
+    QVERIFY(!harness.session->isActive());
+    QVERIFY(!harness.session->isActivationInProgress());
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
+}
+
+void ProxySessionTests::startFailsWhenHttpInboundPortIsOccupied()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+    harness.activeServer = harness.launchableServer();
+    harness.currentServerIndexId = harness.activeServer->indexId;
+
+    QTcpServer occupant;
+    QVERIFY(occupant.listen(QHostAddress::LocalHost, 0));
+    const int occupiedPort = occupant.serverPort();
+
+    ProxySession::StartRequest request = harness.launchableRequest();
+    request.config.localPort = takeFreeLoopbackPort();
+    QVERIFY(request.config.localPort > 0);
+    request.config.localHttpPort = occupiedPort;
+    request.config.localLocationProbePort = takeFreeLoopbackPort();
+    QVERIFY(request.config.localLocationProbePort > 0);
+    QVERIFY(LocalPortConflictCheck::isLocalTcpPortFree(request.config.localPort));
+    QVERIFY(LocalPortConflictCheck::isLocalTcpPortFree(request.config.localLocationProbePort));
+
+    harness.session->setLocalPortAvailabilityCheck(&LocalPortConflictCheck::isLocalTcpPortFree);
+
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
+    harness.session->start(request);
+
+    QCOMPARE(failedSpy.count(), 1);
+    const QString message = failedSpy.takeFirst().at(0).toString();
+    QVERIFY(message.contains(QString::number(occupiedPort)));
+    QVERIFY(message.contains(QStringLiteral("HTTP")));
+    QCOMPARE(harness.mainCore.startCount, 0);
+    QVERIFY(!harness.session->isActive());
+    QVERIFY(!harness.session->isActivationInProgress());
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
+}
+
+void ProxySessionTests::startFailsWhenLocationProbePortIsOccupied()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+    harness.activeServer = harness.launchableServer();
+    harness.currentServerIndexId = harness.activeServer->indexId;
+
+    QTcpServer occupant;
+    QVERIFY(occupant.listen(QHostAddress::LocalHost, 0));
+    const int occupiedPort = occupant.serverPort();
+
+    ProxySession::StartRequest request = harness.launchableRequest();
+    request.config.localPort = takeFreeLoopbackPort();
+    QVERIFY(request.config.localPort > 0);
+    request.config.localHttpPort = 0;
+    request.config.localLocationProbePort = occupiedPort;
+    QVERIFY(LocalPortConflictCheck::isLocalTcpPortFree(request.config.localPort));
+    QVERIFY(LocalPortConflictCheck::isLocalTcpPortFree(request.config.localPort + 1));
+
+    harness.session->setLocalPortAvailabilityCheck(&LocalPortConflictCheck::isLocalTcpPortFree);
+
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
+    harness.session->start(request);
+
+    QCOMPARE(failedSpy.count(), 1);
+    const QString message = failedSpy.takeFirst().at(0).toString();
+    QVERIFY(message.contains(QString::number(occupiedPort)));
+    QVERIFY(message.contains(QStringLiteral("location probe")));
+    QCOMPARE(harness.mainCore.startCount, 0);
+    QVERIFY(!harness.session->isActive());
+    QVERIFY(!harness.session->isActivationInProgress());
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
+}
+
+void ProxySessionTests::groupStartWritesAutoSelectConfigAndReachesProxying()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+    QVERIFY(harness.proxyServer.listen());
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+
+    VmessItem first = harness.launchableServer();
+    VmessItem second = harness.launchableServer();
+    second.indexId = QStringLiteral("server-2");
+    second.address = QStringLiteral("second.example.com");
+    harness.groupServers = {first, second};
+    harness.currentServerIndexId = first.indexId;
+
+    ProxySession::StartRequest request = harness.launchableRequest();
+    request.config.ui().activeLocationGroupId = QStringLiteral("US");
+
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
+    harness.session->start(request);
+    QCOMPARE(failedSpy.count(), 0);
+
+    harness.mainCore.triggerStarted(QStringLiteral("core is up"));
+    QTRY_COMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+
+    // The runtime config the core was handed carries the urltest group over the "proxy" tag.
+    QFile runtimeConfig(harness.tempDir.filePath(QStringLiteral("runtime.json")));
+    QVERIFY(runtimeConfig.open(QIODevice::ReadOnly));
+    const QJsonObject root = QJsonDocument::fromJson(runtimeConfig.readAll()).object();
+    runtimeConfig.close();
+    bool sawGroup = false;
+    const QJsonArray outbounds = root.value(QStringLiteral("outbounds")).toArray();
+    for (const QJsonValue& value : outbounds) {
+        const QJsonObject outbound = value.toObject();
+        if (outbound.value(QStringLiteral("tag")).toString() == QStringLiteral("proxy")) {
+            sawGroup = true;
+            QCOMPARE(outbound.value(QStringLiteral("type")).toString(), QStringLiteral("urltest"));
+            QCOMPARE(outbound.value(QStringLiteral("outbounds")).toArray().size(), 2);
+        }
+    }
+    QVERIFY(sawGroup);
+
+    harness.session->stop(true);
+}
+
+// A restart restore (and a switch into a group the active node does not belong to) starts a
+// group session while config.currentIndexId still names a node outside the group. The async
+// staleness guards must compare against the session's own activation identity (the anchor),
+// not the resolver's single-node id -- otherwise the core is stopped as "stale" right after
+// its port opens.
+void ProxySessionTests::groupStartReachesProxyingWhenTheCurrentNodeIsOutsideTheGroup()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+    QVERIFY(harness.proxyServer.listen());
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+
+    VmessItem first = harness.launchableServer();
+    VmessItem second = harness.launchableServer();
+    second.indexId = QStringLiteral("server-2");
+    second.address = QStringLiteral("second.example.com");
+    harness.groupServers = {first, second};
+    harness.currentServerIndexId = QStringLiteral("node-outside-the-group");
+
+    ProxySession::StartRequest request = harness.launchableRequest();
+    request.config.ui().activeLocationGroupId = QStringLiteral("US");
+
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
+    harness.session->start(request);
+    QCOMPARE(failedSpy.count(), 0);
+
+    harness.mainCore.triggerStarted(QStringLiteral("core is up"));
+    QTRY_COMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+
+    harness.session->stop(true);
+}
+// The anchor is the current node, a VMess pinned to Xray (no auto-select group); the group's
+// other members are Trojan on sing-box. The group re-anchors on the first Trojan member, and the
+// core that starts has to be sing-box -- the core the urltest config is written for -- not the
+// Xray the original anchor would have resolved to.
+void ProxySessionTests::groupStartLaunchesTheCoreOfTheReAnchoredMember()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+    QVERIFY(harness.proxyServer.listen());
+
+    CoreInfo xrayInfo;
+    xrayInfo.type = CoreType::Xray;
+    xrayInfo.program = harness.tempDir.filePath(QStringLiteral("xray.exe"));
+    CoreInfo singBoxInfo;
+    singBoxInfo.type = CoreType::SingBox;
+    singBoxInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+    harness.coreInfoByType.insert(CoreType::Xray, xrayInfo);
+    harness.coreInfoByType.insert(CoreType::SingBox, singBoxInfo);
+
+    VmessItem xrayAnchor = harness.launchableServer();
+    xrayAnchor.indexId = QStringLiteral("xray-anchor");
+    xrayAnchor.coreType = CoreType::Xray;
+    VmessItem trojan = harness.launchableServer();
+    trojan.indexId = QStringLiteral("trojan-1");
+    trojan.configType = ConfigType::Trojan;
+    trojan.address = QStringLiteral("trojan.example.com");
+    trojan.streamSecurity = QStringLiteral("tls");
+    trojan.sni = trojan.address;
+    harness.groupServers = {xrayAnchor, trojan};
+    harness.currentServerIndexId = xrayAnchor.indexId;
+
+    ProxySession::StartRequest request = harness.launchableRequest();
+    request.config.ui().activeLocationGroupId = QStringLiteral("US");
+    request.config.policy().coreTypeItems.append(CoreTypeItem{
+        static_cast<int>(ConfigType::VMess), static_cast<int>(CoreType::Xray)});
+    request.config.policy().coreTypeItems.append(CoreTypeItem{
+        static_cast<int>(ConfigType::Trojan), static_cast<int>(CoreType::SingBox)});
+
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
+    harness.session->start(request);
+    QCOMPARE(failedSpy.count(), 0);
+
+    QCOMPARE(harness.mainCore.startCount, 1);
+    QCOMPARE(static_cast<int>(harness.mainCore.lastCoreInfo.type), static_cast<int>(CoreType::SingBox));
+    QCOMPARE(harness.mainCore.lastCoreInfo.program, singBoxInfo.program);
+
+    QFile runtimeConfig(harness.tempDir.filePath(QStringLiteral("runtime.json")));
+    QVERIFY(runtimeConfig.open(QIODevice::ReadOnly));
+    const QJsonObject root = QJsonDocument::fromJson(runtimeConfig.readAll()).object();
+    runtimeConfig.close();
+    bool sawGroup = false;
+    for (const QJsonValue& value : root.value(QStringLiteral("outbounds")).toArray()) {
+        const QJsonObject outbound = value.toObject();
+        if (outbound.value(QStringLiteral("tag")).toString() == QStringLiteral("proxy")) {
+            sawGroup = true;
+            QCOMPARE(outbound.value(QStringLiteral("type")).toString(), QStringLiteral("urltest"));
+            QCOMPARE(outbound.value(QStringLiteral("outbounds")).toArray().size(), 1);
+        }
+    }
+    QVERIFY(sawGroup);
+
+    harness.mainCore.triggerStarted(QStringLiteral("core is up"));
+    QTRY_COMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+    harness.session->stop(true);
+}
+
+// The cap counts members that can run: five Xray-only members at the head of the group must not
+// take five of the twenty places, leaving the core with fifteen.
+void ProxySessionTests::groupStartFiltersForeignMembersBeforeTheCap()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+
+    QList<VmessItem> members;
+    for (int index = 0; index < 5; ++index) {
+        VmessItem member = harness.launchableServer();
+        member.indexId = QStringLiteral("xray-%1").arg(index);
+        member.address = QStringLiteral("xray-%1.example.com").arg(index);
+        member.coreType = CoreType::Xray;
+        members.append(member);
+    }
+    for (int index = 0; index < 22; ++index) {
+        VmessItem member = harness.launchableServer();
+        member.indexId = QStringLiteral("trojan-%1").arg(index);
+        member.configType = ConfigType::Trojan;
+        member.address = QStringLiteral("trojan-%1.example.com").arg(index);
+        member.streamSecurity = QStringLiteral("tls");
+        member.sni = member.address;
+        members.append(member);
+    }
+    harness.groupServers = members;
+    harness.currentServerIndexId = members.constFirst().indexId;
+
+    ProxySession::StartRequest request = harness.launchableRequest();
+    request.config.ui().activeLocationGroupId = QStringLiteral("US");
+    request.config.policy().coreTypeItems.append(CoreTypeItem{
+        static_cast<int>(ConfigType::VMess), static_cast<int>(CoreType::Xray)});
+    request.config.policy().coreTypeItems.append(CoreTypeItem{
+        static_cast<int>(ConfigType::Trojan), static_cast<int>(CoreType::SingBox)});
+
+    QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
+    harness.session->start(request);
+    QCOMPARE(failedSpy.count(), 0);
+
+    bool sawCapLine = false;
+    for (const QList<QVariant>& arguments : logSpy) {
+        if (arguments.at(0).toString().contains(QStringLiteral("has 22 server(s); the auto-select group is capped at 20"))) {
+            sawCapLine = true;
+        }
+    }
+    QVERIFY(sawCapLine);
+
+    QFile runtimeConfig(harness.tempDir.filePath(QStringLiteral("runtime.json")));
+    QVERIFY(runtimeConfig.open(QIODevice::ReadOnly));
+    const QJsonObject root = QJsonDocument::fromJson(runtimeConfig.readAll()).object();
+    runtimeConfig.close();
+    int memberOutbounds = 0;
+    for (const QJsonValue& value : root.value(QStringLiteral("outbounds")).toArray()) {
+        const QJsonObject outbound = value.toObject();
+        if (outbound.value(QStringLiteral("tag")).toString().startsWith(QStringLiteral("member-"))) {
+            ++memberOutbounds;
+            QCOMPARE(outbound.value(QStringLiteral("type")).toString(), QStringLiteral("trojan"));
+        }
+    }
+    QCOMPARE(memberOutbounds, 20);
+
+    harness.session->stop(true);
+}
+
+// One failure, one event: a spent group target is not a second signal the host has to pair with
+// failed() through state of its own, it is failed()'s own second argument -- and an ordinary
+// failure carries an empty one.
+void ProxySessionTests::aSpentGroupTargetTravelsInItsOneFailedEvent()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+
+    ProxySession::StartRequest request = harness.launchableRequest();
+    request.config.ui().activeLocationGroupId = QStringLiteral("US");
+
+    QSignalSpy failedSpy(harness.session.get(), &ProxySession::failed);
+    harness.session->start(request);
+    QCOMPARE(failedSpy.count(), 1);
+    QCOMPARE(failedSpy.at(0).at(1).toString(), QStringLiteral("US"));
+
+    // An ordinary failure (no active server for a single-node start): no spent target.
+    ProxySession::StartRequest singleNode = harness.launchableRequest();
+    harness.session->start(singleNode);
+    QCOMPARE(failedSpy.count(), 2);
+    QVERIFY(failedSpy.at(1).at(0).toString().contains(QStringLiteral("No active server")));
+    QVERIFY(failedSpy.at(1).at(1).toString().isEmpty());
+}
+
+void ProxySessionTests::groupStartFailsWhenTheGroupHasNoEmbeddableMember()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+
+    ProxySession::StartRequest request = harness.launchableRequest();
+    request.config.ui().activeLocationGroupId = QStringLiteral("US");
+
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
+    harness.session->start(request);
+
+    QCOMPARE(failedSpy.count(), 1);
+    // The target itself is spent, so the failure carries the leave-group-mode cue: the reason
+    // text, and the location id it should spend.
+    QCOMPARE(failedSpy.at(0).at(1).toString(), QStringLiteral("US"));
+    QVERIFY2(failedSpy.at(0).at(0).toString().contains(QStringLiteral("no server this core can embed")),
+        qPrintable(failedSpy.at(0).at(0).toString()));
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
+    QCOMPARE(harness.mainCore.startCount, 0);
+}
+
+// The other "the target cannot run" class: the members exist, but the launch core cannot build
+// an auto-select group for them (every protocol pinned to Xray, which has no group). Same cue
+// as the empty group, from the writer's generation failure rather than the resolver's.
+void ProxySessionTests::groupStartEmitsTargetUnavailableWhenTheCoreCannotBuildTheGroup()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+
+    VmessItem first = harness.launchableServer();
+    VmessItem second = harness.launchableServer();
+    second.indexId = QStringLiteral("server-2");
+    second.address = QStringLiteral("second.example.com");
+    harness.groupServers = {first, second};
+    harness.currentServerIndexId = first.indexId;
+
+    ProxySession::StartRequest request = harness.launchableRequest();
+    request.config.ui().activeLocationGroupId = QStringLiteral("US");
+    // Every protocol pinned to Xray: the writer's generation rejects the whole member set.
+    request.config.policy().coreTypeItems.append(CoreTypeItem{
+        static_cast<int>(ConfigType::VMess),
+        static_cast<int>(CoreType::Xray)});
+
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
+    harness.session->start(request);
+
+    QCOMPARE(failedSpy.count(), 1);
+    QCOMPARE(failedSpy.at(0).at(1).toString(), QStringLiteral("US"));
+    QVERIFY2(failedSpy.at(0).at(0).toString().contains(QStringLiteral("Xray")),
+        qPrintable(failedSpy.at(0).at(0).toString()));
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
+    QCOMPARE(harness.mainCore.startCount, 0);
+}
+
+// The member cap is the session's runtime policy: a 25-server group embeds exactly 20 members
+// (the anchor safe at the front), and the truncation is said out loud so the "20 node(s)"
+// display never looks like the group's real size.
+void ProxySessionTests::groupStartCapsTheAutoSelectGroupAndLogsTheTruncation()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+
+    QList<VmessItem> members;
+    for (int index = 0; index < 25; ++index) {
+        VmessItem member = harness.launchableServer();
+        member.indexId = QStringLiteral("server-%1").arg(index);
+        member.address = QStringLiteral("server-%1.example.com").arg(index);
+        members.append(member);
+    }
+    harness.groupServers = members;
+    harness.currentServerIndexId = members.constFirst().indexId;
+
+    ProxySession::StartRequest request = harness.launchableRequest();
+    request.config.ui().activeLocationGroupId = QStringLiteral("US");
+
+    QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+    harness.session->start(request);
+
+    bool sawCapLine = false;
+    for (const QList<QVariant>& arguments : logSpy) {
+        if (arguments.at(0).toString().contains(QStringLiteral("has 25 server(s); the auto-select group is capped at 20"))) {
+            sawCapLine = true;
+        }
+    }
+    QVERIFY2(sawCapLine, qPrintable(logSpy.isEmpty() ? QStringLiteral("(no log lines)") : logSpy.at(0).at(0).toString()));
+
+    QFile runtimeConfig(harness.tempDir.filePath(QStringLiteral("runtime.json")));
+    QVERIFY(runtimeConfig.open(QIODevice::ReadOnly));
+    const QJsonObject root = QJsonDocument::fromJson(runtimeConfig.readAll()).object();
+    runtimeConfig.close();
+    int memberOutbounds = 0;
+    int groupOutboundCount = 0;
+    const QJsonArray outbounds = root.value(QStringLiteral("outbounds")).toArray();
+    for (const QJsonValue& value : outbounds) {
+        const QJsonObject outbound = value.toObject();
+        const QString tag = outbound.value(QStringLiteral("tag")).toString();
+        if (tag.startsWith(QStringLiteral("member-"))) {
+            ++memberOutbounds;
+        }
+        if (tag == QStringLiteral("proxy")) {
+            groupOutboundCount = outbound.value(QStringLiteral("outbounds")).toArray().size();
+        }
+    }
+    QCOMPARE(memberOutbounds, 20);
+    QCOMPARE(groupOutboundCount, 20);
+
+    harness.session->stop(true);
 }
 
 void ProxySessionTests::startReachesProxyingWhenCoreListensAndLocationResolves()
@@ -687,7 +1279,7 @@ void ProxySessionTests::startReachesProxyingWhenCoreListensAndLocationResolves()
     harness.currentServerIndexId = harness.activeServer->indexId;
 
     QSignalSpy activatedSpy(harness.session.get(), SIGNAL(activated(QString)));
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
 
     harness.session->start(harness.launchableRequest());
 
@@ -736,7 +1328,7 @@ void ProxySessionTests::startFailsWhenTheOutboundNeverAnswers()
     // back to Stopped after the rollback; without this the fake leaves it parked in Stopping.
     harness.mainCore.emitExitOnStop = true;
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
     QSignalSpy activatedSpy(harness.session.get(), SIGNAL(activated(QString)));
 
     harness.session->start(harness.launchableRequest());
@@ -782,11 +1374,23 @@ void ProxySessionTests::gateFailureWithNoLocalConnectivityAppliesTheProxyAnyway(
     // one. Scripted rather than real: the real check walks the public internet.
     harness.directConnectivityAvailable = false;
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
     QSignalSpy activatedSpy(harness.session.get(), SIGNAL(activated(QString)));
     QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+    QSignalSpy checklistSpy(harness.session.get(), SIGNAL(checklistUpdated(QStringList)));
+    // Every UI sync, with the two facts the tray and title qualify on. The sync runs
+    // synchronously inside setServerWarning, so this also pins the publication order: a
+    // sync that can already see the waiver sentence must already see the flag, or the
+    // tray/title publish one snapshot claiming a verified exit.
+    QList<QPair<QString, bool>> syncs;
+    QObject::connect(harness.session.get(), &ProxySession::statusSyncRequested,
+                     harness.session.get(), [&harness, &syncs]() {
+                         syncs.append({harness.session->serverWarning(),
+                                       harness.session->exitUnverified()});
+                     });
 
     ProxySession::StartRequest request = harness.launchableRequest();
+    request.showOverlay = true;
     // A distinctive value, so the assertion below proves the *effective* resolver is logged rather
     // than whatever the defaults happen to be.
     request.config.dns().proxyServerDns = QStringLiteral("9.9.9.9");
@@ -818,6 +1422,35 @@ void ProxySessionTests::gateFailureWithNoLocalConnectivityAppliesTheProxyAnyway(
     QVERIFY2(!findLogLine(lines, QStringLiteral("waived")).isEmpty(),
         qPrintable(lines.join(QStringLiteral("\n"))));
 
+    // The checklist must not claim the check passed either: the waived step carries the
+    // Warning mark, so the overlay cannot be read as "the exit was verified" while
+    // nothing was verified at all.
+    QString connectionItem;
+    for (const QList<QVariant>& emission : checklistSpy) {
+        for (const QString& item : emission.at(0).toStringList()) {
+            if (item.contains(QStringLiteral("Check outbound connection"))) {
+                connectionItem = item;
+            }
+        }
+    }
+    QVERIFY2(connectionItem.startsWith(
+                 coreStartupChecklistMark(CoreStartupCheckpointStatus::Warning)),
+        qPrintable(connectionItem));
+
+    // The tray and title qualify their running text from this flag, so a waived session
+    // must report it -- and every sync that could see the waiver sentence must already
+    // have seen it set, never one sync behind.
+    QVERIFY(harness.session->exitUnverified());
+    bool sawWaiverSync = false;
+    for (const QPair<QString, bool>& sync : syncs) {
+        if (sync.first.contains(QStringLiteral("could not be completed"))) {
+            sawWaiverSync = true;
+            QVERIFY2(sync.second,
+                "a UI sync saw the waiver warning before exitUnverified was armed");
+        }
+    }
+    QVERIFY(sawWaiverSync);
+
     // The one piece of evidence a "it must be DNS" explanation cannot be argued without. Asserted
     // on content rather than on the keys alone: a line that prints the keys with the wrong resolver
     // in them would answer the report with a confident lie.
@@ -829,6 +1462,55 @@ void ProxySessionTests::gateFailureWithNoLocalConnectivityAppliesTheProxyAnyway(
         qPrintable(dns));
     QVERIFY2(dns.contains(QStringLiteral("proxyServerDns=9.9.9.9")), qPrintable(dns));
     QVERIFY2(dns.contains(QStringLiteral("fakeIp=")), qPrintable(dns));
+
+    harness.session->stop(true);
+}
+
+// The other half of the waiver: once this machine can reach the probe hosts directly
+// again, the warning is retracted and the exit-unverified flag the tray/title qualify on
+// must clear with it -- driven by a status sync, not left for some later incidental one.
+void ProxySessionTests::waivedWarningRetractionClearsExitUnverified()
+{
+    ProxySessionHarness harness(QByteArrayLiteral(""), FakeProxyAnswer::DropConnection);
+    QVERIFY(harness.tempDir.isValid());
+    QVERIFY(harness.proxyServer.listen());
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("singbox.exe"));
+    harness.activeServer = harness.launchableServer();
+    harness.currentServerIndexId = harness.activeServer->indexId;
+    harness.mainCore.emitExitOnStop = true;
+    harness.directConnectivityAvailable = false;
+    // The availability probe always answers, so the health watch never raises a warning
+    // of its own; its only job here is the short cadence the direct recheck shares.
+    auto script = std::make_shared<ScriptedAvailability>();
+    harness.session->setAvailabilityCheck(makeScriptedCheck(script), 10);
+
+    QVERIFY(!harness.session->exitUnverified());
+
+    QList<bool> syncFlags;
+    QObject::connect(harness.session.get(), &ProxySession::statusSyncRequested,
+                     harness.session.get(), [&harness, &syncFlags]() {
+                         syncFlags.append(harness.session->exitUnverified());
+                     });
+
+    harness.session->start(harness.launchableRequest());
+    harness.mainCore.triggerStarted(QStringLiteral("core is up"));
+
+    QTRY_COMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+    QTRY_VERIFY_WITH_TIMEOUT(harness.session->exitUnverified(), 5000);
+    QVERIFY(harness.session->serverWarning().contains(QStringLiteral("could not be completed")));
+
+    // The local network comes back. The recheck retracts the warning, the flag clears,
+    // and a sync carries the cleared flag to the tray and title.
+    const int syncsBeforeRecovery = syncFlags.size();
+    harness.directConnectivityAvailable = true;
+    QTRY_VERIFY_WITH_TIMEOUT(!harness.session->exitUnverified(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !harness.session->serverWarning().contains(QStringLiteral("could not be completed")), 5000);
+    QVERIFY2(syncFlags.size() > syncsBeforeRecovery,
+        "retraction must request a status sync, not wait for an incidental one");
+    QVERIFY(!syncFlags.last());
 
     harness.session->stop(true);
 }
@@ -894,7 +1576,7 @@ void ProxySessionTests::skipOutboundCheckAppliesTheProxyWithoutProbing()
     harness.activeServer = harness.launchableServer();
     harness.currentServerIndexId = harness.activeServer->indexId;
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
     QSignalSpy activatedSpy(harness.session.get(), SIGNAL(activated(QString)));
 
     ProxySession::StartRequest request = harness.launchableRequest();
@@ -930,7 +1612,7 @@ void ProxySessionTests::anUnresolvableLocationDoesNotFailTheStartup()
     harness.activeServer = harness.launchableServer();
     harness.currentServerIndexId = harness.activeServer->indexId;
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
     QSignalSpy activatedSpy(harness.session.get(), SIGNAL(activated(QString)));
 
     harness.session->start(harness.launchableRequest());
@@ -1101,7 +1783,7 @@ void ProxySessionTests::tunCleanupResumeDoesNotCancelBackgroundTasksAgain()
 
     harness.tunCleanupResult = OperationResult::ok(QStringLiteral("tun cleanup completed"));
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
 
     ProxySession::StartRequest request;
     request.config = Config{};
@@ -1122,7 +1804,7 @@ void ProxySessionTests::checklistOverlayCanBeRequestedDuringActivation()
     harness.tunCleanupResult = OperationResult::ok(QStringLiteral("tun cleanup completed"));
 
     QSignalSpy checklistSpy(harness.session.get(), SIGNAL(checklistUpdated(QStringList)));
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
 
     ProxySession::StartRequest request;
     request.config = Config{};
@@ -1164,7 +1846,7 @@ void ProxySessionTests::startFailureCanRequestManualVerificationWarning()
     ProxySessionHarness harness;
     QVERIFY(harness.tempDir.isValid());
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
 
     ProxySession::StartRequest request;
     request.config = Config{};
@@ -1370,7 +2052,7 @@ void ProxySessionTests::stopDuringTunCleanupCancelsStartupResume()
     harness.tunCleanupDelayMs = 100;
     harness.tunCleanupResult = OperationResult::ok(QStringLiteral("tun cleanup completed"));
 
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
 
     ProxySession::StartRequest request;
     request.config = Config{};
@@ -1384,6 +2066,45 @@ void ProxySessionTests::stopDuringTunCleanupCancelsStartupResume()
     QCOMPARE(failedSpy.count(), 0);
     QCOMPARE(harness.mainCore.startCount, 0);
     QVERIFY(!harness.session->isActivationInProgress());
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
+}
+
+// A start that arrives while a TUN cleanup is still running is rejected, but
+// the rejection must not strand the session: before this fix the phase stayed
+// at EnvironmentCleanup with nothing ever moving it out, which disabled
+// Start/Stop, the TUN switch, subscription updates and speed tests until the
+// program restarted. The assertions are synchronous, on purpose: the first
+// start resumes once its cleanup finishes (the CleaningThenResume machinery),
+// so a later phase read would describe that start, not the rejected one.
+void ProxySessionTests::startDuringTunCleanupRecoversInsteadOfSticking()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+
+    harness.tunCleanupDelayMs = 500;
+    harness.tunCleanupResult = OperationResult::ok(QStringLiteral("tun cleanup completed"));
+
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
+    QSignalSpy statusSpy(harness.session.get(), &ProxySession::statusSyncRequested);
+
+    ProxySession::StartRequest request;
+    request.config = Config{};
+    request.config.tun().tunModeItem.enableTun = true;
+    harness.session->start(request);
+
+    QTRY_COMPARE(harness.tunCleanupCount.load(), 1);
+    harness.session->start(request);
+
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
+    QVERIFY(!harness.session->isActivationInProgress());
+    QVERIFY(statusSpy.count() > 0);
+    QCOMPARE(failedSpy.count(), 0);
+    QCOMPARE(harness.mainCore.startCount, 0);
+
+    // The first start still resumes once its cleanup finishes, and terminates
+    // cleanly for this bare config -- the fix abandons only the rejected
+    // attempt, it does not cancel the one that was already running.
+    QTRY_COMPARE(failedSpy.count(), 1);
     QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
 }
 
@@ -1640,6 +2361,16 @@ ProxySession::StartRequest crashLoopRequest(const ProxySessionHarness& harness)
 }
 
 // One round: the core starts, answers, and exits unprompted.
+//
+// The round is over before the activation cascade gets to act on "the core is up". triggerStarted
+// launches the readiness probe on a worker; its queued result reaches handleCoreStarted, which
+// answers `!mainCore.isRunning()` by returning -- so the gate and the proxy write behind it never
+// run. The flag is cleared here, right after triggerStarted and before the event loop is pumped,
+// which makes that ordering a fact on every platform instead of a race: on a fast box the whole
+// cascade (readiness, gate, ApplySystemProxy) used to fit inside the 20 ms below, re-arming the
+// ownership flag the crash rounds assert about; on a slow one it did not. Every count in the
+// crash-loop cases below is written against the cascade *not* having run -- the core went away
+// while the session was still waiting for it, which is what a crash during startup looks like.
 void crashOnce(ProxySessionHarness& harness, bool firstRound)
 {
     if (firstRound) {
@@ -1648,6 +2379,7 @@ void crashOnce(ProxySessionHarness& harness, bool firstRound)
         harness.session->startInternalForTest(false, false, false);
     }
     harness.mainCore.triggerStarted(QStringLiteral("core is up"));
+    harness.mainCore.running = false;
     QTest::qWait(20);
     harness.mainCore.triggerExited(false);
 }
@@ -1669,7 +2401,7 @@ void ProxySessionTests::aDeadCoreForgetsOwnershipWithoutClearingTheSnapshot()
     // The spent budget announces itself through `failed` rather than `stopped`: the UI only acts on
     // `stopped` while it is stopping, so the old emit reached nobody. The counter below is the
     // proof the plain-stop branch did not run -- a `stopped` here would be that branch.
-    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString)));
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
 
     for (int round = 1; round <= 5; ++round) {
         harness.mainCore.running = false;
@@ -1907,6 +2639,138 @@ void ProxySessionTests::aSpentRestartBudgetOnTheAuxiliaryCoreForgetsOwnershipOnc
     QVERIFY(!harness.session->isManagedProxyActive());
 }
 
+// When the main core burns its restart budget, the session is over -- but the
+// TUN sidecar it launched is not part of that exit, so without an explicit
+// stop it keeps intercepting traffic for a core that will never come back.
+// The sidecar is modelled as live here (running = true) rather than started
+// through a full Xray+TUN startup: the exit path under test does not consult
+// how the sidecar got there, only that it must be stopped.
+void ProxySessionTests::aSpentMainCoreRestartBudgetStopsTheTunSidecar()
+{
+    ProxySessionHarness harness;
+    harness.auxiliaryCore.running = true;
+    QSignalSpy stoppedSpy(harness.session.get(), &ProxySession::stopped);
+    QSignalSpy failedSpy(harness.session.get(), &ProxySession::failed);
+
+    for (int round = 1; round <= 5; ++round) {
+        harness.session->handleCoreExitedForTest(0, QProcess::CrashExit, false, false);
+    }
+
+    QCOMPARE(harness.auxiliaryCore.stopCount, 0);
+    QCOMPARE(failedSpy.count(), 0);
+
+    harness.session->handleCoreExitedForTest(0, QProcess::CrashExit, false, false);
+
+    QCOMPARE(harness.auxiliaryCore.stopCount, 1);
+    QVERIFY(!harness.auxiliaryCore.lastImmediate);
+    QCOMPARE(failedSpy.count(), 1);
+    QCOMPARE(stoppedSpy.count(), 0);
+}
+
+// The auxiliary core dies while the main core keeps running. Recovery is
+// automatic and auxiliary-only now; what this case pins is the synchronous
+// half -- the warning is up and says a restart is coming, the session stays
+// Proxying, and nothing has failed or stopped. The restart itself is the
+// next case.
+void ProxySessionTests::auxiliaryCrashWarnsThatTunTrafficIsDown()
+{
+    ProxySessionHarness harness;
+    QVERIFY2(driveToProxying(harness), "session did not reach Proxying");
+
+    QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+    QSignalSpy failedSpy(harness.session.get(), &ProxySession::failed);
+    QSignalSpy stoppedSpy(harness.session.get(), &ProxySession::stopped);
+
+    harness.session->handleCoreExitedForTest(0, QProcess::CrashExit, false, true);
+
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+    QVERIFY(harness.mainCore.isRunning());
+    QVERIFY(!harness.session->serverWarning().isEmpty());
+    QVERIFY(harness.session->serverWarning().contains(QStringLiteral("Auxiliary core stopped")));
+    QVERIFY(harness.session->serverWarning().contains(
+        QStringLiteral("Restarting it automatically")));
+    QVERIFY(!findLogLine(logLines(logSpy),
+        QStringLiteral("Auxiliary core crash detected")).isEmpty());
+    QCOMPARE(failedSpy.count(), 0);
+    QCOMPARE(stoppedSpy.count(), 0);
+    QCOMPARE(harness.mainCore.stopCount, 0);
+}
+
+void ProxySessionTests::auxiliaryDeathRestartsOnlyTheSidecarAndClearsWarning()
+{
+    ProxySessionHarness harness;
+    QVERIFY2(driveToProxyingWithAuxiliary(harness), "session did not reach Proxying with a sidecar");
+    const int mainStarts = harness.mainCore.startCount;
+
+    QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+    QSignalSpy failedSpy(harness.session.get(), &ProxySession::failed);
+
+    harness.auxiliaryCore.running = false;
+    harness.session->handleCoreExitedForTest(0, QProcess::CrashExit, false, true);
+
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+    QVERIFY(harness.session->serverWarning().contains(QStringLiteral("Restarting it automatically")));
+
+    // The policy's first backoff is 3 s; the sidecar alone comes back, with
+    // the same launch target, and the main core is never restarted.
+    QTRY_COMPARE_WITH_TIMEOUT(harness.auxiliaryCore.startCount, 2, 8000);
+    QCOMPARE(harness.mainCore.startCount, mainStarts);
+    QVERIFY(harness.auxiliaryCore.isRunning());
+
+    harness.auxiliaryCore.triggerStarted(QStringLiteral("sidecar is up"));
+    QVERIFY(harness.session->serverWarning().isEmpty());
+    QVERIFY(!findLogLine(logLines(logSpy),
+        QStringLiteral("Auxiliary core restarted; TUN traffic is back.")).isEmpty());
+    QCOMPARE(failedSpy.count(), 0);
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+}
+
+void ProxySessionTests::auxiliaryRecoveryBudgetExhaustionEscalates()
+{
+    ProxySessionHarness harness;
+    QVERIFY2(driveToProxyingWithAuxiliary(harness), "session did not reach Proxying with a sidecar");
+
+    QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+    QSignalSpy failedSpy(harness.session.get(), &ProxySession::failed);
+    QSignalSpy recoveryFailedSpy(harness.session.get(), &ProxySession::auxiliaryRecoveryFailed);
+
+    // Six deaths inside the stable-run window spend the budget (five
+    // restarts); each replaces the armed retry, so none fires during the loop.
+    for (int round = 1; round <= 6; ++round) {
+        harness.auxiliaryCore.running = false;
+        harness.session->handleCoreExitedForTest(0, QProcess::CrashExit, false, true);
+    }
+
+    // Escalation, not session failure: the main core still proxies, the
+    // warning is persistent and asks for intervention, and the sidecar was
+    // stopped cleanly.
+    QCOMPARE(recoveryFailedSpy.count(), 1);
+    QCOMPARE(failedSpy.count(), 0);
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+    QVERIFY(harness.mainCore.isRunning());
+    QVERIFY(harness.session->serverWarning().contains(
+        QStringLiteral("could not be restarted automatically")));
+    QVERIFY(harness.auxiliaryCore.stopCount >= 1);
+    QVERIFY(!harness.auxiliaryCore.isRunning());
+}
+
+void ProxySessionTests::stopDuringAuxiliaryRecoveryCancelsRestart()
+{
+    ProxySessionHarness harness;
+    QVERIFY2(driveToProxyingWithAuxiliary(harness), "session did not reach Proxying with a sidecar");
+
+    harness.auxiliaryCore.running = false;
+    harness.session->handleCoreExitedForTest(0, QProcess::CrashExit, false, true);
+    QVERIFY(harness.session->serverWarning().contains(QStringLiteral("Restarting it automatically")));
+
+    harness.session->stop(true);
+
+    // Past the 3 s first backoff: the armed retry must not relaunch the
+    // sidecar behind the user's stop.
+    QTest::qWait(3600);
+    QCOMPARE(harness.auxiliaryCore.startCount, 1);
+}
+
 void ProxySessionTests::theDeadCoreForgetNeverWritesToADestroyedSession()
 {
     auto harness = std::make_unique<ProxySessionHarness>();
@@ -2044,6 +2908,469 @@ void ProxySessionTests::healthWatchStopsWhenTheSessionStops()
     // Stopping clears the warning along with the rest of the server state, so a stopped session
     // never shows a stale "node unavailable".
     QVERIFY(harness.session->serverWarning().isEmpty());
+}
+
+// --- Host ordering: one failure, one fallback ---------------------------------------------------
+//
+// The session plus the two host pieces that answer its failures: the real
+// DefaultServerSwitchCoordinator (where a switch asked for during an activation is queued and
+// replayed) and the host's failure wiring. The fallbacks themselves are counters: the in-group
+// auto-switch counts only when it would act (the real AutoSwitchCoordinator bails out while the
+// proxy is occupied), the leave-group offer counts when its dialog would open.
+namespace {
+
+struct HostHarness final
+{
+    explicit HostHarness()
+    {
+        session.coreInfo.type = CoreType::SingBox;
+        session.coreInfo.program = session.tempDir.filePath(QStringLiteral("sing-box.exe"));
+        session.activeServer = session.launchableServer();
+        session.currentServerIndexId = session.activeServer->indexId;
+        hostConfig = session.launchableRequest().config;
+
+        DefaultServerSwitchCoordinator::Callbacks callbacks;
+        callbacks.currentIndexId = [this]() { return session.currentServerIndexId; };
+        callbacks.isCoreRunning = [this]() { return session.session->isCoreRunning(); };
+        callbacks.isTunEnabled = []() { return false; };
+        callbacks.isActivationInProgress = [this]() { return session.session->isActivationInProgress(); };
+        callbacks.isShuttingDown = []() { return false; };
+        callbacks.setDefaultServer = [this](const QString& indexId) {
+            hostConfig.ui().activeLocationGroupId.clear();
+            session.currentServerIndexId = indexId;
+            if (indexId == QLatin1String("missing")) {
+                // A node that no longer resolves: the replayed start fails synchronously with an
+                // ordinary (not target-spent) failure.
+                session.activeServer.reset();
+            } else {
+                VmessItem server = session.launchableServer();
+                server.indexId = indexId;
+                session.activeServer = server;
+            }
+            return OperationResult::ok(QStringLiteral("default server set"));
+        };
+        callbacks.activeLocationGroupId = [this]() { return hostConfig.ui().activeLocationGroupId; };
+        callbacks.setActiveLocationGroup = [this](const QString& locationId) {
+            hostConfig.ui().activeLocationGroupId = locationId.trimmed();
+            return OperationResult::ok(QStringLiteral("group target set"));
+        };
+        callbacks.restartCoreIfRunning = [this](const QString&, bool) {
+            session.session->restartIfRunning(request());
+        };
+        callbacks.enableSystemProxy = [this](bool) { session.session->start(request()); };
+        callbacks.switchRunningCoreToServer = [this](const QString& indexId, bool enableTun) {
+            session.session->switchServer(indexId, enableTun, false);
+        };
+        switcher = std::make_unique<DefaultServerSwitchCoordinator>(std::move(callbacks));
+        wireHostFailureHandling();
+        QObject::connect(session.session.get(), &ProxySession::activated, session.session.get(), [this]() {
+            switcher->resumePendingActivationSwitch();
+        });
+    }
+
+    ProxySession::StartRequest request() const
+    {
+        ProxySession::StartRequest startRequest = session.launchableRequest();
+        startRequest.config.ui().activeLocationGroupId = hostConfig.ui().activeLocationGroupId;
+        return startRequest;
+    }
+
+    bool proxyOccupied() const
+    {
+        return session.session->isActive() || session.session->isActivationInProgress();
+    }
+
+    void autoSwitchWithinGroup()
+    {
+        if (!proxyOccupied()) {
+            ++autoSwitchCount;
+        }
+    }
+
+    void wireHostFailureHandling();
+
+    int fallbackCount() const
+    {
+        return autoSwitchCount + offerCount;
+    }
+
+    ProxySessionHarness session;
+    Config hostConfig;
+    std::unique_ptr<DefaultServerSwitchCoordinator> switcher;
+    std::unique_ptr<SessionFailureFallbackCoordinator> fallback;
+    int autoSwitchCount = 0;
+    int offerCount = 0;
+    QStringList offeredTargets;
+    QStringList clearedTargets;
+};
+
+} // namespace
+
+// The host's failure wiring, as AppBootstrapMainWindowWiring has it: failed() goes to the one
+// fallback decision, whose callbacks are the switch coordinator's replay, the target spend, the
+// (queued) offer and the auto-switch.
+void HostHarness::wireHostFailureHandling()
+{
+    SessionFailureFallbackCoordinator::Callbacks callbacks;
+    callbacks.replayQueuedSwitch = [this]() { return switcher->resumePendingActivationSwitch(); };
+    callbacks.spendGroupTarget = [this](const QString& locationId) {
+        if (hostConfig.ui().activeLocationGroupId.trimmed().compare(locationId, Qt::CaseInsensitive) == 0) {
+            hostConfig.ui().activeLocationGroupId.clear();
+            clearedTargets.append(locationId);
+        }
+    };
+    callbacks.offerLeaveGroupMode = [this](const QString& locationId, const QString&) {
+        ++offerCount;
+        offeredTargets.append(locationId);
+    };
+    callbacks.proxyOccupied = [this]() { return proxyOccupied(); };
+    callbacks.isShuttingDown = []() { return false; };
+    callbacks.autoSwitchWithinGroup = [this]() { autoSwitchWithinGroup(); };
+    fallback = std::make_unique<SessionFailureFallbackCoordinator>(std::move(callbacks));
+    QObject::connect(session.session.get(), &ProxySession::failed, session.session.get(),
+        [this](const QString& reason, const QString& spentGroupTargetId) {
+            fallback->handleSessionFailure(reason, spentGroupTargetId);
+        });
+}
+
+// A state file written before OTHER stopped being a group still names it as the activation
+// target. OTHER is never a group: whatever the case of the persisted id, the session activates
+// the current node on its own, never an auto-select group over every unlisted country.
+void ProxySessionTests::groupStartOnALegacyOtherTargetActivatesTheCurrentNode()
+{
+    for (const QString& legacyTarget : {QStringLiteral("OTHER"), QStringLiteral("other"), QStringLiteral(" Other ")}) {
+        ProxySessionHarness harness;
+        QVERIFY(harness.tempDir.isValid());
+        harness.coreInfo.type = CoreType::SingBox;
+        harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+        harness.activeServer = harness.launchableServer();
+        harness.currentServerIndexId = harness.activeServer->indexId;
+        VmessItem unlisted = harness.launchableServer();
+        unlisted.indexId = QStringLiteral("fr-1");
+        unlisted.address = QStringLiteral("fr.example.com");
+        harness.groupServers = {*harness.activeServer, unlisted};
+
+        ProxySession::StartRequest request = harness.launchableRequest();
+        request.config.ui().activeLocationGroupId = legacyTarget;
+
+        QSignalSpy failedSpy(harness.session.get(), &ProxySession::failed);
+        harness.session->start(request);
+
+        QVERIFY2(failedSpy.isEmpty(), qPrintable(legacyTarget));
+        QCOMPARE(harness.mainCore.startCount, 1);
+        QVERIFY2(harness.session->currentGroupLocationId().isEmpty(), qPrintable(legacyTarget));
+
+        QFile runtimeConfig(harness.tempDir.filePath(QStringLiteral("runtime.json")));
+        QVERIFY(runtimeConfig.open(QIODevice::ReadOnly));
+        const QJsonObject root = QJsonDocument::fromJson(runtimeConfig.readAll()).object();
+        runtimeConfig.close();
+        for (const QJsonValue& value : root.value(QStringLiteral("outbounds")).toArray()) {
+            QVERIFY2(value.toObject().value(QStringLiteral("type")).toString() != QStringLiteral("urltest"),
+                qPrintable(legacyTarget));
+        }
+        harness.session->stop(true);
+    }
+}
+
+// Direct start of a spent target: the leave-group offer is the one answer.
+void ProxySessionTests::hostSpentTargetOnADirectStartOffersOnlyLeavingGroupMode()
+{
+    HostHarness host;
+    QVERIFY(host.session.tempDir.isValid());
+
+    host.switcher->activateLocationGroup(QStringLiteral("US"));
+    QTest::qWait(100);
+
+    QCOMPARE(host.autoSwitchCount, 0);
+    QCOMPARE(host.offerCount, 1);
+    QCOMPARE(host.offeredTargets, QStringList({QStringLiteral("US")}));
+    QVERIFY(host.hostConfig.ui().activeLocationGroupId.isEmpty());
+}
+
+// The reported ordering: a group switch asked for while another activation runs is queued; the
+// running activation then fails, the host replays the queued switch, and that start fails
+// synchronously because its target is spent. The user's queued choice superseded the first
+// failure, so only the replay's own failure may be answered -- by the leave-group offer, never
+// also by an in-group auto-switch for the failure the replay replaced.
+void ProxySessionTests::hostQueuedGroupSwitchFailingSynchronouslyHasOneFallback()
+{
+    HostHarness host;
+    QVERIFY(host.session.tempDir.isValid());
+
+    host.session.session->start(host.request());
+    QVERIFY(host.session.session->isActivationInProgress());
+    host.switcher->activateLocationGroup(QStringLiteral("US"));
+    QVERIFY2(host.hostConfig.ui().activeLocationGroupId.isEmpty(), "the switch must be queued, not applied");
+
+    host.session.mainCore.triggerStartFailed();
+    QTest::qWait(100);
+
+    QCOMPARE(host.autoSwitchCount, 0);
+    QCOMPARE(host.offerCount, 1);
+    QCOMPARE(host.offeredTargets, QStringList({QStringLiteral("US")}));
+    QVERIFY(host.hostConfig.ui().activeLocationGroupId.isEmpty());
+}
+
+// Same ordering with an ordinary failure: the queued node switch replays and fails synchronously
+// (the node no longer resolves). Its failure gets the in-group auto-switch; the failure it
+// replaced gets nothing.
+void ProxySessionTests::hostQueuedNodeSwitchFailingSynchronouslyHasOneFallback()
+{
+    HostHarness host;
+    QVERIFY(host.session.tempDir.isValid());
+
+    host.session.session->start(host.request());
+    QVERIFY(host.session.session->isActivationInProgress());
+    host.switcher->setDefaultServer(QStringLiteral("missing"));
+    QCOMPARE(host.session.currentServerIndexId, QStringLiteral("server-1"));
+
+    host.session.mainCore.triggerStartFailed();
+    QTest::qWait(100);
+
+    QCOMPARE(host.offerCount, 0);
+    QCOMPARE(host.autoSwitchCount, 1);
+}
+
+// An asynchronous failure of a group session whose target is fine (the core died on the way
+// up): the whole-group fallback is the app-level auto-switch, and no leave-group offer is made.
+void ProxySessionTests::hostAsyncGroupFailureAutoSwitchesOnly()
+{
+    HostHarness host;
+    QVERIFY(host.session.tempDir.isValid());
+    host.session.groupServers = {*host.session.activeServer};
+    host.hostConfig.ui().activeLocationGroupId = QStringLiteral("US");
+
+    host.session.session->start(host.request());
+    QVERIFY(host.session.session->isActivationInProgress());
+    host.session.mainCore.triggerStartFailed();
+    QTest::qWait(100);
+
+    QCOMPARE(host.offerCount, 0);
+    QCOMPARE(host.autoSwitchCount, 1);
+    QCOMPARE(host.hostConfig.ui().activeLocationGroupId, QStringLiteral("US"));
+}
+
+// A running single-node session switched to a spent group restarts the core; the restarted start
+// fails synchronously on the target. One answer: the offer.
+void ProxySessionTests::hostRestartIntoASpentTargetOffersOnlyLeavingGroupMode()
+{
+    HostHarness host;
+    QVERIFY(driveToProxying(host.session));
+    host.session.mainCore.emitExitOnStop = true;
+
+    host.switcher->activateLocationGroup(QStringLiteral("US"));
+    QTRY_COMPARE_WITH_TIMEOUT(host.fallbackCount(), 1, 3000);
+    QTest::qWait(150);
+
+    QCOMPARE(host.autoSwitchCount, 0);
+    QCOMPARE(host.offerCount, 1);
+    QVERIFY(host.hostConfig.ui().activeLocationGroupId.isEmpty());
+}
+
+// The core config check left the start path: the core validates its own config, and the check was
+// a second synchronous core run on the GUI thread per start. With checks enabled a start that
+// goes all the way to Proxying must not have run it once.
+void ProxySessionTests::aNormalStartDoesNotRunTheCoreConfigCheck()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+    QVERIFY(harness.proxyServer.listen());
+    harness.skipCoreChecksValue = false;
+    int checkCount = 0;
+    harness.session->setCoreConfigCheck([&checkCount](const CoreInfo&, const QString&) {
+        ++checkCount;
+        return OperationResult::ok(QStringLiteral("config ok"));
+    });
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+    harness.activeServer = harness.launchableServer();
+    harness.currentServerIndexId = harness.activeServer->indexId;
+
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
+    harness.session->start(harness.launchableRequest());
+    QCOMPARE(harness.mainCore.startCount, 1);
+    harness.mainCore.triggerStarted(QStringLiteral("core is up"));
+
+    QTRY_COMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+    QCOMPARE(failedSpy.count(), 0);
+    QCOMPARE(checkCount, 0);
+
+    harness.session->stop(true);
+}
+
+// The check is still the diagnostic for a core that dies before it is ready: a rejected config
+// fails the startup with the check's own message, and is not fed to the crash-restart loop (the
+// same config would be rejected on every restart).
+void ProxySessionTests::aCoreThatExitsBeforeReadyWithARejectedConfigFailsTheStartup()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+    QVERIFY(harness.proxyServer.listen());
+    harness.skipCoreChecksValue = false;
+    int checkCount = 0;
+    QString checkedConfigPath;
+    harness.session->setCoreConfigCheck(
+        [&checkCount, &checkedConfigPath](const CoreInfo&, const QString& configPath) {
+            ++checkCount;
+            checkedConfigPath = configPath;
+            return OperationResult::fail(QStringLiteral("decode config: unknown field \"bogus\""));
+        });
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+    harness.activeServer = harness.launchableServer();
+    harness.currentServerIndexId = harness.activeServer->indexId;
+
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
+    QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+    harness.session->start(harness.launchableRequest());
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::StartCoreProcess));
+    QCOMPARE(checkCount, 0);
+
+    // The core rejects its config and exits on its own, before it ever reported started.
+    harness.mainCore.running = false;
+    harness.mainCore.triggerExited(false);
+
+    QCOMPARE(checkCount, 1);
+    QCOMPARE(checkedConfigPath, harness.tempDir.filePath(QStringLiteral("runtime.json")));
+    QCOMPARE(failedSpy.count(), 1);
+    QVERIFY(failedSpy.at(0).at(0).toString().contains(QStringLiteral("bogus")));
+    QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Stopped));
+    // No crash restart was scheduled for it.
+    QVERIFY2(findLogLine(logLines(logSpy), QStringLiteral("Restarting")).isEmpty(),
+        qPrintable(logLines(logSpy).join(QStringLiteral("\n"))));
+    QCOMPARE(harness.mainCore.startCount, 1);
+}
+
+// A config the check accepts says the exit was something else, so it is handled exactly as before
+// the diagnostic existed: the crash-restart policy takes it.
+void ProxySessionTests::aCoreThatExitsBeforeReadyWithAValidConfigIsRestartedAsBefore()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+    QVERIFY(harness.proxyServer.listen());
+    harness.skipCoreChecksValue = false;
+    int checkCount = 0;
+    harness.session->setCoreConfigCheck([&checkCount](const CoreInfo&, const QString&) {
+        ++checkCount;
+        return OperationResult::ok(QStringLiteral("config ok"));
+    });
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+    harness.activeServer = harness.launchableServer();
+    harness.currentServerIndexId = harness.activeServer->indexId;
+
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
+    QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+    harness.session->start(harness.launchableRequest());
+
+    harness.mainCore.running = false;
+    harness.mainCore.triggerExited(false);
+
+    QCOMPARE(checkCount, 1);
+    QCOMPARE(failedSpy.count(), 0);
+    QVERIFY2(!findLogLine(logLines(logSpy), QStringLiteral("Restarting")).isEmpty(),
+        qPrintable(logLines(logSpy).join(QStringLiteral("\n"))));
+
+    harness.session->stop(true);
+}
+
+// Once the session is up the core has carried traffic on that config; a later exit is a crash,
+// not a config problem, and must not pay for a check run.
+void ProxySessionTests::anExitAfterTheSessionIsUpDoesNotRunTheConfigCheck()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+    QVERIFY(harness.proxyServer.listen());
+    harness.skipCoreChecksValue = false;
+    int checkCount = 0;
+    harness.session->setCoreConfigCheck([&checkCount](const CoreInfo&, const QString&) {
+        ++checkCount;
+        return OperationResult::fail(QStringLiteral("must not be consulted"));
+    });
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+    harness.activeServer = harness.launchableServer();
+    harness.currentServerIndexId = harness.activeServer->indexId;
+
+    harness.session->start(harness.launchableRequest());
+    harness.mainCore.triggerStarted(QStringLiteral("core is up"));
+    QTRY_COMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+
+    harness.mainCore.running = false;
+    harness.mainCore.triggerExited(false, QProcess::CrashExit);
+    QCOMPARE(checkCount, 0);
+
+    harness.session->stop(true);
+}
+
+// One `activation-timing` line per activation, carrying the activation id and the cumulative time
+// each stage was reached, ending at proxying.
+void ProxySessionTests::theActivationTimingLineReachesTheLog()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+    QVERIFY(harness.proxyServer.listen());
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+    harness.activeServer = harness.launchableServer();
+    harness.currentServerIndexId = harness.activeServer->indexId;
+
+    QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+    harness.session->start(harness.launchableRequest());
+    harness.mainCore.triggerStarted(QStringLiteral("core is up"));
+    QTRY_COMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+
+    const QStringList lines = logLines(logSpy);
+    QStringList timingLines;
+    for (const QString& line : lines) {
+        if (line.startsWith(QStringLiteral("activation-timing"))) {
+            timingLines << line;
+        }
+    }
+    QCOMPARE(timingLines.size(), 1);
+    const QString timing = timingLines.constFirst();
+    QVERIFY2(timing.contains(QStringLiteral("id=") + harness.session->activationId()), qPrintable(timing));
+    for (const char* stage : {"environment-cleanup=+", "write-core-config=+", "start-core-process=+",
+             "core-process-started=+", "core-listening=+", "apply-system-proxy=+", "proxying=+", "total="}) {
+        QVERIFY2(timing.contains(QLatin1String(stage)), qPrintable(timing));
+    }
+
+    // A stop after Proxying is not part of the activation and writes no second line.
+    harness.session->stop(true);
+    int after = 0;
+    for (const QString& line : logLines(logSpy)) {
+        after += line.startsWith(QStringLiteral("activation-timing")) ? 1 : 0;
+    }
+    QCOMPARE(after, 1);
+}
+
+void ProxySessionTests::checklistClearGiveUpsReachTheLogOnce()
+{
+    // A checklist left up by a superseded timer or a departed session used to
+    // be silent, which is what made a finished start read as a hung one. Each
+    // abandoned clear now names itself exactly once.
+    QStringList diagnostics;
+    CoreStartupChecklist checklist(this, [](const QStringList&) {}, []() {});
+    checklist.setDiagnosticCallback([&diagnostics](const QString& message) {
+        diagnostics.append(message);
+    });
+    checklist.prepare(false, true);
+
+    // Superseded: the first timer's generation is stale when it fires.
+    checklist.clearAfterStableRun(0, []() { return true; });
+    checklist.clearAfterStableRun(0, []() { return false; });
+    QTRY_COMPARE(diagnostics.size(), 2);
+    QVERIFY(diagnostics.at(0).contains(QStringLiteral("newer activation superseded")));
+    QVERIFY(diagnostics.at(1).contains(QStringLiteral("no longer proxying")));
+
+    // The timers have fired; nothing repeats.
+    QTest::qWait(20);
+    QCOMPARE(diagnostics.size(), 2);
 }
 
 QTEST_MAIN(ProxySessionTests)
