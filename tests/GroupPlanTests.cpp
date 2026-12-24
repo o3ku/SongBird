@@ -326,7 +326,7 @@ void GroupPlanTests::xrayGroupRendersBalancerObservatoryAndBalancerTagRules()
     const QJsonObject routing = root.value(QStringLiteral("routing")).toObject();
     const QJsonArray balancers = routing.value(QStringLiteral("balancers")).toArray();
     QCOMPARE(balancers.size(), 1);
-    const QJsonObject balancer = balancers.constFirst().toObject();
+    const QJsonObject balancer = balancers.at(0).toObject();
     QCOMPARE(balancer.value(QStringLiteral("tag")).toString(), QStringLiteral("proxy"));
     QCOMPARE(stringValues(balancer.value(QStringLiteral("selector")).toArray()),
         QStringList({QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c")}));
