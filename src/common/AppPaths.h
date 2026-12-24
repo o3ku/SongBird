@@ -51,8 +51,9 @@ inline QString appDataDirectory()
 // record live here so they stay out of the roaming profile sync on
 // Windows (AppData/Local/SongBird, one level). AppLocalDataLocation
 // composes <organization>/<application> like AppDataLocation does, which
-// with both names "SongBird" doubles the level again, so the parent of
-// that path is the single-level directory. On Linux/macOS the local and
+// with both names "SongBird" doubles the level again, so the composed
+// levels are stripped back to the platform local root and one literal
+// "SongBird" is appended. On Linux/macOS the local and
 // generic locations coincide, so this resolves to the same directory as
 // appDataDirectory() there. Falls back to appDataDirectory() when the
 // platform cannot name a local directory, rather than disabling logging.
@@ -69,15 +70,25 @@ inline QString localDataDirectory()
     // "SongBird" -- deriving it from the application name instead put test
     // binaries (organization "SongBird", application "SongBirdTests") under
     // <local>/SongBird/SongBirdTests/SongBird.
-    QDir directory(base);
+    //
+    // The levels are stripped lexically, never with QDir::cdUp(): cdUp()
+    // only succeeds when the directory already exists on disk, so on a
+    // fresh machine (or a CI runner) where <local>/<organization>/
+    // <application> has never been created it failed and the fallback
+    // appended "SongBird" below the un-stripped path -- exactly the doubled
+    // layout this function exists to avoid, and only until something
+    // created the directory and the answer changed under the caller.
+    QString localRoot = QDir::cleanPath(base);
     const int levelsToLocalRoot =
         QCoreApplication::organizationName().trimmed().isEmpty() ? 1 : 2;
     for (int level = 0; level < levelsToLocalRoot; ++level) {
-        if (!directory.cdUp()) {
+        const int separator = localRoot.lastIndexOf(QLatin1Char('/'));
+        if (separator <= 0) {
             return QDir(base).filePath(QStringLiteral("SongBird"));
         }
+        localRoot.truncate(separator);
     }
-    return directory.filePath(QStringLiteral("SongBird"));
+    return QDir(localRoot).filePath(QStringLiteral("SongBird"));
 }
 
 // Regenerable runtime state: generated core configurations (which carry node

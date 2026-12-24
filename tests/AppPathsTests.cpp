@@ -23,10 +23,14 @@ void AppPathsTests::localDataDirectoryUsesLocalNotRoamingAppData()
 {
     // AppLocalDataLocation is %LOCALAPPDATA% on Windows: explicitly non-roaming, which is the
     // point -- AppDataLocation (%APPDATA%) roams with the user profile and would defeat the fix.
-    // It also composes <organization>/<application>, which with both names "SongBird" doubles
-    // the level (Local/SongBird/SongBird); localDataDirectory() is the single level: the
-    // parent of that doubled path, or <local base>/SongBird when the base does not already
-    // end in SongBird.
+    // It also composes <organization>/<application> (or just <application> with no
+    // organization name, as in this test binary), which with both names "SongBird" doubles
+    // the level (Local/SongBird/SongBird). localDataDirectory() is the single level: the
+    // platform local root -- AppLocalDataLocation with the composed levels stripped -- plus
+    // a literal "SongBird". It deliberately does not preserve this process's application
+    // level: production must land in Local/SongBird, and a test binary resolving to
+    // Local/<test binary>/SongBird would pin a layout the app never uses. This case only
+    // computes the path; it writes nothing there.
     const QString localBase =
         QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation).trimmed();
     if (localBase.isEmpty()) {
@@ -34,19 +38,26 @@ void AppPathsTests::localDataDirectoryUsesLocalNotRoamingAppData()
         QCOMPARE(AppPaths::localDataDirectory(), AppPaths::appDataDirectory());
         return;
     }
-    QDir expectedDirectory(localBase);
-    if (expectedDirectory.dirName() == QStringLiteral("SongBird")) {
-        QVERIFY(expectedDirectory.cdUp());
-    } else {
-        expectedDirectory = QDir(expectedDirectory.filePath(QStringLiteral("SongBird")));
+    // Strip lexically, mirroring the contract: QDir::cdUp() would fail on a
+    // machine where the composed directory has never been created.
+    QString expectedRoot = QDir::cleanPath(localBase);
+    const int composedLevels =
+        QCoreApplication::organizationName().trimmed().isEmpty() ? 1 : 2;
+    for (int level = 0; level < composedLevels; ++level) {
+        const int separator = expectedRoot.lastIndexOf(QLatin1Char('/'));
+        QVERIFY(separator > 0);
+        expectedRoot.truncate(separator);
     }
-    QCOMPARE(AppPaths::localDataDirectory(), expectedDirectory.absolutePath());
+    QCOMPARE(AppPaths::localDataDirectory(),
+             QDir(expectedRoot).filePath(QStringLiteral("SongBird")));
     const QString cleaned = QDir::cleanPath(AppPaths::localDataDirectory());
     QVERIFY2(cleaned.endsWith(QStringLiteral("SongBird")), qPrintable(cleaned));
     QVERIFY2(!cleaned.contains(QStringLiteral("SongBird/SongBird")), qPrintable(cleaned));
 #ifdef Q_OS_WIN
     // The Local-vs-Roaming distinction only exists on Windows: on Linux and macOS Qt maps both
     // locations to the same directory, so this inequality cannot be asserted there.
+    QVERIFY2(cleaned.contains(QStringLiteral("AppData/Local/SongBird")), qPrintable(cleaned));
+    QVERIFY2(!cleaned.contains(QStringLiteral("AppData/Roaming")), qPrintable(cleaned));
     QVERIFY(AppPaths::localDataDirectory()
             != QStandardPaths::writableLocation(QStandardPaths::AppDataLocation).trimmed());
 #endif

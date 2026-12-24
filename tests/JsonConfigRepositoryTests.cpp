@@ -18,6 +18,7 @@
 #include "common/CorePidFile.h"
 #include "common/GeneratedRuntimeConfigCleanup.h"
 #include "persistence/JsonConfigRepository.h"
+#include "platform/null/NullSecretStore.h"
 #include "domain/models/RoutingProfiles.h"
 #include "services/SubscriptionService.h"
 #include "services/SubscriptionUpdateService.h"
@@ -2000,10 +2001,23 @@ void JsonConfigRepositoryTests::legacySplitKeepsLegacyCopyWhenRuntimeWriteFails(
     legacyRoot.insert(QStringLiteral("systemProxySnapshot"), legacySnapshot);
     QVERIFY(writeJsonFile(makeStatePath(tempDir), legacyRoot));
 
-    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
+    // NullSecretStore on purpose: the canonical root carries plaintext
+    // credentials, and with a real platform store (Windows DPAPI, macOS
+    // Keychain) load() would immediately re-save to migrate them -- a save
+    // that also performs the state split, writing the runtime file and
+    // rewriting the beside-config document before this case can block
+    // anything. That made the mkpath below fail on Windows/macOS CI (the
+    // runtime path already existed as a file) while Linux, whose factory
+    // already returns the null store, passed. With no store there is no
+    // migration save, so the explicit save below is the first split
+    // attempt on every platform.
+    JsonConfigRepository repository(configPath, std::make_unique<NullSecretStore>(),
+                                    makeRuntimeStateDirectory(tempDir));
     const Config config = repository.load();
     QCOMPARE(config.collection().servers[0].testResult, QStringLiteral("999 ms"));
     QVERIFY(config.systemProxySnapshot().valid);
+    // The split has not happened yet: no runtime file, legacy copy intact.
+    QVERIFY(!QFileInfo::exists(repository.runtimeStateConfigPath()));
 
     // Block the runtime state file so the split cannot commit it. The
     // user document must then be held back: committing it would drop
