@@ -160,7 +160,7 @@ void CoreControlApiClient::clearSelection()
 QNetworkReply* CoreControlApiClient::sendGet(
     const QString& path, const QString& secretOverride)
 {
-    QString base = endpoint_.baseUrl.toString(QUrl::RemoveTrailingSlash);
+    QString base = endpoint_.baseUrl.toString(QUrl::StripTrailingSlash);
     while (base.endsWith(QLatin1Char('/'))) {
         base.chop(1);
     }
