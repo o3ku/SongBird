@@ -1,5 +1,7 @@
 #include "common/SystemProxySnapshot.h"
 
+#include <QStringList>
+
 // The registry holds either a bare "host:port" or the per-scheme form
 // "http=host:port;https=host:port;ftp=host:port". Each entry is compared
 // exactly: a substring test would call 127.0.0.1:10808 self-referential
