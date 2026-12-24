@@ -139,7 +139,7 @@ void AppUpdateCheckCoordinatorTests::manualCheckDownloadsWhenUserAccepts()
             result->assetDownloadUrl = QUrl(QStringLiteral("https://example.test/SongBird.exe"));
             return OperationResult::ok(QStringLiteral("SongBird v1.1.0 is available."));
         },
-        [&downloadedName, &downloadedDirectory](const AppUpdateCheckResult& checkResult, const QString& targetDirectory, QString* savedPath) {
+        [&downloadedName, &downloadedDirectory](const AppUpdateCheckResult& checkResult, const QString& targetDirectory, QString* savedPath, const QString&, qint64) {
             downloadedName = checkResult.downloadFileName;
             downloadedDirectory = targetDirectory;
             *savedPath = QStringLiteral("C:/SongBird/updates/SongBird.new.exe");
@@ -181,7 +181,7 @@ void AppUpdateCheckCoordinatorTests::downloadClaimsAndFinishesAppUpdateTask()
         []() { return false; },
         {},
         {},
-        [&backgroundTasks, &activeKindsDuringDownload](const AppUpdateCheckResult&, const QString&, QString* savedPath) {
+        [&backgroundTasks, &activeKindsDuringDownload](const AppUpdateCheckResult&, const QString&, QString* savedPath, const QString&, qint64) {
             activeKindsDuringDownload.append(backgroundTasks.active());
             *savedPath = QStringLiteral("C:/SongBird/updates/SongBird.zip");
             return OperationResult::ok(QStringLiteral("SongBird update downloaded."));
@@ -221,7 +221,7 @@ void AppUpdateCheckCoordinatorTests::dmgDownloadOpensPackageInsteadOfReportingOn
         []() { return false; },
         {},
         {},
-        [](const AppUpdateCheckResult&, const QString&, QString* savedPath) {
+        [](const AppUpdateCheckResult&, const QString&, QString* savedPath, const QString&, qint64) {
             *savedPath = QStringLiteral("C:/SongBird/updates/SongBird.dmg");
             return OperationResult::ok(QStringLiteral("SongBird update downloaded."));
         },
