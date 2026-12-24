@@ -38,6 +38,16 @@ inline QString resolveRequestedConfigPath(const QStringList& arguments)
             continue;
         }
 
+        // A Windows drive-letter path is absolute even when this build runs
+        // elsewhere (a relaunch argument composed on Windows, or a test):
+        // QFileInfo on POSIX would treat "D:/cfg/custom.json" as relative
+        // and glue the working directory in front of it.
+        if (requested.size() >= 3 && requested.at(1) == QLatin1Char(':')
+            && (requested.at(2) == QLatin1Char('/') || requested.at(2) == QLatin1Char('\\'))
+            && requested.at(0).isLetter()) {
+            return requested;
+        }
+
         // Absolutise now, while the working directory is still the one the
         // user launched from. A relative path kept as-is would re-resolve
         // against whatever the working directory happens to be at each later

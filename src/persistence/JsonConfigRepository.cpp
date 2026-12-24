@@ -144,7 +144,9 @@ Config JsonConfigRepository::load()
     schemaTooNew_ = false;
     loadedSchemaVersion_ = -1;
     preservedCorruptPrimaryPath_.clear();
-    hasBaseDocuments_ = false;
+    hasBasePrimaryDocument_ = false;
+    hasBaseStateDocument_ = false;
+    hasBaseRuntimeStateDocument_ = false;
     Config config = loadPrimaryConfig();
     if (!lastLoadError_.isEmpty()) {
         // The primary file is unreadable or unparseable: try the backups newest-first
@@ -191,7 +193,9 @@ Config JsonConfigRepository::load()
     // Bases are in place before the migration save below, so that save
     // merges against the document just loaded instead of overwriting
     // blindly.
-    hasBaseDocuments_ = true;
+    hasBasePrimaryDocument_ = true;
+    hasBaseStateDocument_ = true;
+    hasBaseRuntimeStateDocument_ = true;
 
     // Migration: legacy plaintext credentials found while a store is available
     // are re-saved protected. A failed re-save is not a failed load -- the
@@ -327,6 +331,7 @@ void JsonConfigRepository::saveStateDocuments(const Config& config, QStringList*
                ? JsonFile::WriteResult{true, JsonFile::WriteFailureStage::None}
                : JsonFile::WriteResult{false, JsonFile::WriteFailureStage::Open})
         : saveStateDocument(runtimePath, runtimeStateRoot, &baseRuntimeStateDocument_,
+                            &hasBaseRuntimeStateDocument_,
                             &lastRuntimeStateBytes_, &lastRuntimeStateStamp_);
 
     QJsonObject userStateRoot;
@@ -336,6 +341,7 @@ void JsonConfigRepository::saveStateDocuments(const Config& config, QStringList*
     const JsonFile::WriteResult stateResult = holdUserStateForLegacyRuntime
         ? JsonFile::WriteResult{true, JsonFile::WriteFailureStage::None}
         : saveStateDocument(stateConfigPath(), userStateRoot, &baseStateDocument_,
+                            &hasBaseStateDocument_,
                             &lastUserStateBytes_, &lastUserStateStamp_);
 
     if (!stateResult.ok) {
@@ -652,7 +658,7 @@ JsonFile::WriteResult JsonConfigRepository::savePrimaryConfig(const Config& conf
         && stampOf(configPath_) == lastPrimaryStamp_) {
         // The caller's document is still the merge base for the next save.
         basePrimaryDocument_ = plaintextRoot;
-        hasBaseDocuments_ = true;
+        hasBasePrimaryDocument_ = true;
         return {true, JsonFile::WriteFailureStage::None};
     }
 
@@ -676,7 +682,7 @@ JsonFile::WriteResult JsonConfigRepository::savePrimaryConfig(const Config& conf
         const SecretFieldCodec::LoadReport diskReport =
             SecretFieldCodec::decodeSecrets(onDisk, secretStore_.get());
         if (!diskReport.secretDecryptFailed) {
-            if (hasBaseDocuments_ && onDisk != basePrimaryDocument_) {
+            if (hasBasePrimaryDocument_ && onDisk != basePrimaryDocument_) {
                 merged = JsonThreeWayMerge::mergeDocument(
                     basePrimaryDocument_, plaintextRoot, onDisk);
             }
@@ -710,7 +716,7 @@ JsonFile::WriteResult JsonConfigRepository::savePrimaryConfig(const Config& conf
 
     if (diskIsCurrent) {
         basePrimaryDocument_ = plaintextRoot;
-        hasBaseDocuments_ = true;
+        hasBasePrimaryDocument_ = true;
         // A value that stayed plaintext (no store, or protect failed) is
         // retried by the next save, which the skip above would otherwise
         // prevent.
@@ -734,7 +740,7 @@ JsonFile::WriteResult JsonConfigRepository::savePrimaryConfig(const Config& conf
         // caller's next root still carried its stale values and, against
         // a base equal to the disk copy, they read as a deliberate revert.
         basePrimaryDocument_ = plaintextRoot;
-        hasBaseDocuments_ = true;
+        hasBasePrimaryDocument_ = true;
     }
     if (result.ok && !secretReport.secretProtectFailed && !secretReport.storeUnavailable) {
         rememberPrimary(plaintextRoot);
@@ -772,6 +778,7 @@ JsonFile::WriteResult JsonConfigRepository::saveStateDocument(
     const QString& path,
     const QJsonObject& root,
     QJsonObject* baseDocument,
+    bool* hasBaseDocument,
     QByteArray* lastBytes,
     FileStamp* lastStamp)
 {
@@ -782,7 +789,7 @@ JsonFile::WriteResult JsonConfigRepository::saveStateDocument(
 
     QJsonObject merged = root;
     QJsonObject onDisk;
-    if (hasBaseDocuments_ && readDocumentOnDisk(path, &onDisk)
+    if (*hasBaseDocument && readDocumentOnDisk(path, &onDisk)
         && onDisk != *baseDocument) {
         merged = JsonThreeWayMerge::mergeDocument(*baseDocument, root, onDisk);
     }
@@ -794,6 +801,7 @@ JsonFile::WriteResult JsonConfigRepository::saveStateDocument(
         : QJsonDocument(merged).toJson(QJsonDocument::Compact);
     if (!bytes.isEmpty() && bytes == *lastBytes && stampOf(path) == *lastStamp) {
         *baseDocument = root;
+        *hasBaseDocument = true;
         return {true, JsonFile::WriteFailureStage::None};
     }
     lastBytes->clear();
@@ -834,6 +842,7 @@ JsonFile::WriteResult JsonConfigRepository::saveStateDocument(
         // everything this caller left untouched, and only the caller's
         // own root lets the next merge tell that apart from an addition.
         *baseDocument = root;
+        *hasBaseDocument = true;
         return {true, JsonFile::WriteFailureStage::None};
     }
 
@@ -841,6 +850,7 @@ JsonFile::WriteResult JsonConfigRepository::saveStateDocument(
     if (result.ok) {
         // The caller's document, not the merged one: see savePrimaryConfig.
         *baseDocument = root;
+        *hasBaseDocument = true;
         *lastBytes = bytes;
         *lastStamp = stampOf(path);
     }

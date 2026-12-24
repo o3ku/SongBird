@@ -1763,6 +1763,7 @@ void JsonConfigRepositoryTests::saveReportsRuntimeStateWriteFailure()
     JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
 
     // Block only the runtime state file with a directory of the same name.
+    QFile::remove(repository.runtimeStateConfigPath());
     QVERIFY(QDir().mkpath(repository.runtimeStateConfigPath()));
 
     Config config;

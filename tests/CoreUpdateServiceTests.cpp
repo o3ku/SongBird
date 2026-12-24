@@ -572,7 +572,7 @@ void CoreUpdateServiceTests::updateRefusesPackageOnChecksumMismatch()
         options);
 
     QVERIFY(!result.success);
-    QVERIFY(result.message.contains(QStringLiteral("checksum mismatch")));
+    QVERIFY(result.message.contains(QStringLiteral("SHA-256")));
     QVERIFY(!installAttempted);
 }
 
@@ -620,7 +620,7 @@ void CoreUpdateServiceTests::updateRefusesPackageOnMirrorMismatch()
         options);
 
     QVERIFY(!result.success);
-    QVERIFY(result.message.contains(QStringLiteral("checksum mismatch")));
+    QVERIFY(result.message.contains(QStringLiteral("SHA-256")));
     QVERIFY(!installAttempted);
 }
 

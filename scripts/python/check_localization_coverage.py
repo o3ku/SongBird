@@ -35,6 +35,7 @@ from guardlib.common import fail, fail_with_violations, read_text, walk_files  #
 # Keys are the literal contents exactly as they appear between the quotes in C++.
 ALLOWLIST = {
     "%1 %2": "pure join template; both arguments are localized at the call site",
+    " \\u00b7 ": "status-bar separator punctuation; no translatable prose",
     "tun-compat | %1": "machine-readable log tag; the argument carries the text",
     "core | %1": "machine-readable log tag; the argument carries the text",
     "tun | %1": "machine-readable log tag; the argument carries the text",

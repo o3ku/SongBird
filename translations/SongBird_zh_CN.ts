@@ -1106,6 +1106,10 @@ Open the package now? It will mount in Finder — drag SongBird to Applications 
 <context>
     <name>AppUpdateService</name>
     <message>
+        <source>Downloaded package failed SHA-256 verification (checksum mismatch or size mismatch) and was discarded.</source>
+        <translation>下载的软件包未通过 SHA-256 校验（校验和或大小不匹配），已丢弃。</translation>
+    </message>
+    <message>
         <source>Download exceeded the %1 MB size limit and was aborted.</source>
         <translation>下载超过 %1 MB 大小上限，已中止。</translation>
     </message>
@@ -1482,6 +1486,46 @@ Open the package now? It will mount in Finder — drag SongBird to Applications 
 </context>
 <context>
     <name>CoreSettingsPageWidget</name>
+    <message>
+        <source>(empty - core default)</source>
+        <translation>（留空 = 核心默认）</translation>
+    </message>
+    <message>
+        <source>(empty - no multiplexing)</source>
+        <translation>（留空 = 不使用多路复用）</translation>
+    </message>
+    <message>
+        <source>Comma-separated IPs, CIDR or geoip: entries; empty = no expectation</source>
+        <translation>以逗号分隔的 IP、CIDR 或 geoip: 条目；留空 = 不做预期</translation>
+    </message>
+    <message>
+        <source>Direct Expected IPs entry "%1" is not valid. Use comma-separated IP addresses, CIDR ranges such as 1.2.3.0/24, or geoip: entries such as geoip:private - or leave it empty.</source>
+        <translation>直连预期 IP 条目“%1”无效。请使用逗号分隔的 IP 地址、CIDR 范围（如 1.2.3.0/24）或 geoip: 条目（如 geoip:private），或留空。</translation>
+    </message>
+    <message>
+        <source>Install and update start immediately and are not undone by Cancel. The other options on this page are saved when you click OK.</source>
+        <translation>安装和更新会立即开始，点“取消”不会撤销。本页其他选项在点击“确定”时保存。</translation>
+    </message>
+    <message>
+        <source>Leave empty to use the direct DNS</source>
+        <translation>留空则使用直连 DNS</translation>
+    </message>
+    <message>
+        <source>Proxy Server DNS is not a valid DNS address. Use an IP/hostname, optionally with a port, or a URL such as https://1.1.1.1/dns-query - or leave it empty to use the direct DNS.</source>
+        <translation>代理服务器 DNS 不是有效的 DNS 地址。请使用 IP/主机名（可带端口），或 https://1.1.1.1/dns-query 这样的 URL；留空则使用直连 DNS。</translation>
+    </message>
+    <message>
+        <source>Requires FakeIP on the DNS page.</source>
+        <translation>需要在 DNS 页启用 FakeIP。</translation>
+    </message>
+    <message>
+        <source>Requires TUN mode on the TUN page.</source>
+        <translation>需要在 TUN 页启用 TUN 模式。</translation>
+    </message>
+    <message>
+        <source>Which core handles each protocol. Saved when you click OK.</source>
+        <translation>每种协议由哪个核心处理。点击“确定”时保存。</translation>
+    </message>
     <message>
         <source>Block binding query</source>
         <translation>阻止绑定查询</translation>
@@ -1959,6 +2003,42 @@ The running core will be stopped before installation if needed.</source>
 </context>
 <context>
     <name>DnsSettingsPageWidget</name>
+    <message>
+        <source>%1 is not a valid DNS address. Use an IP/hostname, optionally with a port, or a URL such as https://1.1.1.1/dns-query or tls://1.1.1.1. Several addresses may be separated by commas.</source>
+        <translation>%1 不是有效的 DNS 地址。请使用 IP/主机名（可带端口），或 https://1.1.1.1/dns-query、tls://1.1.1.1 这样的 URL。多个地址以逗号分隔。</translation>
+    </message>
+    <message>
+        <source>(empty - let the core decide)</source>
+        <translation>（留空 = 由核心决定）</translation>
+    </message>
+    <message>
+        <source>Address Family</source>
+        <translation>地址族</translation>
+    </message>
+    <message>
+        <source>DNS Servers</source>
+        <translation>DNS 服务器</translation>
+    </message>
+    <message>
+        <source>Domain strategy for direct connections</source>
+        <translation>直连的域名策略</translation>
+    </message>
+    <message>
+        <source>Domain strategy for proxied connections</source>
+        <translation>代理连接的域名策略</translation>
+    </message>
+    <message>
+        <source>FakeIP answers with placeholder addresses and resolves the real address at the proxy, so routing can still see the domain name.</source>
+        <translation>FakeIP 以占位地址应答，在代理处解析真实地址，这样路由仍能看到域名。</translation>
+    </message>
+    <message>
+        <source>Hosts and FakeIP</source>
+        <translation>Hosts 与 FakeIP</translation>
+    </message>
+    <message>
+        <source>Leave a field empty to use the built-in default for that role.</source>
+        <translation>字段留空则使用该角色的内置默认值。</translation>
+    </message>
 <message>
         <source>Add common hosts (google, github, etc.)</source>
         <translation>添加常用 hosts（google、github 等）</translation>
@@ -2022,6 +2102,62 @@ The running core will be stopped before installation if needed.</source>
         </context>
 <context>
     <name>GeneralSettingsPageWidget</name>
+    <message>
+        <source>(empty - use each node's own fingerprint)</source>
+        <translation>（留空 = 使用各节点自己的指纹）</translation>
+    </message>
+    <message>
+        <source>Advanced</source>
+        <translation>高级</translation>
+    </message>
+    <message>
+        <source>Basic</source>
+        <translation>基本</translation>
+    </message>
+    <message>
+        <source>Browser TLS fingerprint presented by default when a node does not specify one.</source>
+        <translation>节点未指定时默认呈现的浏览器 TLS 指纹。</translation>
+    </message>
+    <message>
+        <source>Leave empty to use the built-in default</source>
+        <translation>留空则使用内置默认值</translation>
+    </message>
+    <message>
+        <source>New terminals, and programs they start, will route through the proxy while it is running. Terminals that are already open are unaffected, and your previous values are restored when the proxy stops.</source>
+        <translation>代理运行期间，新开的终端及其启动的程序将经代理联网。已打开的终端不受影响；代理停止时恢复你原来的值。</translation>
+    </message>
+    <message>
+        <source>Other devices on your local network can then use this proxy. Only enable it on networks you trust: anyone who can reach the local port can send traffic through your node.</source>
+        <translation>局域网内的其他设备随后可使用此代理。只在你信任的网络上启用：任何能连到本地端口的人都能经你的节点发送流量。</translation>
+    </message>
+    <message>
+        <source>Requires traffic sniffing above.</source>
+        <translation>需要启用上面的流量嗅探。</translation>
+    </message>
+    <message>
+        <source>Skips certificate verification for nodes that do not specify it. A network attacker could then impersonate the server (man-in-the-middle) and read or alter the traffic.</source>
+        <translation>对未指定该项的节点跳过证书验证。网络攻击者可能冒充服务器（中间人攻击），读取或篡改流量。</translation>
+    </message>
+    <message>
+        <source>Speed test URL must be an http:// or https:// address with a host, or empty to use the built-in default.</source>
+        <translation>测速 URL 必须是带主机名的 http:// 或 https:// 地址，或留空使用内置默认值。</translation>
+    </message>
+    <message>
+        <source>Start SongBird automatically when I sign in</source>
+        <translation>登录时自动启动 SongBird</translation>
+    </message>
+    <message>
+        <source>Startup</source>
+        <translation>启动</translation>
+    </message>
+    <message>
+        <source>Traffic and Security</source>
+        <translation>流量与安全</translation>
+    </message>
+    <message>
+        <source>Use the sniffed domain only to choose the route</source>
+        <translation>仅用嗅探到的域名选择路由</translation>
+    </message>
     <message>
         <source>Set terminal proxy environment variables while proxying</source>
         <translation>代理运行时设置终端代理环境变量</translation>
@@ -2265,6 +2401,10 @@ The running core will be stopped before installation if needed.</source>
 <context>
     <name>JsonConfigRepository</name>
     <message>
+        <source>Failed to lock the configuration file for saving: %1</source>
+        <translation>无法锁定配置文件以保存：%1</translation>
+    </message>
+    <message>
         <source>runtime state file</source>
         <translation>运行状态文件</translation>
     </message>
@@ -2422,6 +2562,10 @@ The running core will be stopped before installation if needed.</source>
 </context>
 <context>
     <name>MainWindow</name>
+    <message>
+        <source>Update the current subscription</source>
+        <translation>更新当前订阅</translation>
+    </message>
     <message>
         <source>Export as Share Links</source>
         <translation>导出为分享链接</translation>
@@ -3800,6 +3944,38 @@ Switch this protocol to %3?</source>
 <context>
     <name>RoutingSettingsPageWidget</name>
     <message>
+        <source>%1 port "%2" is not a valid port or range (1-65535).</source>
+        <translation>%1 端口“%2”不是有效的端口或范围（1-65535）。</translation>
+    </message>
+    <message>
+        <source>%1 port "%2" is not valid. Use ports from 1 to 65535, separated by commas, with ranges like 8000-9000 - or leave it empty to match any port.</source>
+        <translation>%1 端口“%2”无效。请使用 1 到 65535 的端口，以逗号分隔，可用 8000-9000 这样的范围；留空则匹配任意端口。</translation>
+    </message>
+    <message>
+        <source>%1 protocol "%2" is not one a core can match.</source>
+        <translation>%1 协议“%2”不是核心能匹配的协议。</translation>
+    </message>
+    <message>
+        <source>%1 protocol "%2" is not one a core can match. Use one per line from: tcp, udp, http, tls, quic, dns, stun, dtls, ssh, rdp, ntp, bittorrent - or leave it empty to match any protocol.</source>
+        <translation>%1 协议“%2”不是核心能匹配的协议。每行填一个，可选：tcp、udp、http、tls、quic、dns、stun、dtls、ssh、rdp、ntp、bittorrent；留空则匹配任意协议。</translation>
+    </message>
+    <message>
+        <source>443, 8000-9000 (empty = any)</source>
+        <translation>443、8000-9000（留空 = 任意）</translation>
+    </message>
+    <message>
+        <source>Custom rules are checked before the base route above. Leave a column empty to match everything in that column.</source>
+        <translation>自定义规则在上面的基础路由之前检查。某列留空则匹配该列的全部内容。</translation>
+    </message>
+    <message>
+        <source>tcp
+udp
+(one per line; empty = any)</source>
+        <translation>tcp
+udp
+（每行一个；留空 = 任意）</translation>
+    </message>
+    <message>
         <source>Base Route</source>
         <translation>基础路由</translation>
     </message>
@@ -4055,6 +4231,42 @@ This setting still controls the fallback when the whole group fails.</source>
 </context>
 <context>
     <name>SettingsDialog</name>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Check this setting</source>
+        <translation>检查此设置</translation>
+    </message>
+    <message>
+        <source>Closes Settings and restores a backup. Unsaved edits here are discarded; you will be asked first if there are any.</source>
+        <translation>关闭设置并恢复备份。此处未保存的修改会被丢弃；如有未保存修改会先询问你。</translation>
+    </message>
+    <message>
+        <source>Closing Settings</source>
+        <translation>关闭设置</translation>
+    </message>
+    <message>
+        <source>Discard unsaved changes?</source>
+        <translation>放弃未保存的修改？</translation>
+    </message>
+    <message>
+        <source>Options are saved when you click OK</source>
+        <translation>选项在点击“确定”时保存</translation>
+    </message>
+    <message>
+        <source>Settings *</source>
+        <translation>设置 *</translation>
+    </message>
+    <message>
+        <source>Unsaved changes - click OK to save</source>
+        <translation>有未保存的修改 - 点击“确定”保存</translation>
+    </message>
+    <message>
+        <source>You have unsaved changes in Settings. %1 will discard them. Continue?</source>
+        <translation>设置中有未保存的修改。%1 会丢弃它们。继续吗？</translation>
+    </message>
     <message>
         <source>Settings</source>
         <translation>设置</translation>
@@ -4333,6 +4545,34 @@ This setting still controls the fallback when the whole group fails.</source>
 </context>
 <context>
     <name>SubscriptionSettingsPageWidget</name>
+    <message>
+        <source>Edits on this page are saved when you click OK. "Update Selected" also runs only after OK, using the saved list. Leave User Agent blank for the default, or type a custom value in a blank cell.</source>
+        <translation>本页修改在点击“确定”时保存。“更新所选”也只在确定后按保存后的列表运行。User Agent 留空使用默认值，或在空白单元格中输入自定义值。</translation>
+    </message>
+    <message>
+        <source>Enter a full http:// or https:// subscription URL, or remove this row.</source>
+        <translation>请输入完整的 http:// 或 https:// 订阅 URL，或删除这一行。</translation>
+    </message>
+    <message>
+        <source>Marks the selected subscriptions to refresh after you click OK. Nothing is downloaded while this dialog is open.</source>
+        <translation>标记所选订阅在点击“确定”后刷新。此对话框打开期间不会下载任何内容。</translation>
+    </message>
+    <message>
+        <source>Select a subscription first.</source>
+        <translation>请先选择一个订阅。</translation>
+    </message>
+    <message>
+        <source>Subscription row %1 does not have a valid URL. Enter a full http:// or https:// address, or remove the row. It will not be saved as it is.</source>
+        <translation>订阅第 %1 行没有有效的 URL。请输入完整的 http:// 或 https:// 地址，或删除该行。当前内容不会被保存。</translation>
+    </message>
+    <message>
+        <source>Subscriptions</source>
+        <translation>订阅</translation>
+    </message>
+    <message>
+        <source>Turn on auto-update first.</source>
+        <translation>请先启用自动更新。</translation>
+    </message>
     <message>
         <source>Enabled</source>
         <translation>启用</translation>
@@ -4751,6 +4991,90 @@ This setting still controls the fallback when the whole group fails.</source>
 </context>
 <context>
     <name>TunSettingsPageWidget</name>
+    <message>
+        <source>(empty - core default)</source>
+        <translation>（留空 = 核心默认）</translation>
+    </message>
+    <message>
+        <source>Advanced</source>
+        <translation>高级</translation>
+    </message>
+    <message>
+        <source>Auto (core default)</source>
+        <translation>自动（核心默认）</translation>
+    </message>
+    <message>
+        <source>Auto lets the core choose (currently 9000). Leave it on Auto unless you know the path MTU.</source>
+        <translation>自动表示由核心选择（当前为 9000）。除非你知道路径 MTU，否则保持自动。</translation>
+    </message>
+    <message>
+        <source>Block traffic that would bypass TUN (strict route)</source>
+        <translation>阻止绕过 TUN 的流量（严格路由）</translation>
+    </message>
+    <message>
+        <source>Drop silently (drop)</source>
+        <translation>静默丢弃 (drop)</translation>
+    </message>
+    <message>
+        <source>Follow the routing rules (rule)</source>
+        <translation>遵循路由规则 (rule)</translation>
+    </message>
+    <message>
+        <source>How UDP traffic arriving on the TUN adapter is handled.</source>
+        <translation>到达 TUN 适配器的 UDP 流量如何处理。</translation>
+    </message>
+    <message>
+        <source>How ping (ICMP) traffic arriving on the TUN adapter is handled.</source>
+        <translation>到达 TUN 适配器的 ping (ICMP) 流量如何处理。</translation>
+    </message>
+    <message>
+        <source>Largest packet size on the TUN adapter. Auto lets the core choose (currently 9000). Most networks work best at 1280-1500; change this only if you know the path MTU.</source>
+        <translation>TUN 适配器上的最大包大小。自动表示由核心选择（当前为 9000）。多数网络在 1280-1500 时效果最好；仅在你知道路径 MTU 时修改。</translation>
+    </message>
+    <message>
+        <source>MTU must be Auto (0) or between 576 and 9000. Values below 576 cannot carry ordinary packets, and values above 9000 exceed what TUN adapters accept.</source>
+        <translation>MTU 必须是自动 (0) 或 576 到 9000 之间。低于 576 无法承载普通数据包，高于 9000 超出 TUN 适配器可接受的范围。</translation>
+    </message>
+    <message>
+        <source>Network stack</source>
+        <translation>网络栈</translation>
+    </message>
+    <message>
+        <source>Ping (ICMP) handling</source>
+        <translation>Ping (ICMP) 处理</translation>
+    </message>
+    <message>
+        <source>Reply locally (reply)</source>
+        <translation>本地应答 (reply)</translation>
+    </message>
+    <message>
+        <source>Report unreachable (unreachable)</source>
+        <translation>报告不可达 (unreachable)</translation>
+    </message>
+    <message>
+        <source>Send all traffic through the TUN adapter (auto route)</source>
+        <translation>所有流量经 TUN 适配器 (auto route)</translation>
+    </message>
+    <message>
+        <source>Send directly (direct)</source>
+        <translation>直接发送 (direct)</translation>
+    </message>
+    <message>
+        <source>System uses the operating system's network stack; gVisor is a user-space stack that can help when the system stack misbehaves; mixed combines both. Leave it on system unless you have a reason to change it.</source>
+        <translation>system 使用操作系统的网络栈；gVisor 是用户态网络栈，系统栈异常时可能有帮助；mixed 结合两者。除非有理由修改，否则保持 system。</translation>
+    </message>
+    <message>
+        <source>TUN Mode</source>
+        <translation>TUN 模式</translation>
+    </message>
+    <message>
+        <source>Turn on TUN mode above to change the options below.</source>
+        <translation>先启用上面的 TUN 模式，才能修改下面的选项。</translation>
+    </message>
+    <message>
+        <source>UDP handling</source>
+        <translation>UDP 处理</translation>
+    </message>
     <message>
         <source>Enable TUN mode (requires admin privileges)</source>
         <translation>启用 TUN 模式（需要管理员权限）</translation>

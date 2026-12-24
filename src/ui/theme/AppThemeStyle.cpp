@@ -22,8 +22,9 @@ void replaceToken(QString& styleSheet, const char* tokenName, const char* value)
 // Font sizes in the sheet are design sizes at the 9pt anchor; scale them by
 // the same system-font ratio applyCompactFont() uses so a larger OS text
 // size grows the whole sheet proportionally instead of the hard-coded 9pt
-// pinning it. The server-table and status-bar rules keep their literal
-// sizes for now and are not tokenised here.
+// pinning it. The server-table and status-bar rules use the same token:
+// a literal 9pt there stayed behind on platforms whose system font is
+// larger (macOS), leaving the table smaller than every compact control.
 void applyFontSizeTokens(QString& styleSheet)
 {
     const qreal scale = AppTheme::compactFontPointSizeF() / 9.0;

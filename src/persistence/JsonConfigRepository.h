@@ -109,6 +109,7 @@ private:
         const QString& path,
         const QJsonObject& root,
         QJsonObject* baseDocument,
+        bool* hasBaseDocument,
         QByteArray* lastBytes,
         FileStamp* lastStamp);
     // Reads the document currently on disk for the three-way merge in save().
@@ -153,7 +154,14 @@ private:
     QJsonObject basePrimaryDocument_;
     QJsonObject baseStateDocument_;
     QJsonObject baseRuntimeStateDocument_;
-    bool hasBaseDocuments_ = false;
+    // One flag per document, not one for all three: save() writes the
+    // primary first, and a shared flag set there made the state writes
+    // merge against an empty base this instance never loaded, reading
+    // every field already on disk as an external addition and resurrecting
+    // stale (even runtime-only) fields into the user state file.
+    bool hasBasePrimaryDocument_ = false;
+    bool hasBaseStateDocument_ = false;
+    bool hasBaseRuntimeStateDocument_ = false;
 
     // What this repository last knows the primary file to hold, in plaintext (credentials
     // decoded), and the file's stamp at that moment. A save whose plaintext equals it, with the

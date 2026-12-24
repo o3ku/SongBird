@@ -57,6 +57,7 @@ function Stop-CheckWithError {
 # exactly as they appear between the quotes in C++.
 $allowlist = @{
     '%1 %2'           = 'pure join template; both arguments are localized at the call site'
+    ' \u00b7 '        = 'status-bar separator punctuation; no translatable prose'
     'tun-compat | %1' = 'machine-readable log tag; the argument carries the text'
     'core | %1'       = 'machine-readable log tag; the argument carries the text'
     'tun | %1'        = 'machine-readable log tag; the argument carries the text'

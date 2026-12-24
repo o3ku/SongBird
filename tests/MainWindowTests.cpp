@@ -5397,13 +5397,21 @@ void MainWindowTests::clickingTheServerStatusKeepsTheUndoWarning()
     RuntimeStateSnapshot snapshot;
     snapshot.systemProxyUndoWarning = QStringLiteral("Failed to restore your system proxy.");
     window.applyRuntimeState(snapshot);
-    const QString withWarning = currentServerStatusLabel->text();
+    // The three-segment status bar carries the warning in the notice
+    // segment (and the effective segment's tooltip), not in the effective
+    // sentence itself.
+    auto* noticeLabel =
+        window.findChild<QLabel*>(QStringLiteral("backgroundTaskStatusLabel"));
+    QVERIFY(noticeLabel != nullptr);
+    const QString withWarning = noticeLabel->text();
     QVERIFY(withWarning.contains(QStringLiteral("Failed to restore your system proxy.")));
+    QVERIFY(currentServerStatusLabel->toolTip().contains(
+        QStringLiteral("Failed to restore your system proxy.")));
 
     QTest::mouseClick(currentServerStatusLabel, Qt::LeftButton, Qt::NoModifier,
                       QPoint(4, currentServerStatusLabel->height() / 2));
     QCoreApplication::processEvents();
-    QCOMPARE(currentServerStatusLabel->text(), withWarning);
+    QCOMPARE(noticeLabel->text(), withWarning);
 
     // Same through the empty-id early return: a stopped session whose index id is gone.
     MainWindow stopped;
@@ -5413,12 +5421,15 @@ void MainWindowTests::clickingTheServerStatusKeepsTheUndoWarning()
     RuntimeStateSnapshot stoppedSnapshot;
     stoppedSnapshot.systemProxyUndoWarning = QStringLiteral("Failed to restore your system proxy.");
     stopped.applyRuntimeState(stoppedSnapshot);
-    const QString stoppedWithWarning = stoppedLabel->text();
+    auto* stoppedNoticeLabel =
+        stopped.findChild<QLabel*>(QStringLiteral("backgroundTaskStatusLabel"));
+    QVERIFY(stoppedNoticeLabel != nullptr);
+    const QString stoppedWithWarning = stoppedNoticeLabel->text();
     QVERIFY(stoppedWithWarning.contains(QStringLiteral("Failed to restore your system proxy.")));
     QTest::mouseClick(stoppedLabel, Qt::LeftButton, Qt::NoModifier,
                       QPoint(4, stoppedLabel->height() / 2));
     QCoreApplication::processEvents();
-    QCOMPARE(stoppedLabel->text(), stoppedWithWarning);
+    QCOMPARE(stoppedNoticeLabel->text(), stoppedWithWarning);
 }
 
 QTEST_MAIN(MainWindowTests)

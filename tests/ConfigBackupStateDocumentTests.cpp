@@ -417,11 +417,13 @@ void ConfigBackupStateDocumentTests::backupRoundTripPreservesEveryStateField()
         ConfigBackupStateDocument::extractStateFromMergedRoot(primaryRoot);
 
     // The whole portable state document survives, including fields no
-    // whitelist knows about yet. The one deliberate exception is the
-    // system proxy snapshot: it captured this machine's live session, so
-    // it never travels in a backup (restore preserves the current one).
+    // whitelist knows about yet. The deliberate exceptions are the two
+    // session snapshots (system proxy and terminal proxy): both captured
+    // this machine's live session, so neither travels in a backup
+    // (restore preserves the current ones).
     QJsonObject expectedState = stateRoot;
     expectedState.remove(QStringLiteral("systemProxySnapshot"));
+    expectedState.remove(QStringLiteral("terminalProxySnapshot"));
     QCOMPARE(restoredState, expectedState);
     QVERIFY(!primaryRoot.contains(QStringLiteral("systemProxySnapshot")));
 

@@ -63,11 +63,21 @@ inline QString localDataDirectory()
         return appDataDirectory();
     }
 
+    // AppLocalDataLocation is <local>/<organization>/<application> when an
+    // organization name is set, <local>/<application> otherwise. Either way
+    // the single-level directory is the platform local root plus a literal
+    // "SongBird" -- deriving it from the application name instead put test
+    // binaries (organization "SongBird", application "SongBirdTests") under
+    // <local>/SongBird/SongBirdTests/SongBird.
     QDir directory(base);
-    if (directory.dirName() == QStringLiteral("SongBird") && directory.cdUp()) {
-        return directory.absolutePath();
+    const int levelsToLocalRoot =
+        QCoreApplication::organizationName().trimmed().isEmpty() ? 1 : 2;
+    for (int level = 0; level < levelsToLocalRoot; ++level) {
+        if (!directory.cdUp()) {
+            return QDir(base).filePath(QStringLiteral("SongBird"));
+        }
     }
-    return QDir(base).filePath(QStringLiteral("SongBird"));
+    return directory.filePath(QStringLiteral("SongBird"));
 }
 
 // Regenerable runtime state: generated core configurations (which carry node

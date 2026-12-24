@@ -142,6 +142,11 @@ LogPanelWidget::LogPanelWidget(QWidget* parent)
     // aligned fields from the cores, and a proportional font destroys that
     // alignment. The size follows the view's current font.
     QFont logFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    // The system fixed font does not always carry the fixedPitch flag
+    // itself (it resolves through font substitution on some platforms),
+    // so state the requirement on the font we hand the view.
+    logFont.setStyleHint(QFont::Monospace);
+    logFont.setFixedPitch(true);
     if (logView_->font().pointSizeF() > 0) {
         logFont.setPointSizeF(logView_->font().pointSizeF());
     }

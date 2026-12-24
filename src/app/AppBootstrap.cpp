@@ -1013,10 +1013,7 @@ void AppBootstrap::appendStartupResourceCheckResults()
         if (!directoryWritable(configDirectory)) {
             appendResult(OperationResult::ok(QCoreApplication::translate(
                 "AppBootstrap",
-                "The configuration directory is not writable: %1. Settings, "
-                "subscription updates and backups cannot be saved. Move "
-                "SongBird to a writable folder or run it with sufficient "
-                "permissions.").arg(QDir::toNativeSeparators(configDirectory))),
+                "The configuration directory is not writable: %1. Settings, subscription updates and backups cannot be saved. Move SongBird to a writable folder or run it with sufficient permissions.").arg(QDir::toNativeSeparators(configDirectory))),
                 LogSeverity::Warning);
         }
         const QString applicationDirectory = AppPaths::applicationDirectory();
@@ -1024,9 +1021,7 @@ void AppBootstrap::appendStartupResourceCheckResults()
             && !directoryWritable(applicationDirectory)) {
             appendResult(OperationResult::ok(QCoreApplication::translate(
                 "AppBootstrap",
-                "The application directory is not writable: %1. Core "
-                "downloads, geo data and updates cannot be written "
-                "there.").arg(QDir::toNativeSeparators(applicationDirectory))),
+                "The application directory is not writable: %1. Core downloads, geo data and updates cannot be written there.").arg(QDir::toNativeSeparators(applicationDirectory))),
                 LogSeverity::Warning);
         }
     }
@@ -1046,9 +1041,7 @@ void AppBootstrap::warnIfLanWithoutPassword()
         lanProxyWarningShown_ = true;
         appendResult(OperationResult::ok(QCoreApplication::translate(
             "AppBootstrap",
-            "LAN connections are allowed but no inbound user/password is set: "
-            "anyone on the local network can use this proxy. Set an inbound "
-            "user and password in settings to require authentication.")),
+            "LAN connections are allowed but no inbound user/password is set: anyone on the local network can use this proxy. Set an inbound user and password in settings to require authentication.")),
             LogSeverity::Warning);
     } else if (!lanWithoutPassword) {
         lanProxyWarningShown_ = false;
@@ -1578,8 +1571,7 @@ bool AppBootstrap::restoreTerminalProxy()
         }
         appendResult(OperationResult::fail(QCoreApplication::translate(
             "AppBootstrap",
-            "Failed to restore terminal proxy environment variables; "
-            "will retry on next start.")),
+            "Failed to restore terminal proxy environment variables; will retry on next start.")),
             LogSeverity::Warning);
         return false;
     }

@@ -136,7 +136,9 @@ SharePanelWidget::SharePanelWidget(QWidget* parent)
     shareLinkLabel_->setObjectName(QStringLiteral("shareLinkLabel"));
     shareLinkLabel_->setMinimumWidth(260);
     shareLinkLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    shareLinkLabel_->installEventFilter(this);
+    // Mouse presses land on the viewport, not the text edit itself, so
+    // the click-to-copy filter has to watch the viewport.
+    shareLinkLabel_->viewport()->installEventFilter(this);
     // The links are click-to-copy; the cursor is the first hint of that.
     shareLinkLabel_->setCursor(Qt::PointingHandCursor);
     AppTheme::applyCompactFont(shareLinkLabel_);
@@ -194,7 +196,8 @@ bool SharePanelWidget::eventFilter(QObject* watched, QEvent* event)
         refreshPreview();
     }
 
-    if (watched == shareLinkLabel_ && event != nullptr && event->type() == QEvent::MouseButtonPress) {
+    if (shareLinkLabel_ != nullptr && watched == shareLinkLabel_->viewport()
+        && event != nullptr && event->type() == QEvent::MouseButtonPress) {
         auto* mouseEvent = static_cast<QMouseEvent*>(event);
         if (mouseEvent->button() == Qt::LeftButton && QApplication::clipboard() != nullptr) {
             const QTextCursor cursor = shareLinkLabel_->cursorForPosition(mouseEvent->pos());

@@ -439,7 +439,9 @@ void SecretStoreTests::aChangedSaveProtectsOnlyTheChangedCredential()
 }
 
 // The in-memory skip is only as good as the claim that nobody else wrote the file. A file that
-// changed under the repository (a sync client, a hand edit) must be written again.
+// changed under the repository (a sync client, a hand edit) must be written again -- and the
+// save merges three ways, so the external edit survives alongside the local change instead of
+// being overwritten by it.
 void SecretStoreTests::anExternalEditIsNotMistakenForAnUnchangedFile()
 {
     QTemporaryDir tempDir;
@@ -451,7 +453,7 @@ void SecretStoreTests::anExternalEditIsNotMistakenForAnUnchangedFile()
 
     auto calls = std::make_shared<StoreCalls>();
     JsonConfigRepository repository(configPath, std::make_unique<CountingSecretStore>(calls), stateDir.path());
-    const Config config = repository.load();
+    Config config = repository.load();
     QVERIFY(repository.save(config));
 
     QJsonObject edited = readJsonFile(configPath);
@@ -463,8 +465,13 @@ void SecretStoreTests::anExternalEditIsNotMistakenForAnUnchangedFile()
     QVERIFY(writeJsonFile(configPath, edited));
     QCOMPARE(serverField(readJsonFile(configPath), QStringLiteral("address")), QStringLiteral("edited-elsewhere.example"));
 
+    config.collection().servers[0].remarks = QStringLiteral("renamed-locally");
     QVERIFY(repository.save(config));
-    QCOMPARE(serverField(readJsonFile(configPath), QStringLiteral("address")), QStringLiteral("example.com"));
+    const QJsonObject merged = readJsonFile(configPath);
+    // The local change landed (the save was not skipped as unchanged) and
+    // the external edit was merged in, not clobbered.
+    QCOMPARE(serverField(merged, QStringLiteral("remarks")), QStringLiteral("renamed-locally"));
+    QCOMPARE(serverField(merged, QStringLiteral("address")), QStringLiteral("edited-elsewhere.example"));
 }
 
 QTEST_MAIN(SecretStoreTests)

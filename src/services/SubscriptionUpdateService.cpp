@@ -762,8 +762,7 @@ OperationResult SubscriptionUpdateService::updateSingle(Config& config, const Su
     if (previousCount >= 10 && servers.size() * 5 < previousCount) {
         return OperationResult::fail(QCoreApplication::translate(
             "SubscriptionUpdateService",
-            "%1 returned only %2 server(s), down from %3; keeping the previous servers. "
-            "The subscription may have expired or the response was truncated.")
+            "%1 returned only %2 server(s), down from %3; keeping the previous servers. The subscription may have expired or the response was truncated.")
             .arg(displayName)
             .arg(servers.size())
             .arg(previousCount));

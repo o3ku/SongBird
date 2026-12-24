@@ -2622,6 +2622,10 @@ void ClientConfigWriterTests::generateClientConfigsEmbedsControlEndpointPerCore(
         Config config = baseConfig();
         config.tun().tunModeItem.enableTun = false;
         config.dns().enableCacheFile4Sbox = true;
+        // The writer only embeds the endpoint when something polls it (a
+        // rendered group, or realtime traffic in fixed mode); without
+        // either it deliberately renders no control API at all.
+        config.ui().showRealtimeTraffic = true;
         setProtocolCore(config, ConfigType::VMess, coreType);
         VmessItem server = baseServer();
         server.coreType = coreType;
