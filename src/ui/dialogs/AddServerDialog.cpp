@@ -42,12 +42,12 @@ void AddServerDialog::clampToAvailableGeometry()
     // dialog shrinks to what there is instead of opening partly off-screen.
     // Frame decorations sit outside width()/height() and come off too.
     const QSize frameExtra = frameGeometry().size() - size();
-    const int width = qMin(width(),
+    const int targetWidth = qMin(width(),
         qMax(available.width() - frameExtra.width(), minimumWidth()));
-    const int height = qMin(height(),
+    const int targetHeight = qMin(height(),
         qMax(available.height() - frameExtra.height(), minimumHeight()));
-    if (width != this->width() || height != this->height()) {
-        resize(width, height);
+    if (targetWidth != this->width() || targetHeight != this->height()) {
+        resize(targetWidth, targetHeight);
     }
     QRect frame = frameGeometry();
     frame.moveLeft(qBound(available.left(), frame.left(),
