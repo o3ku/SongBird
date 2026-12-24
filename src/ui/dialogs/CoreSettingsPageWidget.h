@@ -49,6 +49,7 @@ public:
     // Enables/disables the sing-box "Global FakeIP" row from the DNS page's FakeIP
     // checkbox, which stayed shared.
     void setFakeIpEnabled(bool enabled);
+    bool validate(QString* errorMessage);
     void setCoreVersion(CoreType coreType, const QString& version);
     void beginCoreUpdate(CoreType coreType);
     void setCoreUpdateProgress(CoreType coreType, const QString& message);
@@ -102,6 +103,8 @@ private:
     QCheckBox* serveStaleCheck_ = nullptr;
     QCheckBox* parallelQueryCheck_ = nullptr;
     QLineEdit* directExpectedIpsEdit_ = nullptr;
+    QLabel* globalFakeIpDisabledReason_ = nullptr;
+    QLabel* legacyProtectDisabledReason_ = nullptr;
     QList<CoreTypeItem> coreTypeItems_;
     QList<QComboBox*> coreTypeCombos_;
     QList<CoreSettingsPageSupport::CoreProtocolEntry> coreProtocolEntries_;

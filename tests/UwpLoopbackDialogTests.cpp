@@ -196,6 +196,8 @@ void UwpLoopbackDialogTests::packageListComesFromTheInjectedService()
     dialog->show();
 
     QTRY_COMPARE_WITH_TIMEOUT(tableOf(*dialog)->rowCount(), 2, 10000);
+    // App/package columns share the width and elide; no horizontal scrollbar.
+    QCOMPARE(tableOf(*dialog)->horizontalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
     QCOMPARE(service->listPackagesCalls, 1);
     QCOMPARE(tableOf(*dialog)->item(0, UwpLoopbackDialogSupport::EnabledColumn)->checkState(),
              Qt::Unchecked);

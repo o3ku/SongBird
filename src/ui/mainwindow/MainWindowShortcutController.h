@@ -24,6 +24,8 @@ public:
     struct Callbacks {
         std::function<void()> triggerCurrentSubscriptionUpdate;
         std::function<void()> requestExit;
+        std::function<void()> toggleProxy;
+        std::function<void()> toggleAutoSwitch;
     };
 
     MainWindowShortcutController(const Context& context, Callbacks callbacks, QObject* parent = nullptr);
@@ -36,6 +38,7 @@ private:
     void setupExitShortcut();
     void setupSubscriptionTabShortcuts();
     void setupShortcutsCheatSheetShortcut();
+    void setupProxyShortcuts();
 
     Context context_;
     Callbacks callbacks_;

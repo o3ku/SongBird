@@ -88,7 +88,9 @@ CoreUpdateReleaseResolution::ReleaseResolutionResult CoreUpdateReleaseResolution
         QCoreApplication::translate("CoreUpdateService", "Checking the latest %1 release...")
             .arg(displayName));
 
-    const QList<QUrl> releaseUrls = buildGitHubMirrorCandidateUrls(backend.releasesApiUrl());
+    // Metadata origin-first: it carries the digests package verification
+    // anchors on. Mirrors remain as fallback and are flagged as such.
+    const QList<QUrl> releaseUrls = buildGitHubMetadataCandidateUrls(backend.releasesApiUrl());
     for (const QUrl& candidateUrl : releaseUrls) {
         if (UpdateOps::isCancellationRequested(request.cancelCheck)) {
             return failedResolution(UpdateOps::cancelledResult(), platform);
@@ -107,7 +109,8 @@ CoreUpdateReleaseResolution::ReleaseResolutionResult CoreUpdateReleaseResolution
                 &payload,
                 fallbackUserAgent(),
                 request.metadataTimeoutMs,
-                request.cancelCheck);
+                request.cancelCheck,
+                DownloadLimits::kMetadataBytes);
         if (UpdateOps::isCancelledResult(downloadResult)) {
             return failedResolution(downloadResult, platform);
         }
@@ -127,6 +130,7 @@ CoreUpdateReleaseResolution::ReleaseResolutionResult CoreUpdateReleaseResolution
                 &release,
                 &parseError,
                 nullptr)) {
+            release.metadataFromMirror = !isGitHubOriginUrl(candidateUrl);
             lastError.clear();
             break;
         }

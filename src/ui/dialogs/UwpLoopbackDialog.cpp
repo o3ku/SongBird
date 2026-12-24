@@ -2,12 +2,15 @@
 
 #include <utility>
 
+#include <QGuiApplication>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMetaObject>
 #include <QPointer>
 #include <QPushButton>
+#include <QScreen>
 #include <QShowEvent>
+#include <QSizePolicy>
 #include <QStackedLayout>
 #include <QStringList>
 #include <QTableWidget>
@@ -54,6 +57,7 @@ void UwpLoopbackDialog::reject()
 void UwpLoopbackDialog::showEvent(QShowEvent* event)
 {
     QDialog::showEvent(event);
+    clampToAvailableGeometry();
     if (initialLoadStarted_) {
         return;
     }
@@ -62,15 +66,48 @@ void UwpLoopbackDialog::showEvent(QShowEvent* event)
     QTimer::singleShot(0, this, &UwpLoopbackDialog::startLoadingPackages);
 }
 
+void UwpLoopbackDialog::clampToAvailableGeometry()
+{
+    QScreen* screen = QGuiApplication::screenAt(frameGeometry().center());
+    if (screen == nullptr) {
+        screen = QGuiApplication::primaryScreen();
+    }
+    if (screen == nullptr) {
+        return;
+    }
+    const QRect available = screen->availableGeometry();
+    // The table scrolls internally, so on a display smaller than the usual
+    // 760x520 the dialog shrinks to what there is instead of opening partly
+    // off-screen. Frame decorations sit outside width()/height().
+    const QSize frameExtra = frameGeometry().size() - size();
+    const int width = qMin(width(),
+        qMax(available.width() - frameExtra.width(), minimumWidth()));
+    const int height = qMin(height(),
+        qMax(available.height() - frameExtra.height(), minimumHeight()));
+    if (width != this->width() || height != this->height()) {
+        resize(width, height);
+    }
+    QRect frame = frameGeometry();
+    frame.moveLeft(qBound(available.left(), frame.left(),
+        qMax(available.left(), available.right() - frame.width() + 1)));
+    frame.moveTop(qBound(available.top(), frame.top(),
+        qMax(available.top(), available.bottom() - frame.height() + 1)));
+    move(frame.topLeft());
+}
+
 void UwpLoopbackDialog::setupUi()
 {
     setWindowTitle(tr("UWP Loopback"));
     resize(760, 520);
+    setMinimumSize(360, 300);
     AppTheme::applyCompactFont(this);
 
     filterEdit_ = new QLineEdit(this);
     filterEdit_->setObjectName(QStringLiteral("uwpLoopbackFilterEdit"));
     filterEdit_->setPlaceholderText(tr("Filter UWP apps"));
+    // Keep the top row's layout minimum below the dialog minimum so the
+    // screen clamp can actually shrink the dialog on a small display.
+    filterEdit_->setMinimumWidth(72);
 
     refreshButton_ = new QPushButton(tr("Reload"), this);
     refreshButton_->setObjectName(QStringLiteral("uwpLoopbackRefreshButton"));
@@ -79,6 +116,7 @@ void UwpLoopbackDialog::setupUi()
     statusLabel_->setObjectName(QStringLiteral("uwpLoopbackStatusLabel"));
     statusLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     statusLabel_->setAlignment(Qt::AlignVCenter | Qt::AlignRight);
+    statusLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     AppTheme::applyCompactFont(statusLabel_);
 
     applyButton_ = new QPushButton(tr("Apply"), this);

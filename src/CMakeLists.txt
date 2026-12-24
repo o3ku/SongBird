@@ -29,10 +29,6 @@ set(SONGBIRD_SHARED_SOURCES
     appcore/ProxyHealthWatchdog.cpp
     appcore/StartupResourceBroker.h
     appcore/StartupResourceBroker.cpp
-    appcore/HealthStripPolicy.h
-    appcore/HealthStripPolicy.cpp
-    appcore/RoutingScorePolicy.h
-    appcore/RoutingScorePolicy.cpp
     appcore/SystemProxyOwnershipPolicy.h
     appcore/CountryNameInference.h
     appcore/CountryNameInference.cpp
@@ -49,19 +45,28 @@ set(SONGBIRD_SHARED_SOURCES
     appcore/TunRuntimeService.h
     appcore/TunRuntimeService.cpp
     common/AppPaths.h
+    common/GeneratedRuntimeConfigCleanup.h
+    common/AppDataMigration.h
+    common/AppDataMigration.cpp
     common/BackgroundThreadLaunch.h
     common/SingBoxPaths.h
     common/OperationResult.h
     common/EndpointParser.h
+    common/DownloadIntegrity.h
     common/GitHubReleaseParsing.h
     common/GitHubReleaseParsing.cpp
     common/JsonFile.h
+    common/JsonThreeWayMerge.h
     common/LogFileWriter.h
     common/LogFileWriter.cpp
+    common/CoreLogAggregator.h
+    common/CoreLogAggregator.cpp
     common/LogSeverity.h
     common/LogSeverity.cpp
     common/LocalInboundPorts.h
     common/LocalPortOption.h
+    common/LoopbackControlEndpoint.h
+    common/LoopbackControlEndpoint.cpp
     common/PortValidator.h
     common/RoutingValuePattern.h
     common/RoutingValuePattern.cpp
@@ -77,6 +82,7 @@ set(SONGBIRD_SHARED_SOURCES
     common/SystemProxyExceptions.cpp
     common/SystemProxyMode.h
     common/SystemProxySnapshot.h
+    common/TerminalProxySnapshot.h
     common/SystemProxySnapshot.cpp
     common/TextElision.h
     common/ThreadShutdown.h
@@ -101,6 +107,7 @@ set(SONGBIRD_SHARED_SOURCES
     runtime/CoreConfigPreflight.h
     runtime/CoreConfigPreflight.cpp
     runtime/TunAdapterNames.h
+    runtime/GroupPlan.h
     runtime/ClientConfigWriter.h
     runtime/ClientConfigWriter.cpp
     runtime/XrayTlsCompatibility.h
@@ -202,6 +209,9 @@ set(SONGBIRD_SHARED_SOURCES
     persistence/JsonConfigUiSerialization.cpp
     services/ConfigBackupService.h
     services/ConfigBackupService.cpp
+    services/CoreControlApiClient.h
+    services/CoreControlApiClient.cpp
+    services/CoreControlApiParsing.h
     services/ConfigBackupStateDocument.h
     services/ConfigBackupStateDocument.cpp
     services/ServerService.h
@@ -313,6 +323,7 @@ set(SONGBIRD_SHARED_SOURCES
     platform/NullThemePreferenceService.h
     platform/null/NullAutoRunService.h
     platform/null/NullSystemProxyService.h
+    platform/null/NullTerminalProxyService.h
     resources/app_icons.qrc
     resources/themes.qrc
     resources/location_icons.qrc
@@ -494,6 +505,7 @@ set(SONGBIRD_SOURCES
     ui/mainwindow/ServerWorkspaceWidget.h
     ui/mainwindow/ServerWorkspaceWidget.cpp
     ui/mainwindow/ServerEmptyStatePolicy.h
+    ui/mainwindow/ServerTableColumnLayoutPolicy.h
     ui/mainwindow/ServerTableEmptyStateWidget.h
     ui/mainwindow/ServerTableEmptyStateWidget.cpp
     ui/mainwindow/MainWindowShortcutController.h
@@ -533,6 +545,7 @@ set(SONGBIRD_SOURCES
     ui/models/ServerTableModel.h
     ui/models/ServerTableModel.cpp
     ui/models/ServerTableResultStyle.h
+    ui/models/ServerTableResultMetric.h
     ui/qr/QrCodeRenderer.h
     ui/qr/QrCodeRenderer.cpp
     resources/toolbar_icons.qrc

@@ -75,6 +75,21 @@ void AppTheme::polishThemedWidgets(QApplication& app)
     }
 }
 
+qreal AppTheme::compactFontPointSizeF()
+{
+    // Read the application (system) font, not the widget's: a widget may
+    // already carry the compact size, and re-deriving from it would compound
+    // on every re-apply. A pixel-sized or absent system font has no point
+    // size to scale from, so the 9pt design anchor stands in for it.
+    if (QApplication::instance() != nullptr) {
+        const qreal systemPointSize = QApplication::font().pointSizeF();
+        if (systemPointSize > 0) {
+            return systemPointSize;
+        }
+    }
+    return 9.0;
+}
+
 void AppTheme::applyCompactFont(QWidget* widget)
 {
     if (widget == nullptr) {
@@ -82,7 +97,7 @@ void AppTheme::applyCompactFont(QWidget* widget)
     }
 
     QFont font = widget->font();
-    font.setPointSizeF(9.0);
+    font.setPointSizeF(compactFontPointSizeF());
     widget->setFont(font);
 }
 
@@ -272,13 +287,29 @@ QIcon tintedSvgIcon(const QString& resourcePath, const QString& tintColor)
         iconSize = QSize(24, 24);
     }
 
-    QPixmap pixmap(iconSize);
-    pixmap.fill(Qt::transparent);
-
-    QPainter painter(&pixmap);
-    renderer.render(&painter);
-
-    const QIcon icon(pixmap);
+    // Render the vector at several physical sizes instead of one 24px bitmap:
+    // Qt picks the pixmap matching logical size x devicePixelRatio (16px at
+    // 200% needs 32px, 20px at 125% needs 25px, 24px at 200% needs 48px), so
+    // a single small pixmap would be upscaled and blurry on high-DPI screens.
+    // Each size is rendered from the SVG itself, never bitmap-scaled.
+    QIcon icon;
+    constexpr int kIconRenderSizes[] = {16, 20, 24, 32, 40, 48, 64, 80, 96};
+    for (const int renderSize : kIconRenderSizes) {
+        const QSize pixmapSize = iconSize.scaled(renderSize, renderSize, Qt::KeepAspectRatio);
+        if (pixmapSize.isEmpty()) {
+            continue;
+        }
+        QPixmap pixmap(pixmapSize);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        renderer.render(&painter, QRectF(QPointF(0, 0), QSizeF(pixmapSize)));
+        painter.end();
+        icon.addPixmap(pixmap);
+    }
+    if (icon.isNull()) {
+        return QIcon(resourcePath);
+    }
     themedIconCache().insert(cacheKey, icon);
     return icon;
 }

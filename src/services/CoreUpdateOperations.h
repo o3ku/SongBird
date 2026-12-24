@@ -5,6 +5,7 @@
 #include <QStringList>
 #include <QUrl>
 
+#include "common/DownloadIntegrity.h"
 #include "common/OperationResult.h"
 #include "runtime/core/CoreAssetPlatform.h"
 #include "services/CoreUpdateService.h"
@@ -16,12 +17,16 @@ bool isCancellationRequested(const CoreUpdateService::CancelCheckHandler& cancel
 OperationResult cancelledResult();
 bool isCancelledResult(const OperationResult& result);
 
+// `maxBytes` bounds the buffered response (see DownloadLimits): the transfer
+// is aborted as soon as more than that arrives, so a fast hostile server
+// cannot exhaust memory inside the time limit.
 OperationResult downloadBytesWithNetwork(
     const QUrl& url,
     QByteArray* content,
     const QString& userAgent,
     int timeoutMs,
     const CoreUpdateService::CancelCheckHandler& cancelCheck,
+    qint64 maxBytes = DownloadLimits::kPackageBytes,
     const CoreUpdateService::ProgressHandler& progressHandler = {},
     const CoreUpdateService::DownloadProgressHandler& downloadProgress = {});
 

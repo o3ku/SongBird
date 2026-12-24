@@ -124,6 +124,11 @@ struct VmessItem {
     QString cert;
     QString certSha;
     std::optional<bool> muxEnabled;
+    // UDP capability as declared by the subscription (Clash `udp:`). Empty
+    // means undeclared and keeps the global behaviour; false means the node
+    // cannot carry UDP, so generated outbounds reject it immediately
+    // instead of letting applications time out.
+    std::optional<bool> udpSupported;
     QString extra;
     QString userAgent;
     QString finalmask;
@@ -149,13 +154,7 @@ struct VmessItem {
     QString idleSessionCheckInterval;
     QString idleSessionTimeout;
     QString minIdleSession;
-    // State, not configuration: the probe history that feeds the 24-hour health strip, encoded by
-    // appcore/HealthStripPolicy ('+' / '-' / '0', oldest hour first). Persisted through
-    // JsonConfigStateSerialization next to testResult, so it survives a restart without touching
-    // the primary config file. Empty means "no history", which is also what an old state file
-    // yields -- the strip then shows 24 untested cells, which is the truth.
-    QString healthStrip;
-    // State, not configuration, and persisted beside testResult/healthStrip in the .state.json's
+    // State, not configuration, and persisted beside testResult in the .state.json's
     // serverStates[]: a location assignment made by hand (right-click "move to location", or the
     // exit-location fix) outranks the name-based inference on every refresh, so it must survive a
     // subscription update -- and updates carry it across because the same serverReuseKey path that

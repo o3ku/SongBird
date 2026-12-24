@@ -456,6 +456,54 @@ Restart SongBird as administrator now to apply the saved TUN setting?</source>
         <translation>节点设置成功，可能无法访问，请自行验证。</translation>
     </message>
     <message>
+        <source>Terminal proxy environment variables set for newly opened terminals.</source>
+        <translation>已为新开的终端设置代理环境变量。</translation>
+    </message>
+    <message>
+        <source>Failed to set terminal proxy environment variables.</source>
+        <translation>设置终端代理环境变量失败。</translation>
+    </message>
+    <message>
+        <source>Removed terminal proxy variables left by a previous session.</source>
+        <translation>已清除上次会话遗留的终端代理环境变量。</translation>
+    </message>
+    <message>
+        <source>Failed to restore terminal proxy environment variables; will retry on next start.</source>
+        <translation>恢复终端代理环境变量失败，将在下次启动时重试。</translation>
+    </message>
+    <message>
+        <source>LAN connections are allowed but no inbound user/password is set: anyone on the local network can use this proxy. Set an inbound user and password in settings to require authentication.</source>
+        <translation>已允许局域网连接但未设置入站用户名/密码：局域网内任何人都能使用此代理。在设置中填写入站用户名和密码可要求认证。</translation>
+    </message>
+    <message>
+        <source>The configuration directory is not writable: %1. Settings, subscription updates and backups cannot be saved. Move SongBird to a writable folder or run it with sufficient permissions.</source>
+        <translation>配置目录不可写：%1。设置、订阅更新和备份将无法保存。请把 SongBird 移到可写目录，或以足够权限运行。</translation>
+    </message>
+    <message>
+        <source>The application directory is not writable: %1. Core downloads, geo data and updates cannot be written there.</source>
+        <translation>应用目录不可写：%1。core 下载、geo 数据和更新无法写入该目录。</translation>
+    </message>
+    <message>
+        <source>Group: %1</source>
+        <translation>分组：%1</translation>
+    </message>
+    <message>
+        <source>Group node: %1</source>
+        <translation>分组节点：%1</translation>
+    </message>
+    <message>
+        <source>Location group mode: core selects among %1 nodes.</source>
+        <translation>位置分组模式：核心在 %1 个节点中自动选优。</translation>
+    </message>
+    <message>
+        <source>Using a configuration file outside the application directory: %1</source>
+        <translation>正在使用应用目录之外的配置文件：%1</translation>
+    </message>
+    <message>
+        <source>%1 | repeated %2 more times in the last minute: %3</source>
+        <translation>%1 | 最近一分钟内又重复了 %2 次：%3</translation>
+    </message>
+    <message>
         <source>Please select a server first.</source>
         <translation>请先选择服务器。</translation>
     </message>
@@ -940,6 +988,14 @@ Restart SongBird and use the downloaded package to update to the new version.</s
 <context>
     <name>AppUpdateService</name>
     <message>
+        <source>Download exceeded the %1 MB size limit and was aborted.</source>
+        <translation>下载超过 %1 MB 大小上限，已中止。</translation>
+    </message>
+    <message>
+        <source>Downloaded package failed SHA-256 verification and was discarded.</source>
+        <translation>下载的安装包未通过 SHA-256 校验，已丢弃。</translation>
+    </message>
+    <message>
         <source>Release output buffer is unavailable.</source>
         <translation>发布输出缓冲区不可用。</translation>
     </message>
@@ -1101,6 +1157,18 @@ Restart SongBird and use the downloaded package to update to the new version.</s
 </context>
 <context>
     <name>ConfigBackupService</name>
+    <message>
+        <source>The selected backup contains no servers or subscriptions and was not restored.</source>
+        <translation>所选备份不含任何节点或订阅，未执行恢复。</translation>
+    </message>
+    <message>
+        <source>Configuration unchanged since the last backup; no new backup written.</source>
+        <translation>配置与上次备份相同，未新增备份。</translation>
+    </message>
+    <message>
+        <source>Failed to stage the restored configuration file.</source>
+        <translation>暂存待恢复的配置文件失败。</translation>
+    </message>
     <message>
         <source>Backup directory is unavailable.</source>
         <translation>备份目录不可用。</translation>
@@ -1391,6 +1459,22 @@ Restart SongBird and use the downloaded package to update to the new version.</s
 </context>
 <context>
     <name>CoreUpdateService</name>
+    <message>
+        <source>Download exceeded the %1 MB size limit and was aborted.</source>
+        <translation>下载超过 %1 MB 大小上限，已中止。</translation>
+    </message>
+    <message>
+        <source>Downloaded package failed SHA-256 verification and was discarded.</source>
+        <translation>下载的安装包未通过 SHA-256 校验，已丢弃。</translation>
+    </message>
+    <message>
+        <source>Warning: this release publishes no SHA-256 digest, so the downloaded package cannot be verified.</source>
+        <translation>警告：此发布版本未提供 SHA-256 摘要，下载的安装包无法校验。</translation>
+    </message>
+    <message>
+        <source>Warning: release metadata came from a mirror, so its SHA-256 digest is not anchored to GitHub.</source>
+        <translation>警告：发布元数据来自镜像，其 SHA-256 摘要未经 GitHub 背书。</translation>
+    </message>
     <message>
         <source>Unsupported core update target: %1.</source>
         <translation>不支持的核心更新目标：%1。</translation>
@@ -1753,6 +1837,22 @@ The running core will be stopped before installation if needed.</source>
 <context>
     <name>GeneralSettingsPageWidget</name>
     <message>
+        <source>Set terminal proxy environment variables while proxying</source>
+        <translation>代理运行时设置终端代理环境变量</translation>
+    </message>
+    <message>
+        <source>Writes HTTP_PROXY, HTTPS_PROXY and ALL_PROXY so curl, git and similar tools use the proxy. Only terminals opened afterwards see the change; your previous values are restored on exit.</source>
+        <translation>写入 HTTP_PROXY、HTTPS_PROXY 和 ALL_PROXY，让 curl、git 等工具走代理。仅之后新开的终端生效；退出时恢复你原来的值。</translation>
+    </message>
+    <message>
+        <source>Show realtime traffic in the status bar</source>
+        <translation>在状态栏显示实时流量</translation>
+    </message>
+    <message>
+        <source>Reads live up/down rates and the connection count from the core's local control API. That API is only enabled in the generated core config while this is on, on a loopback port with a random secret. Xray has no equivalent API, so nothing is shown for it.</source>
+        <translation>从内核的本地控制 API 读取实时上下行速率和连接数。仅在开启此项时，生成的内核配置才会启用该 API（回环端口 + 随机 secret）。Xray 没有等价 API，因此不会显示。</translation>
+    </message>
+    <message>
         <source>Skip the outbound check on startup</source>
         <translation>启动时跳过出站检查</translation>
     </message>
@@ -1831,6 +1931,18 @@ The running core will be stopped before installation if needed.</source>
 </context>
 <context>
     <name>GeoResourceUpdateService</name>
+    <message>
+        <source>Downloaded %1 is an HTML page, not geo data; discarding it.</source>
+        <translation>下载到的 %1 是 HTML 页面而非 geo 数据，已丢弃。</translation>
+    </message>
+    <message>
+        <source>Downloaded %1 is only %2 bytes and looks truncated; discarding it.</source>
+        <translation>下载到的 %1 只有 %2 字节，疑似截断，已丢弃。</translation>
+    </message>
+    <message>
+        <source>Download exceeded the %1 MB size limit and was aborted.</source>
+        <translation>下载超过 %1 MB 大小上限，已中止。</translation>
+    </message>
     <message>
         <source>Unsupported geo resource: %1.</source>
         <translation>不支持的 Geo 资源：%1。</translation>
@@ -1935,6 +2047,22 @@ The running core will be stopped before installation if needed.</source>
 <context>
     <name>JsonConfigRepository</name>
     <message>
+        <source>runtime state file</source>
+        <translation>运行状态文件</translation>
+    </message>
+    <message>
+        <source>The runtime state file was corrupt and has been set aside: %1. Saved proxy state and test results were not restored.</source>
+        <translation>运行状态文件已损坏并被移开：%1。保存的代理状态和测速结果未恢复。</translation>
+    </message>
+    <message>
+        <source>The configuration state file was corrupt and has been set aside: %1. Saved interface state, favorites and location assignments were not restored.</source>
+        <translation>配置状态文件已损坏并被移开：%1。保存的界面状态、收藏和位置分配未恢复。</translation>
+    </message>
+    <message>
+        <source>The configuration state file was corrupt and has been set aside: %1. Saved proxy state and test results were not restored.</source>
+        <translation>配置状态文件已损坏，已另行保存：%1。已保存的代理状态和测试结果未恢复。</translation>
+    </message>
+    <message>
         <source>Configuration file root must be a JSON object: %1</source>
         <translation>配置文件根节点必须是 JSON 对象：%1</translation>
     </message>
@@ -2009,6 +2137,16 @@ The running core will be stopped before installation if needed.</source>
         <translation>清除</translation>
     </message>
     <message>
+        <source>%1 of %2 lines</source>
+        <translation>%1 / %2 行</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n line(s)</source>
+        <translation>
+            <numerusform>%n 行</numerusform>
+        </translation>
+    </message>
+    <message>
         <source>Expand information</source>
         <translation>展开信息</translation>
     </message>
@@ -2070,6 +2208,10 @@ The running core will be stopped before installation if needed.</source>
     <message>
         <source>Help</source>
         <translation>帮助</translation>
+    </message>
+    <message>
+        <source>More</source>
+        <translation>更多</translation>
     </message>
     <message>
         <source>Quit SongBird</source>
@@ -2203,6 +2345,42 @@ The running core will be stopped before installation if needed.</source>
         <source>Reorder Subscriptions...</source>
         <translation>重新排序订阅...</translation>
     </message>
+    <message>
+        <source>Proxy startup failed.</source>
+        <translation>代理启动失败。</translation>
+    </message>
+    <message>
+        <source>Select a server first, then START.</source>
+        <translation>请先选择服务器，再点 START。</translation>
+    </message>
+    <message>
+        <source>No servers - import a subscription or add a server</source>
+        <translation>暂无节点 — 请导入订阅或添加服务器</translation>
+    </message>
+    <message>
+        <source>%1 subscription(s) failed to update.</source>
+        <translation>%1 个订阅更新失败。</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>自动</translation>
+    </message>
+    <message>
+        <source>Auto Switch in Group on Failure</source>
+        <translation>分组内故障自动切换</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>刷新</translation>
+    </message>
+    <message>
+        <source>Proxy state is inconsistent.</source>
+        <translation>代理状态异常。</translation>
+    </message>
+    <message>
+        <source>Exported %1 server(s).</source>
+        <translation>已导出 %1 个节点。</translation>
+    </message>
 </context>
 <context>
     <name>MihomoCoreBackend</name>
@@ -2274,6 +2452,14 @@ The running core will be stopped before installation if needed.</source>
 </context>
 <context>
     <name>ProxySession</name>
+    <message>
+        <source>TUN relay core exited; restarting the whole session.</source>
+        <translation>TUN 中继 core 已退出，正在重启整个会话。</translation>
+    </message>
+    <message>
+        <source>Core configuration validated.</source>
+        <translation>Core 配置验证通过。</translation>
+    </message>
     <message>
         <source>Outbound check skipped</source>
         <translation>已跳过出站检查</translation>
@@ -2965,6 +3151,98 @@ Switch this protocol to %3?</source>
         <source>%1 (hidden)</source>
         <translation>%1（已隐藏）</translation>
     </message>
+    <message>
+        <source>No servers - import a subscription or add a server</source>
+        <translation>暂无节点 — 请导入订阅或添加服务器</translation>
+    </message>
+    <message>
+        <source>%1 group · Auto-switch</source>
+        <translation>%1组 · 自动切换</translation>
+    </message>
+    <message>
+        <source>%1 group · Auto-switch → %2</source>
+        <translation>%1组 · 自动切换 → %2</translation>
+    </message>
+    <message>
+        <source>Location</source>
+        <translation>位置</translation>
+    </message>
+    <message>
+        <source>selecting...</source>
+        <translation>选择中…</translation>
+    </message>
+    <message>
+        <source>No server selected - pick a node, then START</source>
+        <translation>未选择节点 — 请选一个节点再点 START</translation>
+    </message>
+    <message>
+        <source>Fixed: %1</source>
+        <translation>固定：%1</translation>
+    </message>
+    <message>
+        <source>System proxy off</source>
+        <translation>系统代理未生效</translation>
+    </message>
+    <message>
+        <source>Starting...</source>
+        <translation>启动中…</translation>
+    </message>
+    <message>
+        <source>Proxy error</source>
+        <translation>代理异常</translation>
+    </message>
+    <message>
+        <source>Stopped</source>
+        <translation>已停止</translation>
+    </message>
+    <message>
+        <source>Node: %1</source>
+        <translation>节点：%1</translation>
+    </message>
+    <message>
+        <source>Location: %1</source>
+        <translation>位置：%1</translation>
+    </message>
+    <message>
+        <source>Core: %1</source>
+        <translation>核心：%1</translation>
+    </message>
+    <message>
+        <source>System proxy: %1</source>
+        <translation>系统代理：%1</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <translation>开</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>关</translation>
+    </message>
+    <message>
+        <source>TUN: %1</source>
+        <translation>TUN：%1</translation>
+    </message>
+    <message>
+        <source>Click to view the log.</source>
+        <translation>点击查看日志。</translation>
+    </message>
+    <message>
+        <source>RETRY</source>
+        <translation>重试</translation>
+    </message>
+    <message>
+        <source>Proxy state is inconsistent. Click to retry startup, or use the status bar notice to view the log.</source>
+        <translation>代理状态异常。点击重试启动，或点状态栏提示查看日志。</translation>
+    </message>
+    <message>
+        <source>Proxy startup failed. Click to retry startup, or use the status bar notice to view the log.</source>
+        <translation>代理启动失败。点击重试启动，或点状态栏提示查看日志。</translation>
+    </message>
+    <message>
+        <source>Ungrouped (%1)</source>
+        <translation>未分组 (%1)</translation>
+    </message>
 </context>
 <context>
     <name>QtCoreProcessHost</name>
@@ -3296,6 +3574,10 @@ Switch this protocol to %3?</source>
         <source>No.</source>
         <translation>序号</translation>
     </message>
+    <message>
+        <source>Current server</source>
+        <translation>当前服务器</translation>
+    </message>
 </context>
 <context>
     <name>ServerWorkspaceWidget</name>
@@ -3348,6 +3630,32 @@ Switch this protocol to %3?</source>
     <message>
         <source>QR preview unavailable for this server.</source>
         <translation>当前服务器无法生成二维码预览。</translation>
+    </message>
+    <message>
+        <source>Click the link to copy it.</source>
+        <translation>点击链接即可复制。</translation>
+    </message>
+    <message>
+        <source>Click a link to copy it.</source>
+        <translation>点击链接即可复制。</translation>
+    </message>
+    <message>
+        <source>QR code shows link 1 of %1. Click a link to copy it.</source>
+        <translation>二维码显示第 1 条链接（共 %1 条）。点击任意链接即可复制。</translation>
+    </message>
+    <message>
+        <source>QR code for link 1 of %1
+%2</source>
+        <translation>第 1 条链接的二维码（共 %1 条）
+%2</translation>
+    </message>
+    <message>
+        <source>Copied link %1 of %2.</source>
+        <translation>已复制第 %1 条链接（共 %2 条）。</translation>
+    </message>
+    <message>
+        <source>Copied.</source>
+        <translation>已复制。</translation>
     </message>
 </context>
 <context>
@@ -3591,6 +3899,14 @@ Switch this protocol to %3?</source>
 <context>
     <name>SubscriptionUpdateService</name>
     <message>
+        <source>Warning: %1 uses plain http; the subscription token and node list are sent unencrypted. Prefer the provider's https URL.</source>
+        <translation>警告：%1 使用明文 http，订阅 token 和节点列表将未加密传输。建议改用服务商的 https 链接。</translation>
+    </message>
+    <message>
+        <source>Download exceeded the %1 MB size limit and was aborted.</source>
+        <translation>下载超过 %1 MB 大小上限，已中止。</translation>
+    </message>
+    <message>
         <source>%1 download failed: %2</source>
         <translation>%1 下载失败：%2</translation>
     </message>
@@ -3665,6 +3981,18 @@ Switch this protocol to %3?</source>
     <message>
         <source>%1 imported %2 server(s).</source>
         <translation>%1 已导入 %2 个服务器。</translation>
+    </message>
+    <message>
+        <source>%1 duplicate(s) removed</source>
+        <translation>已去除 %1 个重复节点</translation>
+    </message>
+    <message>
+        <source>%1 over the %2-server limit dropped</source>
+        <translation>超出 %2 个节点上限，已丢弃 %1 个</translation>
+    </message>
+    <message>
+        <source>%1 returned only %2 server(s), down from %3; keeping the previous servers. The subscription may have expired or the response was truncated.</source>
+        <translation>%1 只返回了 %2 个节点（原有 %3 个），已保留原有节点。订阅可能已过期，或响应被截断。</translation>
     </message>
     <message>
         <source>%1 returned no supported servers.</source>
@@ -4000,6 +4328,14 @@ Switch this protocol to %3?</source>
         <translation>清空上方的筛选框即可重新显示全部服务器。</translation>
     </message>
     <message>
+        <source>Clear Filter</source>
+        <translation>清除筛选</translation>
+    </message>
+    <message>
+        <source>Go to Tab</source>
+        <translation>跳转到标签页</translation>
+    </message>
+    <message>
         <source>From Clipboard</source>
         <translation>从剪贴板导入</translation>
     </message>
@@ -4195,6 +4531,22 @@ Fix the reason above, then import again. The log panel below has the full report
     <message>
         <source>Update the current subscription</source>
         <translation>更新当前订阅</translation>
+    </message>
+    <message>
+        <source>Alt+S</source>
+        <translation>Alt+S</translation>
+    </message>
+    <message>
+        <source>Start, stop or retry the proxy</source>
+        <translation>启动、停止或重试代理</translation>
+    </message>
+    <message>
+        <source>Alt+A</source>
+        <translation>Alt+A</translation>
+    </message>
+    <message>
+        <source>Toggle auto-switch in group</source>
+        <translation>切换分组自动切换</translation>
     </message>
 </context>
 </TS>

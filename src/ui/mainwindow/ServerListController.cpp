@@ -141,16 +141,17 @@ void ServerListController::toggleSorting(int logicalIndex)
         return;
     }
 
+    // Three states per column: ascending, descending, then back to the
+    // stored order. The third click is the only way back to the order the
+    // user arranged by hand -- without it, one exploratory header click
+    // sorted the list for good (and the sort state is persisted).
     if (sortColumn_ != logicalIndex || sortColumn_ < 0) {
-        sortColumn_ = logicalIndex;
-        sortOrder_ = Qt::AscendingOrder;
+        applySorting(logicalIndex, Qt::AscendingOrder);
+    } else if (sortOrder_ == Qt::AscendingOrder) {
+        applySorting(logicalIndex, Qt::DescendingOrder);
     } else {
-        sortOrder_ = sortOrder_ == Qt::AscendingOrder
-            ? Qt::DescendingOrder
-            : Qt::AscendingOrder;
+        clearSorting();
     }
-
-    applySorting(sortColumn_, sortOrder_);
 }
 
 void ServerListController::applySorting(int logicalIndex, Qt::SortOrder order)
@@ -169,6 +170,27 @@ void ServerListController::applySorting(int logicalIndex, Qt::SortOrder order)
     QHeaderView* header = context_.serverView->horizontalHeader();
     header->setSortIndicator(sortColumn_, sortOrder_);
     context_.serverFilterModel->sort(sortColumn_, sortOrder_);
+
+    updateReorderAvailability();
+    updateSelectionForVisibleRows_();
+    updateActionState_();
+    updateQrPreview_();
+}
+
+void ServerListController::clearSorting()
+{
+    if (context_.serverView == nullptr
+        || context_.serverView->horizontalHeader() == nullptr
+        || context_.serverFilterModel == nullptr) {
+        return;
+    }
+
+    sortColumn_ = -1;
+    sortOrder_ = Qt::AscendingOrder;
+    context_.serverView->horizontalHeader()->setSortIndicator(-1, Qt::AscendingOrder);
+    // Column -1 is the proxy's "no sort": rows return to source order, and
+    // captureSortState() persists -1 so the next launch starts unsorted too.
+    context_.serverFilterModel->sort(-1, Qt::AscendingOrder);
 
     updateReorderAvailability();
     updateSelectionForVisibleRows_();

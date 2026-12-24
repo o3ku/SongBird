@@ -127,10 +127,22 @@ OperationResult XrayCoreBackend::validateServer(const VmessItem& server) const
 
 QJsonObject XrayCoreBackend::buildClientRoot(const Config& config, const VmessItem& server) const
 {
-    const QJsonArray outbounds = buildOutbounds(config, server);
+    return buildClientRoot(config, server, std::nullopt);
+}
+
+QJsonObject XrayCoreBackend::buildClientRoot(
+    const Config& config,
+    const VmessItem& server,
+    const std::optional<GroupPlan>& groupPlan) const
+{
+    QStringList memberTags;
+    const QJsonArray outbounds = buildOutbounds(config, server, groupPlan, &memberTags);
     if (outbounds.isEmpty()) {
         return {};
     }
+    const bool renderedGroup = memberTags.size() >= 2
+        && groupPlan.has_value() && groupPlan->isValid();
+    const QString groupName = renderedGroup ? groupPlan->resolvedGroupName() : QString();
 
     QJsonObject root;
     root.insert(QStringLiteral("log"), buildLog(config));
@@ -139,9 +151,47 @@ QJsonObject XrayCoreBackend::buildClientRoot(const Config& config, const VmessIt
 
     const std::optional<RoutingItem> selectedRouting = RoutingConfigFragments::resolveSelectedRouting(config);
     const RoutingItem* selectedRoutingPtr = selectedRouting.has_value() ? &*selectedRouting : nullptr;
-    const QJsonObject routing = RoutingConfigFragments::buildLegacyRouting(config, selectedRoutingPtr);
+    QJsonObject routing = RoutingConfigFragments::buildLegacyRouting(config, selectedRoutingPtr);
+    if (renderedGroup) {
+        // Every rule that named the fixed "proxy" outbound now names the
+        // balancer instead. A rule cannot carry both tags, so outboundTag
+        // is removed, not just shadowed. Direct/block rules are untouched.
+        QJsonArray rules = routing.value(QStringLiteral("rules")).toArray();
+        for (int index = 0; index < rules.size(); ++index) {
+            QJsonObject rule = rules.at(index).toObject();
+            if (rule.value(QStringLiteral("outboundTag")).toString() == QStringLiteral("proxy")) {
+                rule.remove(QStringLiteral("outboundTag"));
+                rule.insert(QStringLiteral("balancerTag"), groupName);
+                rules[index] = rule;
+            }
+        }
+        routing.insert(QStringLiteral("rules"), rules);
+
+        QJsonObject strategy;
+        strategy.insert(QStringLiteral("type"), QStringLiteral("leastPing"));
+        QJsonObject balancer;
+        balancer.insert(QStringLiteral("tag"), groupName);
+        balancer.insert(QStringLiteral("selector"), QJsonArray::fromStringList(memberTags));
+        balancer.insert(QStringLiteral("strategy"), strategy);
+        routing.insert(QStringLiteral("balancers"), QJsonArray{balancer});
+    }
     if (!routing.isEmpty()) {
         root.insert(QStringLiteral("routing"), routing);
+    }
+
+    if (renderedGroup) {
+        // leastPing reads its latencies from the observatory; without one
+        // the balancer has nothing to compare. The plan tolerance has no
+        // xray counterpart and is not emitted.
+        QJsonObject observatory;
+        observatory.insert(
+            QStringLiteral("subjectSelector"), QJsonArray::fromStringList(memberTags));
+        observatory.insert(QStringLiteral("probeUrl"), groupPlan->resolvedProbeUrl());
+        observatory.insert(
+            QStringLiteral("probeInterval"),
+            QStringLiteral("%1s").arg(groupPlan->resolvedIntervalSeconds()));
+        observatory.insert(QStringLiteral("enableConcurrency"), true);
+        root.insert(QStringLiteral("observatory"), observatory);
     }
 
     const QJsonObject dns = DnsConfigFragments::buildLegacyDns(config, selectedRoutingPtr);
@@ -248,8 +298,84 @@ QJsonArray XrayCoreBackend::buildInbounds(const Config& config)
     return inbounds;
 }
 
-QJsonArray XrayCoreBackend::buildOutbounds(const Config& config, const VmessItem& server)
+bool XrayCoreBackend::applyFragmentDialerProxy(const Config& config, QJsonObject& outbound)
 {
+    if (!config.dns().enableFragment) {
+        return false;
+    }
+    const QJsonObject streamSettings = outbound.value(QStringLiteral("streamSettings")).toObject();
+    if (streamSettings.value(QStringLiteral("security")).toString().trimmed().isEmpty()) {
+        return false;
+    }
+    QJsonObject sockopt = streamSettings.value(QStringLiteral("sockopt")).toObject();
+    if (!sockopt.value(QStringLiteral("dialerProxy")).toString().trimmed().isEmpty()) {
+        return false;
+    }
+    sockopt.insert(QStringLiteral("dialerProxy"), QStringLiteral("frag-proxy"));
+    QJsonObject updatedStreamSettings = streamSettings;
+    updatedStreamSettings.insert(QStringLiteral("sockopt"), sockopt);
+    outbound.insert(QStringLiteral("streamSettings"), updatedStreamSettings);
+    return true;
+}
+
+QJsonArray XrayCoreBackend::buildOutbounds(
+    const Config& config,
+    const VmessItem& server,
+    const std::optional<GroupPlan>& groupPlan,
+    QStringList* memberTags) const
+{
+    if (memberTags != nullptr) {
+        memberTags->clear();
+    }
+
+    if (groupPlan.has_value() && groupPlan->isValid()) {
+        const GroupPlan& plan = groupPlan.value();
+        QSet<QString> usedTags{
+            plan.resolvedGroupName(),
+            QStringLiteral("direct"),
+            QStringLiteral("block"),
+            QStringLiteral("frag-proxy")};
+        QJsonArray memberOutbounds;
+        QStringList tags;
+        bool needsFragmentOutbound = false;
+        int position = 0;
+        for (const VmessItem& node : plan.nodes) {
+            ++position;
+            // A plan is core-agnostic, so it can carry nodes this core
+            // cannot render; drop those instead of emitting an outbound
+            // xray would reject at startup.
+            if (!validateServer(node).success) {
+                continue;
+            }
+            QJsonObject outbound = XrayConfigFragments::buildPrimaryOutbound(config, node);
+            if (outbound.isEmpty()) {
+                continue;
+            }
+            const QString tag = groupPlanUniqueNodeName(node, usedTags, position);
+            outbound.insert(QStringLiteral("tag"), tag);
+            // Fragment dialling is per connection, so every member gets
+            // the dialerProxy, while the fragment outbound itself is
+            // emitted once below.
+            needsFragmentOutbound = applyFragmentDialerProxy(config, outbound)
+                || needsFragmentOutbound;
+            memberOutbounds.append(outbound);
+            tags.append(tag);
+        }
+        if (tags.size() >= 2) {
+            QJsonArray outbounds = memberOutbounds;
+            if (needsFragmentOutbound) {
+                outbounds.append(XrayConfigFragments::buildFragmentOutbound());
+            }
+            outbounds.append(XrayConfigFragments::buildDirectOutbound(config));
+            outbounds.append(XrayConfigFragments::buildBlackholeOutbound());
+            if (memberTags != nullptr) {
+                *memberTags = tags;
+            }
+            return outbounds;
+        }
+        // Fewer than two usable members: fall through to the fixed node.
+    }
+
     QJsonArray outbounds;
     QJsonObject primaryOutbound = XrayConfigFragments::buildPrimaryOutbound(config, server);
     if (primaryOutbound.isEmpty()) {
@@ -257,18 +383,8 @@ QJsonArray XrayCoreBackend::buildOutbounds(const Config& config, const VmessItem
         // direct/blackhole would silently route everything around the proxy.
         return {};
     }
-    if (config.dns().enableFragment) {
-        const QJsonObject streamSettings = primaryOutbound.value(QStringLiteral("streamSettings")).toObject();
-        if (!streamSettings.value(QStringLiteral("security")).toString().trimmed().isEmpty()) {
-            QJsonObject updatedStreamSettings = streamSettings;
-            QJsonObject sockopt = updatedStreamSettings.value(QStringLiteral("sockopt")).toObject();
-            if (sockopt.value(QStringLiteral("dialerProxy")).toString().trimmed().isEmpty()) {
-                sockopt.insert(QStringLiteral("dialerProxy"), QStringLiteral("frag-proxy"));
-                updatedStreamSettings.insert(QStringLiteral("sockopt"), sockopt);
-                primaryOutbound.insert(QStringLiteral("streamSettings"), updatedStreamSettings);
-                outbounds.append(XrayConfigFragments::buildFragmentOutbound());
-            }
-        }
+    if (applyFragmentDialerProxy(config, primaryOutbound)) {
+        outbounds.append(XrayConfigFragments::buildFragmentOutbound());
     }
     outbounds.append(primaryOutbound);
     outbounds.append(XrayConfigFragments::buildDirectOutbound(config));

@@ -5,6 +5,7 @@
 #include "domain/models/Config.h"
 
 class QCheckBox;
+class QLabel;
 class QComboBox;
 class QSpinBox;
 
@@ -18,6 +19,7 @@ public:
     void setConfig(const Config& config);
     void applyToConfig(Config& config) const;
     bool tunEnabled() const;
+    bool validate(QString* errorMessage);
 
 signals:
     void tunEnabledChanged(bool enabled);
@@ -34,4 +36,5 @@ private:
     QCheckBox* tunEnableIPv6AddressCheck_ = nullptr;
     QComboBox* tunIcmpRoutingCombo_ = nullptr;
     QComboBox* tunUdpRoutingCombo_ = nullptr;
+    QLabel* tunDisabledReason_ = nullptr;
 };

@@ -6,9 +6,12 @@
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScreen>
+#include <QShowEvent>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
@@ -18,6 +21,38 @@ CustomServerDialog::CustomServerDialog(QWidget* parent)
     : QDialog(parent)
 {
     setupUi();
+}
+
+void CustomServerDialog::showEvent(QShowEvent* event)
+{
+    QDialog::showEvent(event);
+    clampToAvailableGeometry();
+}
+
+void CustomServerDialog::clampToAvailableGeometry()
+{
+    QScreen* screen = QGuiApplication::screenAt(frameGeometry().center());
+    if (screen == nullptr) {
+        screen = QGuiApplication::primaryScreen();
+    }
+    if (screen == nullptr) {
+        return;
+    }
+    const QRect available = screen->availableGeometry();
+    const QSize frameExtra = frameGeometry().size() - size();
+    const int width = qMin(width(),
+        qMax(available.width() - frameExtra.width(), minimumWidth()));
+    const int height = qMin(height(),
+        qMax(available.height() - frameExtra.height(), minimumHeight()));
+    if (width != this->width() || height != this->height()) {
+        resize(width, height);
+    }
+    QRect frame = frameGeometry();
+    frame.moveLeft(qBound(available.left(), frame.left(),
+        qMax(available.left(), available.right() - frame.width() + 1)));
+    frame.moveTop(qBound(available.top(), frame.top(),
+        qMax(available.top(), available.bottom() - frame.height() + 1)));
+    move(frame.topLeft());
 }
 
 void CustomServerDialog::setServer(const VmessItem& server, const QString& resolvedPath)
@@ -49,6 +84,7 @@ void CustomServerDialog::setupUi()
 {
     setWindowTitle(tr("Custom Server"));
     resize(560, 220);
+    setMinimumWidth(340);
 
     remarksEdit_ = new QLineEdit(this);
 
@@ -79,6 +115,7 @@ void CustomServerDialog::setupUi()
     DialogUtils::localizeStandardDialogButtonBox(buttonBox_);
 
     auto* formLayout = new QFormLayout();
+    formLayout->setRowWrapPolicy(QFormLayout::WrapLongRows);
     formLayout->addRow(tr("Remarks"), remarksEdit_);
     formLayout->addRow(tr("Config File"), fileRowWidget);
     formLayout->addRow(tr("Core"), coreCombo_);

@@ -64,7 +64,15 @@ QString readProcessOutput(QProcess& process)
 
 void stopProcess(QProcess& process, int timeoutMs)
 {
+    // Same as the main core host: on Windows terminate() posts WM_CLOSE,
+    // which a console core with no window never acts on, so every speed
+    // test used to burn the full timeout before the kill below. The
+    // temporary core holds no state worth a graceful shutdown.
+#ifdef Q_OS_WIN
+    process.kill();
+#else
     process.terminate();
+#endif
     if (!process.waitForFinished(timeoutMs)) {
         process.kill();
         process.waitForFinished(timeoutMs);

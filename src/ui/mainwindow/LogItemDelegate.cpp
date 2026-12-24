@@ -1,5 +1,6 @@
 #include "ui/mainwindow/LogItemDelegate.h"
 
+#include "common/LogSeverity.h"
 #include "ui/models/LogListModel.h"
 #include "ui/theme/AppTheme.h"
 
@@ -119,8 +120,19 @@ void LogItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& optio
     }
     layout.endLayout();
 
+    // Colour by level, from the severity the model stored with the line --
+    // never re-derived from the text. Info keeps the theme text colour so
+    // the routine lines stay quiet and the warning/error lines stand out.
+    const auto severity = static_cast<LogSeverity>(index.data(LogListModel::SeverityRole).toInt());
+    QColor textColor = opt.palette.color(QPalette::Text);
+    if (severity == LogSeverity::Error) {
+        textColor = QColor(AppTheme::errorColor());
+    } else if (severity == LogSeverity::Warning) {
+        textColor = QColor(AppTheme::warningColor());
+    }
+
     painter->save();
-    painter->setPen(opt.palette.color(QPalette::Text));
+    painter->setPen(textColor);
     painter->translate(option.rect.left() + HorizontalPadding, option.rect.top() + VerticalPadding);
     layout.draw(painter, QPointF(0.0, 0.0));
     painter->restore();

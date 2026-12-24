@@ -56,6 +56,11 @@ QString AutoSwitchCoordinator::displayNameFor(const QString& indexId) const
 
 void AutoSwitchCoordinator::handleSessionFailure()
 {
+    // Group mode: the core already switches members itself, so a session
+    // failure is not this coordinator's to answer with another switch.
+    if (deps_.groupModeActive && deps_.groupModeActive()) {
+        return;
+    }
     if (!deps_.autoSwitchEnabled || !deps_.autoSwitchEnabled()) {
         return;
     }
@@ -183,6 +188,12 @@ void AutoSwitchCoordinator::finishFailoverProbe()
 {
     failoverProbePending_ = false;
 
+    // Same group-mode suppression as handleSessionFailure(), for a probe
+    // that was already in flight when group mode became active.
+    if (deps_.groupModeActive && deps_.groupModeActive()) {
+        return;
+    }
+
     // The user may have started (or be starting) a proxy while the probe ran: their choice
     // outranks a decision about a failure they may have already answered.
     if (deps_.proxyOccupied && deps_.proxyOccupied()) {
@@ -228,6 +239,12 @@ void AutoSwitchCoordinator::finishFailoverProbe()
 
 void AutoSwitchCoordinator::runWarmRound()
 {
+    // Group mode: the core measures and selects members itself; warm
+    // probing would only duplicate that work. noteSessionActivated()
+    // reaches the warm round through here, so it is covered too.
+    if (deps_.groupModeActive && deps_.groupModeActive()) {
+        return;
+    }
     if (failoverProbePending_) {
         return;
     }

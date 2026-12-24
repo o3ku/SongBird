@@ -29,28 +29,9 @@ SettingsDialogRunner::Result SettingsDialogRunner::exec(
     const QList<CoreType>& existingCoreTypes,
     const std::weak_ptr<char>& lifetimeGuard) const
 {
-    struct ThreadJoiner {
-        QVector<QPointer<QThread>> threads;
-
-        ~ThreadJoiner()
-        {
-            constexpr unsigned long kCoreVersionProbeJoinMs = 8000;
-            const QVector<QPointer<QThread>> threadList = threads;
-            for (const QPointer<QThread>& threadGuard : threadList) {
-                QThread* thread = threadGuard.data();
-                if (thread == nullptr) {
-                    continue;
-                }
-                thread->requestInterruption();
-                thread->quit();
-                while (!thread->wait(kCoreVersionProbeJoinMs)) {
-                    thread->requestInterruption();
-                    thread->quit();
-                }
-            }
-        }
-    } threadJoiner;
-
+    // Version probes are not joined when the dialog closes: a stuck probe
+    // froze the GUI in the join loop. The lifetime/dialog guards make a
+    // late result a no-op, and the tracker owns the threads.
     Result result;
 
     SettingsDialog dialog(parent_);
@@ -75,10 +56,7 @@ SettingsDialogRunner::Result SettingsDialogRunner::exec(
                     }, Qt::QueuedConnection);
                 }
             },
-            [this, &threadJoiner](QThread* worker) {
-                threadJoiner.threads.append(worker);
-                trackThread_(worker);
-            });
+            [this](QThread* worker) { trackThread_(worker); });
         thread->start();
     }
 

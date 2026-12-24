@@ -57,6 +57,7 @@ private slots:
     void subscriptionClashQuotedNameKeepsHash();
     void subscriptionClashNodeDoesNotInheritPreviousNodeFields();
     void subscriptionClashMalformedFlowItemDoesNotAbsorbFollowingFields();
+    void subscriptionClashDeeplyNestedFlowValueFailsWithoutCrashing();
     void subscriptionClashNodeWithoutNameDoesNotClaimPreviousName();
     void subscriptionClashNamesTheNodeItCouldNotUseWithoutType();
     void subscriptionClashKeepsEveryNodeThatFollowsOneItCannotUse();
@@ -1048,6 +1049,19 @@ void SubscriptionParserTests::subscriptionClashMalformedFlowItemDoesNotAbsorbFol
     // read, so it is counted -- as itself, not as the node it failed to become.
     QVERIFY(report.hasSkippedNodes());
     QCOMPARE(report.skippedTypes.constFirst(), QStringLiteral("(malformed flow item) here"));
+}
+
+void SubscriptionParserTests::subscriptionClashDeeplyNestedFlowValueFailsWithoutCrashing()
+{
+    // A subscription document is network input: one line of deep flow
+    // nesting must fail as a malformed item, not recurse until the stack
+    // overflows and takes the process down.
+    const QString nested = QString(5000, QChar('[')) + QString(5000, QChar(']'));
+    const QString yaml = QStringLiteral("proxies:\n  - { name: deep, type: trojan, server: 1.1.1.1, port: 443, password: pw, extra: ")
+        + nested + QStringLiteral(" }\n");
+
+    const SubscriptionParseReport report = SubscriptionContentParser::parseManyWithReport(yaml);
+    QCOMPARE(report.items.size(), 0);
 }
 
 void SubscriptionParserTests::subscriptionClashNodeWithoutNameDoesNotClaimPreviousName()

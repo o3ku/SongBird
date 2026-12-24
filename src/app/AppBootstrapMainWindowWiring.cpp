@@ -24,6 +24,8 @@
 #include "domain/models/CoreTypeItem.h"
 #include "domain/models/RuntimeState.h"
 #include "runtime/CoreLaunchCompatDecision.h"
+#include "common/DataSizeFormatter.h"
+#include "services/CoreControlApiClient.h"
 #include "services/RoutingService.h"
 #include "services/ServerService.h"
 #include "ui/mainwindow/MainWindow.h"
@@ -61,6 +63,48 @@ void AppBootstrap::wireMainWindow()
     wireTraySignals();
 }
 
+void AppBootstrap::appendCoreOutput(const QString& sourceTag, const QString& line, LogSeverity severity)
+{
+    // Repeated core lines are aggregated (see CoreLogAggregator): the first few
+    // of a fingerprint in a minute pass verbatim, the rest are counted into one
+    // summary. Without this a single misrouted traffic class can print tens of
+    // thousands of identical ERRORs a day and evict every useful line from both
+    // the panel and the log file's retention window.
+    const QList<CoreLogAggregator::Emission> emissions =
+        coreLogAggregator_.offer(sourceTag, line, severity);
+    for (const CoreLogAggregator::Emission& emission : emissions) {
+        if (emission.suppressedCount > 0) {
+            appendResult(
+                OperationResult::ok(
+                    QCoreApplication::translate(
+                        "AppBootstrap", "%1 | repeated %2 more times in the last minute: %3")
+                        .arg(emission.sourceTag)
+                        .arg(emission.suppressedCount)
+                        .arg(emission.line)),
+                emission.severity);
+        } else {
+            appendResult(
+                OperationResult::ok(
+                    QStringLiteral("%1 | %2").arg(emission.sourceTag, emission.line)),
+                emission.severity);
+        }
+    }
+}
+
+void AppBootstrap::flushCoreLogSummaries()
+{
+    for (const CoreLogAggregator::Emission& emission : coreLogAggregator_.flushAll()) {
+        appendResult(
+            OperationResult::ok(
+                QCoreApplication::translate(
+                    "AppBootstrap", "%1 | repeated %2 more times in the last minute: %3")
+                    .arg(emission.sourceTag)
+                    .arg(emission.suppressedCount)
+                    .arg(emission.line)),
+            emission.severity);
+    }
+}
+
 void AppBootstrap::wireProxySessionSignals()
 {
     QObject::connect(objects_->proxySession.get(), &ProxySession::phaseChanged,
@@ -78,11 +122,11 @@ void AppBootstrap::wireProxySessionSignals()
                      });
     // A core writes into a pipe this process reads, so without a tag its lines
     // are indistinguishable from ours once they are in the panel -- the panel is
-    // where the two meet. Core lines are tagged "core | " so the level can be
-    // read from the line itself rather than assigned, because the core is the one
-    // line itself rather than assigned, because the core is the one that judged
-    // it; the line is forwarded verbatim, so a line copied out of the panel still
-    // matches the same line in the core's own log file.
+    // where the two meet. Core lines are tagged "core | " and the level is read
+    // from the line itself rather than assigned, because the core is the one
+    // that judged it. Lines pass verbatim (appendCoreOutput aggregates only
+    // repeats), so a line copied out of the panel still matches the same line
+    // in the core's own log file.
     QObject::connect(objects_->proxySession.get(), &ProxySession::coreOutput,
                      objects_->mainWindow.get(), [this](const QString& line) {
                          // The core belongs to whichever activation started it, and a report
@@ -93,8 +137,8 @@ void AppBootstrap::wireProxySessionSignals()
                          const QString tagged = activationId.isEmpty()
                              ? line
                              : QStringList{activationId, line}.join(QStringLiteral(" | "));
-                         appendResult(OperationResult::ok(QStringLiteral("core | %1").arg(tagged)),
-                                      logSeverityFromCoreOutput(line));
+                         appendCoreOutput(
+                             QStringLiteral("core"), tagged, logSeverityFromCoreOutput(line));
                      });
     QObject::connect(objects_->proxySession.get(), &ProxySession::auxiliaryCoreOutput,
                      objects_->mainWindow.get(), [this](const QString& line) {
@@ -102,8 +146,8 @@ void AppBootstrap::wireProxySessionSignals()
                          const QString tagged = activationId.isEmpty()
                              ? line
                              : QStringList{activationId, line}.join(QStringLiteral(" | "));
-                         appendResult(OperationResult::ok(QStringLiteral("tun-compat | %1").arg(tagged)),
-                                      logSeverityFromCoreOutput(line));
+                         appendCoreOutput(
+                             QStringLiteral("tun-compat"), tagged, logSeverityFromCoreOutput(line));
                      });
     QObject::connect(objects_->proxySession.get(), &ProxySession::failed,
                      objects_->mainWindow.get(), [this](const QString& reason) {
@@ -120,6 +164,19 @@ void AppBootstrap::wireProxySessionSignals()
                                           LogSeverity::Warning);
                              setCurrentActivationPending_ = false;
                          }
+                         // The session is over: generated configs (credentials)
+                         // do not outlive it, and terminal variables go back
+                         // to the user's values. Both are idempotent when the
+                         // stopped handler already ran them, and a following
+                         // auto-switch start regenerates/re-applies.
+                         restoreTerminalProxy();
+                         removeGeneratedRuntimeConfigs();
+                         stopControlApiPolling();
+                         // Whether the dead session really rendered a group
+                         // decides if auto-switch is suppressed; sync from
+                         // the rendered outcome, not the prepared plan.
+                         pendingGroupNodeCount_ = 0;
+                         syncGroupPlanActiveFromSession();
                          syncStatusIndicators();
                          // The auto-switch decision runs after the teardown above is done: the
                          // session is stopped by the time failed arrives, so this handler is
@@ -136,13 +193,69 @@ void AppBootstrap::wireProxySessionSignals()
                              systemProxyUndoWarning_.clear();
                              syncStatusIndicators();
                          }
+                         // Activation confirms what the backend rendered:
+                         // groupPlanActive_ (and the group-mode log line)
+                         // follow that outcome, so a fallback to the fixed
+                         // node neither suppresses failover nor claims
+                         // group mode.
+                         syncGroupPlanActiveFromSession();
                          // Any successful activation ends an auto-switch failure streak and
                          // kicks the warm round, so the group's data is fresh while this
                          // session lives.
                          if (objects_->autoSwitchCoordinator != nullptr) {
                              objects_->autoSwitchCoordinator->noteSessionActivated();
                          }
+                         applyTerminalProxyPreference();
+                         startControlApiPolling();
+                         if (objects_->mainWindow != nullptr) {
+                             objects_->mainWindow->setCoreSelectedNodeText(groupModeStatusText());
+                         }
                      });
+    if (objects_->coreControlApiClient != nullptr) {
+        QObject::connect(objects_->coreControlApiClient.get(),
+                         &CoreControlApiClient::currentSelectionChanged,
+                         objects_->mainWindow.get(),
+                         [this](const QString&, const QString& now) {
+                             // An empty `now` is the client clearing a
+                             // selection it can no longer confirm; a
+                             // non-empty one only counts while the group
+                             // really rendered.
+                             coreSelectedNodeId_ = groupPlanActuallyActive() ? now : QString();
+                             if (objects_->mainWindow != nullptr) {
+                                 objects_->mainWindow->setCoreSelectedNodeText(groupModeStatusText());
+                             }
+                         });
+        QObject::connect(objects_->coreControlApiClient.get(),
+                         &CoreControlApiClient::trafficUpdated,
+                         objects_->mainWindow.get(),
+                         [this](qint64 upBps, qint64 downBps, int connectionCount) {
+                             if (objects_->mainWindow == nullptr || !config_.ui().showRealtimeTraffic) {
+                                 return;
+                             }
+                             objects_->mainWindow->setRealtimeTrafficText(
+                                 QStringLiteral("\u2191 %1/s \u2193 %2/s \u00b7 %3")
+                                     .arg(formatByteCount(static_cast<quint64>(qMax<qint64>(0, upBps))),
+                                          formatByteCount(static_cast<quint64>(qMax<qint64>(0, downBps))))
+                                     .arg(connectionCount));
+                         });
+        QObject::connect(objects_->coreControlApiClient.get(),
+                         &CoreControlApiClient::availabilityChanged,
+                         objects_->mainWindow.get(),
+                         [this](bool available) {
+                             if (!available) {
+                                 // No stale group node beside cleared
+                                 // traffic: fall back to the bare group
+                                 // label (or nothing in fixed mode) until
+                                 // polling confirms a selection again.
+                                 coreSelectedNodeId_.clear();
+                                 if (objects_->mainWindow != nullptr) {
+                                     objects_->mainWindow->setRealtimeTrafficText(QString());
+                                     objects_->mainWindow->setCoreSelectedNodeText(
+                                         groupModeStatusText());
+                                 }
+                             }
+                         });
+    }
     QObject::connect(objects_->proxySession.get(), &ProxySession::systemProxyUndoFailed,
                      objects_->mainWindow.get(), [this](const QString& warning) {
                          // Display only, like the exit-location warning: a log line and a
@@ -153,6 +266,20 @@ void AppBootstrap::wireProxySessionSignals()
                      });
     QObject::connect(objects_->proxySession.get(), &ProxySession::stopped,
                      objects_->mainWindow.get(), [this]() {
+                         if (!objects_->proxySession->isTransitioning()) {
+                             restoreTerminalProxy();
+                             // Generated configs carry credentials and are
+                             // regenerated on the next start; a plain stop
+                             // removes them too, not only exit. Transitioning
+                             // (restart/switch) keeps them for the core that
+                             // is about to read them.
+                             removeGeneratedRuntimeConfigs();
+                             stopControlApiPolling();
+                             // The rendered outcome stays until the next
+                             // start, so a failure handler can still tell
+                             // whether the dead session really was group
+                             // mode or had fallen back to the fixed node.
+                         }
                          syncStatusIndicators();
                      });
     QObject::connect(objects_->proxySession.get(), &ProxySession::logMessage,

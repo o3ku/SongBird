@@ -17,7 +17,24 @@ private slots:
     void updateSingBoxRuleSetRejectsUnsupportedTag();
     void updateCoreGeoFileSavesUnderTheNameTheCoreReads();
     void updateCoreGeoFileRejectsAnIncompleteRequirement();
+    void updateRejectsHtmlAndFallsBackToMirror();
+    void updateKeepsExistingFileWhenEverySourceIsInvalid();
 };
+
+namespace {
+
+// Above the download validation floors (.dat >= 100 KiB, .srs >= 1 KiB).
+QByteArray geoPayload()
+{
+    return QByteArray(200 * 1024, 'g');
+}
+
+QByteArray ruleSetPayload()
+{
+    return QByteArray(4 * 1024, 'r');
+}
+
+} // namespace
 
 void GeoResourceUpdateServiceTests::updateReportsProgressAndWritesGeoFile()
 {
@@ -28,7 +45,7 @@ void GeoResourceUpdateServiceTests::updateReportsProgressAndWritesGeoFile()
     GeoResourceUpdateService service(
         directory.path(),
         [](const QUrl&, QByteArray* content) {
-            *content = QByteArray("geo-payload");
+            *content = geoPayload();
             return OperationResult::ok();
         },
         [&progressMessages](const QString& message) {
@@ -42,7 +59,7 @@ void GeoResourceUpdateServiceTests::updateReportsProgressAndWritesGeoFile()
 
     QFile file(directory.filePath(QStringLiteral("geoip.dat")));
     QVERIFY(file.open(QIODevice::ReadOnly));
-    QCOMPARE(file.readAll(), QByteArray("geo-payload"));
+    QCOMPARE(file.readAll(), geoPayload());
 
     QVERIFY(progressMessages.contains(QStringLiteral("Downloading geoip.dat...")));
     QVERIFY(std::any_of(
@@ -75,7 +92,7 @@ void GeoResourceUpdateServiceTests::updateSingBoxRuleSetWritesRuleSetFile()
         directory.path(),
         [&requestedUrl](const QUrl& url, QByteArray* content) {
             requestedUrl = url.toString();
-            *content = QByteArray("rule-set-payload");
+            *content = ruleSetPayload();
             return OperationResult::ok();
         });
 
@@ -88,7 +105,7 @@ void GeoResourceUpdateServiceTests::updateSingBoxRuleSetWritesRuleSetFile()
     QVERIFY(QFile::exists(ruleSetPath));
     QFile file(ruleSetPath);
     QVERIFY(file.open(QIODevice::ReadOnly));
-    QCOMPARE(file.readAll(), QByteArray("rule-set-payload"));
+    QCOMPARE(file.readAll(), ruleSetPayload());
 }
 
 void GeoResourceUpdateServiceTests::updateSingBoxRuleSetRejectsUnsupportedTag()
@@ -115,7 +132,7 @@ void GeoResourceUpdateServiceTests::updateCoreGeoFileSavesUnderTheNameTheCoreRea
         directory.path(),
         [&requestedUrl](const QUrl& url, QByteArray* content) {
             requestedUrl = url.toString();
-            *content = QByteArray("geosite-payload");
+            *content = geoPayload();
             return OperationResult::ok();
         },
         [&progressMessages](const QString& message) {
@@ -160,7 +177,7 @@ void GeoResourceUpdateServiceTests::updateCoreGeoFileSavesUnderTheNameTheCoreRea
     QVERIFY(QFile::exists(savedPath));
     QFile file(savedPath);
     QVERIFY(file.open(QIODevice::ReadOnly));
-    QCOMPARE(file.readAll(), QByteArray("geosite-payload"));
+    QCOMPARE(file.readAll(), geoPayload());
 }
 
 void GeoResourceUpdateServiceTests::updateCoreGeoFileRejectsAnIncompleteRequirement()
@@ -184,6 +201,61 @@ void GeoResourceUpdateServiceTests::updateCoreGeoFileRejectsAnIncompleteRequirem
     QVERIFY(result.message.contains(QStringLiteral("No download source for geo file GeoSite.dat")));
     QVERIFY(!downloadAttempted);
     QVERIFY(!QFile::exists(QDir(directory.path()).filePath(QStringLiteral("GeoSite.dat"))));
+}
+
+void GeoResourceUpdateServiceTests::updateRejectsHtmlAndFallsBackToMirror()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    QStringList attemptedHosts;
+    GeoResourceUpdateService service(
+        directory.path(),
+        [&attemptedHosts](const QUrl& url, QByteArray* content) {
+            attemptedHosts.append(url.host());
+            if (url.host() == QStringLiteral("github.com")) {
+                *content = QByteArray("<!DOCTYPE html><html>error</html>");
+            } else {
+                *content = geoPayload();
+            }
+            return OperationResult::ok();
+        });
+
+    const OperationResult result = service.update(QStringLiteral("geoip"));
+
+    QVERIFY2(result.success, qPrintable(result.message));
+    // Origin first: the first attempt is github.com, and its HTML error
+    // page is discarded in favour of the next candidate.
+    QVERIFY(attemptedHosts.size() >= 2);
+    QCOMPARE(attemptedHosts.first(), QStringLiteral("github.com"));
+    QFile file(directory.filePath(QStringLiteral("geoip.dat")));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), geoPayload());
+}
+
+void GeoResourceUpdateServiceTests::updateKeepsExistingFileWhenEverySourceIsInvalid()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    QFile existing(directory.filePath(QStringLiteral("geoip.dat")));
+    QVERIFY(existing.open(QIODevice::WriteOnly));
+    existing.write(geoPayload());
+    existing.close();
+
+    GeoResourceUpdateService service(
+        directory.path(),
+        [](const QUrl&, QByteArray* content) {
+            *content = QByteArray("<html>mirror error page</html>");
+            return OperationResult::ok();
+        });
+
+    const OperationResult result = service.update(QStringLiteral("geoip"));
+
+    QVERIFY(!result.success);
+    QFile file(directory.filePath(QStringLiteral("geoip.dat")));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), geoPayload());
 }
 
 QTEST_MAIN(GeoResourceUpdateServiceTests)

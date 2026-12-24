@@ -11,6 +11,7 @@
 #include <QTextEdit>
 
 #include "common/RoutingValuePattern.h"
+#include "ui/theme/AppTheme.h"
 #include "ui/dialogs/RoutingBaseRouteCard.h"
 #include "ui/dialogs/RoutingCustomRuleSupport.h"
 #include "domain/models/RoutingProfiles.h"
@@ -33,6 +34,56 @@ void clearLayout(QLayout* layout)
         }
         delete item;
     }
+}
+
+void markInvalid(QWidget* widget, bool invalid)
+{
+    if (widget == nullptr) {
+        return;
+    }
+    widget->setStyleSheet(invalid
+        ? QStringLiteral("%1 { border: 1px solid %2; border-radius: 4px; }")
+              .arg(QString::fromLatin1(widget->metaObject()->className()), AppTheme::errorColor())
+        : QString());
+}
+
+// Protocol names either core can match on. tcp/udp are the network names the
+// placeholder has always suggested; the rest are the sniffed protocols
+// sing-box and Xray accept in a routing rule.
+bool isKnownProtocol(const QString& value)
+{
+    static const QStringList known = {
+        QStringLiteral("tcp"), QStringLiteral("udp"), QStringLiteral("http"),
+        QStringLiteral("tls"), QStringLiteral("quic"), QStringLiteral("dns"),
+        QStringLiteral("stun"), QStringLiteral("dtls"), QStringLiteral("ssh"),
+        QStringLiteral("rdp"), QStringLiteral("ntp"), QStringLiteral("bittorrent")};
+    return known.contains(value.trimmed().toLower());
+}
+
+// "443", "53, 443" or "8000-9000"; every number a real port, ranges ascending.
+bool isValidPortList(const QString& text)
+{
+    const QStringList tokens = text.split(QChar(','), Qt::SkipEmptyParts);
+    if (tokens.isEmpty()) {
+        return false;
+    }
+    for (const QString& token : tokens) {
+        const QString trimmed = token.trimmed();
+        const QStringList bounds = trimmed.split(QChar('-'));
+        if (bounds.size() > 2) {
+            return false;
+        }
+        int previous = 0;
+        for (const QString& bound : bounds) {
+            bool ok = false;
+            const int port = bound.trimmed().toInt(&ok);
+            if (!ok || port < 1 || port > 65535 || port < previous) {
+                return false;
+            }
+            previous = port;
+        }
+    }
+    return true;
 }
 
 } // namespace
@@ -66,6 +117,60 @@ QList<RoutingRule> RoutingSettingsPageWidget::routingCustomRules() const
 QString RoutingSettingsPageWidget::settingsRoutingRuleTabKey() const
 {
     return selectedRoutingCustomRuleTabKey();
+}
+
+bool RoutingSettingsPageWidget::validate(QString* errorMessage)
+{
+    QWidget* firstInvalid = nullptr;
+    QString firstTabKey;
+    QString firstError;
+    for (const QString& action : RoutingCustomRuleSupport::actionOrder()) {
+        const CustomRuleEditors editors = customRuleEditors_.value(action);
+        const QString tabName = action.toUpper();
+        if (editors.protocolEdit != nullptr) {
+            QString badProtocol;
+            for (const QString& protocol :
+                 RoutingCustomRuleSupport::splitValues(editors.protocolEdit->toPlainText())) {
+                if (!isKnownProtocol(protocol)) {
+                    badProtocol = protocol;
+                    break;
+                }
+            }
+            markInvalid(editors.protocolEdit, !badProtocol.isEmpty());
+            if (!badProtocol.isEmpty() && firstInvalid == nullptr) {
+                firstInvalid = editors.protocolEdit;
+                firstTabKey = action;
+                firstError = tr(
+                    "%1 protocol \"%2\" is not one a core can match. Use one per line "
+                    "from: tcp, udp, http, tls, quic, dns, stun, dtls, ssh, rdp, ntp, "
+                    "bittorrent - or leave it empty to match any protocol.")
+                                 .arg(tabName, badProtocol);
+            }
+        }
+        if (editors.portEdit != nullptr) {
+            const QString portText = editors.portEdit->text().trimmed();
+            const bool portValid = portText.isEmpty() || isValidPortList(portText);
+            markInvalid(editors.portEdit, !portValid);
+            if (!portValid && firstInvalid == nullptr) {
+                firstInvalid = editors.portEdit;
+                firstTabKey = action;
+                firstError = tr(
+                    "%1 port \"%2\" is not valid. Use ports from 1 to 65535, separated "
+                    "by commas, with ranges like 8000-9000 - or leave it empty to match "
+                    "any port.")
+                                 .arg(tabName, portText);
+            }
+        }
+    }
+    if (firstInvalid != nullptr) {
+        selectRoutingCustomRuleTab(firstTabKey);
+        if (errorMessage != nullptr) {
+            *errorMessage = firstError;
+        }
+        firstInvalid->setFocus();
+        return false;
+    }
+    return true;
 }
 
 void RoutingSettingsPageWidget::reloadRoutingPresentation(int selectedRow)
@@ -278,6 +383,25 @@ void RoutingSettingsPageWidget::updateRoutingValueWarnings()
     // detectable here. Without this the value would reach the generated config and turn into a
     // rule that silently never matches.
     QStringList lines;
+    for (const QString& action : RoutingCustomRuleSupport::actionOrder()) {
+        const CustomRuleEditors editors = customRuleEditors_.value(action);
+        if (editors.protocolEdit != nullptr) {
+            for (const QString& protocol :
+                 RoutingCustomRuleSupport::splitValues(editors.protocolEdit->toPlainText())) {
+                if (!isKnownProtocol(protocol)) {
+                    lines.append(tr("%1 protocol \"%2\" is not one a core can match.")
+                                     .arg(action.toUpper(), protocol));
+                }
+            }
+        }
+        if (editors.portEdit != nullptr) {
+            const QString portText = editors.portEdit->text().trimmed();
+            if (!portText.isEmpty() && !isValidPortList(portText)) {
+                lines.append(tr("%1 port \"%2\" is not a valid port or range (1-65535).")
+                                 .arg(action.toUpper(), portText));
+            }
+        }
+    }
     const QList<RoutingValuePattern::Issue> issues = RoutingValuePattern::issuesForValues(domains, ips);
     for (const RoutingValuePattern::Issue& issue : issues) {
         const QString field = issue.field == QLatin1String("ip") ? tr("IP") : tr("Domain");

@@ -54,8 +54,14 @@ void configurePackageTable(QTableWidget* table, const QStringList& headerLabels)
     table->verticalHeader()->setSectionResizeMode(QHeaderView::Fixed);
     table->verticalHeader()->setDefaultSectionSize(rowHeight);
     table->verticalHeader()->setMinimumSectionSize(rowHeight);
+    // App and package names share the leftover width and elide (the full
+    // name is in the tooltip). Sizing App to its longest entry used to
+    // push the total past the viewport and summon a horizontal
+    // scrollbar on a narrow dialog.
+    table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    table->setTextElideMode(Qt::ElideRight);
     table->horizontalHeader()->setSectionResizeMode(EnabledColumn, QHeaderView::ResizeToContents);
-    table->horizontalHeader()->setSectionResizeMode(AppColumn, QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(AppColumn, QHeaderView::Stretch);
     table->horizontalHeader()->setSectionResizeMode(PackageColumn, QHeaderView::Stretch);
     table->horizontalHeader()->setSectionsClickable(true);
     table->horizontalHeader()->setHighlightSections(false);

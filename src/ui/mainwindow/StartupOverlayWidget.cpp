@@ -223,19 +223,20 @@ void StartupOverlayWidget::rebuildItems(const QStringList& items)
         label->setObjectName(QStringLiteral("loadingChecklistItem"));
         label->setTextInteractionFlags(Qt::TextSelectableByMouse);
         label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        label->setWordWrap(false);
-        label->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+        label->setWordWrap(true);
+        label->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         rowLayout->addWidget(label, 0, Qt::AlignLeft | Qt::AlignVCenter);
 
         auto* detailLabel = new QLabel(row);
         detailLabel->setObjectName(QStringLiteral("loadingChecklistDetail"));
         detailLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
         detailLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        detailLabel->setWordWrap(false);
-        detailLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        detailLabel->setMinimumWidth(140);
+        // Wrap within the row instead of forcing a minimum width that
+        // overflows a narrow window; the text is still elided to the
+        // maximum width first, with the full detail in the tooltip.
+        detailLabel->setWordWrap(true);
+        detailLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         detailLabel->setMaximumWidth(ChecklistDetailMaximumWidth);
-        detailLabel->setFixedHeight(detailLabel->fontMetrics().height() + 2);
         rowLayout->addWidget(detailLabel, 1, Qt::AlignRight | Qt::AlignVCenter);
 
         updateChecklistRow(row, item);

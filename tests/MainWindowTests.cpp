@@ -48,6 +48,7 @@
 #include "ui/mainwindow/MainWindowServerSelectionSupport.h"
 #include "ui/mainwindow/MainWindowTitleSupport.h"
 #include "ui/mainwindow/ServerEmptyStatePolicy.h"
+#include "ui/mainwindow/ServerTableColumnLayoutPolicy.h"
 #include "ui/mainwindow/ServerTableEmptyStateWidget.h"
 #include "ui/mainwindow/ServerTableView.h"
 #include "ui/mainwindow/StatusBarSupport.h"
@@ -101,6 +102,9 @@ private slots:
     void subscriptionViewSupportMapsTabKeysAndLabels();
     void subscriptionServerIndexIdsSkipsOtherSubscriptionsAndBlankIds();
     void windowLayoutStateSupportCapturesAndRestoresServerColumnWidths();
+    void serverTableColumnLayoutPolicyClampsAndSharesWidth();
+    void mediumMainWindowHidesAddressAndAutoCollapsesSharePanel();
+    void serverTableDraggedWideColumnDoesNotPushResultOutOfView();
     void trayMenuSupportBuildsServerAndRoutingEntries();
     void trayMenuSupportFiltersServersToCurrentSubscriptionGroup();
     void trayMenuSupportReservesIconColumnForPlainItems();
@@ -147,6 +151,7 @@ private slots:
     void windowTitleSupportFormatsAndElidesRuntimeState();
     void coreStatusRemainsStartingUntilStrictActivation();
     void runtimeStatusLabelsRemainVisibleInStatusBar();
+    void realtimeTrafficAndCoreSelectedNodeLabelsShowAndHide();
     void serverSelectionDoesNotShowTransientStatusMessage();
     void longBackgroundTaskStatusUsesThreeDotsAndTooltip();
     void requestExitShowsConfirmationEvenWhenHideToTrayIsEnabled();
@@ -171,6 +176,9 @@ private slots:
     void serverTableEmptyStateRefreshButtonFollowsTheBackgroundTaskGate();
     void serverTableEmptyStateIsLaidOutInCompactMode();
     void serverTableResultColumnColoursLatencyBands();
+    void serverTableHeaderSortingCyclesThroughUnsorted();
+    void logPanelHeaderOffersCopyClearCountAndScrollbar();
+    void sharePanelReportsCopiedLinkAndWhichLinkTheQrShows();
 };
 
 namespace {
@@ -956,15 +964,56 @@ void MainWindowTests::compactMainWindowShowsMobileToolbarAccordionAndTaskStatusO
     QVERIFY(!helpButton->isVisible());
     QVERIFY(!qrButton->isVisible());
 
+    // The hidden secondary entries live in the compact overflow menu,
+    // carrying the same actions; Settings stays visible, icon-only.
+    auto* overflowButton = window.findChild<QToolButton*>(QStringLiteral("toolbarOverflowButton"));
+    auto* overflowMenu = window.findChild<QMenu*>(QStringLiteral("toolbarOverflowMenu"));
+    QVERIFY(overflowButton != nullptr);
+    QVERIFY(overflowMenu != nullptr);
+    QVERIFY(overflowButton->isVisible());
+    QVERIFY(settingsButton->toolButtonStyle() == Qt::ToolButtonIconOnly);
+    QStringList overflowTexts;
+    for (QAction* action : overflowMenu->actions()) {
+        overflowTexts.append(action->text());
+    }
+    QVERIFY(overflowTexts.contains(QStringLiteral("Subscriptions")));
+    QVERIFY(overflowTexts.contains(QStringLiteral("Routing")));
+    QVERIFY(overflowTexts.contains(QStringLiteral("Share")));
+    QVERIFY(overflowTexts.contains(QStringLiteral("Help")));
+
+    // Location/subscription switching and auto-switch keep visible
+    // entries in the compact header row instead of hiding with the tabs.
+    auto* groupByLocationButton = window.findChild<QToolButton*>(QStringLiteral("groupByLocationButton"));
+    auto* autoSwitchToggleButton = window.findChild<QToolButton*>(QStringLiteral("autoSwitchToggleButton"));
+    auto* compactHeaderRow = window.findChild<QWidget*>(QStringLiteral("compactHeaderRow"));
+    QVERIFY(groupByLocationButton != nullptr);
+    QVERIFY(autoSwitchToggleButton != nullptr);
+    QVERIFY(compactHeaderRow != nullptr);
+    QVERIFY(groupByLocationButton->isVisible());
+    QVERIFY(autoSwitchToggleButton->isVisible());
+    QCOMPARE(groupByLocationButton->parentWidget(), compactHeaderRow);
+    QCOMPARE(autoSwitchToggleButton->parentWidget(), compactHeaderRow);
+
     auto* currentServerStatusLabel = window.findChild<QLabel*>(QStringLiteral("currentServerStatusLabel"));
     auto* routingStatusLabel = window.findChild<QLabel*>(QStringLiteral("routingStatusLabel"));
     auto* backgroundTaskStatusLabel = window.findChild<QLabel*>(QStringLiteral("backgroundTaskStatusLabel"));
     QVERIFY(currentServerStatusLabel != nullptr);
-    QVERIFY(routingStatusLabel != nullptr);
+    // The permanent Listening segment is gone; the notice segment is on
+    // demand only and stays hidden while nothing is happening.
+    QVERIFY(routingStatusLabel == nullptr);
     QVERIFY(backgroundTaskStatusLabel != nullptr);
     QVERIFY(currentServerStatusLabel->isVisible());
-    QVERIFY(!routingStatusLabel->isVisible());
-    QVERIFY(backgroundTaskStatusLabel->isVisible());
+    QVERIFY(!backgroundTaskStatusLabel->isVisible());
+    // Compact status bar: effective state plus the on-demand notice only.
+    // Traffic stays hidden even while fed, and the notice cap tightens so
+    // a running task cannot starve the effective segment at 360px.
+    auto* realtimeTrafficStatusLabel =
+        window.findChild<QLabel*>(QStringLiteral("realtimeTrafficStatusLabel"));
+    QVERIFY(realtimeTrafficStatusLabel != nullptr);
+    window.setRealtimeTrafficText(QStringLiteral("Up 1.0 KB/s Down 2.0 KB/s"));
+    QCoreApplication::processEvents();
+    QVERIFY(!realtimeTrafficStatusLabel->isVisible());
+    QCOMPARE(backgroundTaskStatusLabel->maximumWidth(), 160);
 
     auto* serverView = window.findChild<QTableView*>(QStringLiteral("serverTableView"));
     QVERIFY(serverView != nullptr);
@@ -973,6 +1022,17 @@ void MainWindowTests::compactMainWindowShowsMobileToolbarAccordionAndTaskStatusO
     QVERIFY(!serverView->isColumnHidden(2));
     QVERIFY(serverView->isColumnHidden(3));
     QVERIFY(!serverView->isColumnHidden(4));
+    // No horizontal scrollbar in compact either: the visible columns fit
+    // the viewport exactly (Alias elides) and Result stays readable.
+    QCOMPARE(serverView->horizontalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
+    int visibleColumnTotal = 0;
+    for (int column = 0; column < ServerTableModel::ColumnCount; ++column) {
+        if (!serverView->isColumnHidden(column)) {
+            visibleColumnTotal += serverView->horizontalHeader()->sectionSize(column);
+        }
+    }
+    QVERIFY(qAbs(visibleColumnTotal - serverView->viewport()->width()) <= 1);
+    QVERIFY(serverView->horizontalHeader()->sectionSize(ServerTableModel::TestResultColumn) >= 84);
     QCOMPARE(serverView->model()->rowCount(), 2);
     QCOMPARE(serverView->property("compactServerTable").toBool(), true);
 
@@ -984,7 +1044,7 @@ void MainWindowTests::compactMainWindowShowsMobileToolbarAccordionAndTaskStatusO
     QVERIFY(serverFilterEdit != nullptr);
     QVERIFY(logFilterEdit != nullptr);
     QVERIFY(compactPanel->isVisible());
-    QCOMPARE(serverFilterEdit->parentWidget(), compactPanel);
+    QCOMPARE(serverFilterEdit->parentWidget(), compactHeaderRow);
     QVERIFY(serverFilterEdit->isClearButtonEnabled());
     const QMargins compactPanelMargins = compactPanel->layout()->contentsMargins();
     QCOMPARE(compactPanelMargins.left(), 4);
@@ -1020,11 +1080,11 @@ void MainWindowTests::compactMainWindowShowsMobileToolbarAccordionAndTaskStatusO
     }
     QVERIFY(group1Header != nullptr);
     QVERIFY(group2Header != nullptr);
-    QCOMPARE(group1Header->text(), QStringLiteral("Group 1"));
+    QCOMPARE(group1Header->text(), QStringLiteral("Group 1 (2)"));
     QCOMPARE(group1Header->property("expanded").toBool(), true);
     QVERIFY(group1Header->isChecked());
     QVERIFY(group1Header->font().bold());
-    QCOMPARE(group2Header->text(), QStringLiteral("Group 2"));
+    QCOMPARE(group2Header->text(), QStringLiteral("Group 2 (1)"));
     QCOMPARE(group2Header->property("expanded").toBool(), false);
     QVERIFY(!group2Header->font().bold());
     QVERIFY(group2Header->isEnabled());
@@ -1065,18 +1125,38 @@ void MainWindowTests::compactMainWindowRestoresDesktopLayoutAtThreshold()
     QVERIFY(helpButton->isVisible());
     QVERIFY(qrButton->isVisible());
 
+    auto* overflowButton = window.findChild<QToolButton*>(QStringLiteral("toolbarOverflowButton"));
+    auto* settingsButton = window.findChild<QToolButton*>(QStringLiteral("settingButton"));
+    auto* groupByLocationButton = window.findChild<QToolButton*>(QStringLiteral("groupByLocationButton"));
+    auto* autoSwitchToggleButton = window.findChild<QToolButton*>(QStringLiteral("autoSwitchToggleButton"));
+    auto* tabBarContainer =
+        window.findChild<QWidget*>(QStringLiteral("subscriptionTabBarContainer"));
+    QVERIFY(overflowButton != nullptr);
+    QVERIFY(settingsButton != nullptr);
+    QVERIFY(groupByLocationButton != nullptr);
+    QVERIFY(autoSwitchToggleButton != nullptr);
+    QVERIFY(tabBarContainer != nullptr);
+    QVERIFY(!overflowButton->isVisible());
+    QVERIFY(settingsButton->toolButtonStyle() == Qt::ToolButtonTextBesideIcon);
+    QVERIFY(groupByLocationButton->isVisible());
+    QVERIFY(autoSwitchToggleButton->isVisible());
+    QCOMPARE(groupByLocationButton->parentWidget(), tabBarContainer);
+    QCOMPARE(autoSwitchToggleButton->parentWidget(), tabBarContainer);
+
     auto* currentServerStatusLabel = window.findChild<QLabel*>(QStringLiteral("currentServerStatusLabel"));
     auto* routingStatusLabel = window.findChild<QLabel*>(QStringLiteral("routingStatusLabel"));
     QVERIFY(currentServerStatusLabel != nullptr);
-    QVERIFY(routingStatusLabel != nullptr);
+    QVERIFY(routingStatusLabel == nullptr);
     QVERIFY(currentServerStatusLabel->isVisible());
-    QVERIFY(routingStatusLabel->isVisible());
 
     auto* serverView = window.findChild<QTableView*>(QStringLiteral("serverTableView"));
     QVERIFY(serverView != nullptr);
     QCOMPARE(serverView->property("compactServerTable").toBool(), false);
+    // 520px is the bottom of the medium band: the desktop layout is back,
+    // but Address stays hidden until the window is wide again.
     for (int column = 0; column < serverView->model()->columnCount(); ++column) {
-        QVERIFY(!serverView->isColumnHidden(column));
+        QCOMPARE(serverView->isColumnHidden(column),
+                 column == ServerTableModel::AddressColumn);
     }
 
     auto* serverFilterEdit = window.findChild<QLineEdit*>(QStringLiteral("serverFilterEdit"));
@@ -1133,11 +1213,12 @@ void MainWindowTests::sharePanelShowsSelectedServerShareLink()
     QCOMPARE(shareAction->text(), QStringLiteral("Share"));
     QCOMPARE(shareLinkLabel->toPlainText(), ShareUrlBuilder::build(config.collection().servers.constFirst()));
     QCOMPARE(shareContentPanel->sizePolicy().verticalPolicy(), QSizePolicy::Expanding);
-    QCOMPARE(shareContentLayout->count(), 2);
+    QCOMPARE(shareContentLayout->count(), 3);
     QCOMPARE(shareContentLayout->contentsMargins().top(), 0);
     QCOMPARE(shareContentLayout->contentsMargins().bottom(), 0);
     QCOMPARE(shareContentLayout->stretch(0), 1);
     QCOMPARE(shareContentLayout->stretch(1), 0);
+    QCOMPARE(shareContentLayout->stretch(2), 0);
     QCOMPARE(qrPlaceholder->sizePolicy().verticalPolicy(), QSizePolicy::Expanding);
     QCOMPARE(qrPlaceholder->margin(), 10);
     // The placeholder takes the panel's spare height and the renderer draws the code square at
@@ -1262,9 +1343,9 @@ void MainWindowTests::proxyToggleButtonUsesCheckedStateAndEmitsSignals()
     snapshot.proxyUiState = ProxyUiState::Inconsistent;
     window.applyRuntimeState(snapshot);
     QCoreApplication::processEvents();
-    QCOMPARE(proxyButton->text(), QStringLiteral("START"));
+    QCOMPARE(proxyButton->text(), QStringLiteral("RETRY"));
     QVERIFY(!proxyButton->isChecked());
-    QVERIFY(!proxyButton->isEnabled());
+    QVERIFY(proxyButton->isEnabled());
 
     snapshot.currentServerLocation = QStringLiteral("United States, Los Angeles");
     snapshot.proxyUiState = ProxyUiState::Active;
@@ -1281,9 +1362,9 @@ void MainWindowTests::proxyToggleButtonUsesCheckedStateAndEmitsSignals()
     snapshot.proxyUiState = ProxyUiState::Inconsistent;
     window.applyRuntimeState(snapshot);
     QCoreApplication::processEvents();
-    QCOMPARE(proxyButton->text(), QStringLiteral("START"));
+    QCOMPARE(proxyButton->text(), QStringLiteral("RETRY"));
     QVERIFY(!proxyButton->isChecked());
-    QVERIFY(!proxyButton->isEnabled());
+    QVERIFY(proxyButton->isEnabled());
 }
 
 void MainWindowTests::proxyToggleButtonRemainsEnabledToDisableActiveProxyWithoutServers()
@@ -1559,6 +1640,184 @@ void MainWindowTests::windowLayoutStateSupportCapturesAndRestoresServerColumnWid
     legacy.insert(QStringLiteral("Port"), 443);
     WindowLayoutStateSupport::restoreServerColumnWidths(header, legacy);
     QCOMPARE(header->sectionSize(0), 60);
+}
+
+void MainWindowTests::serverTableColumnLayoutPolicyClampsAndSharesWidth()
+{
+    namespace Policy = ServerTableColumnLayoutPolicy;
+    const std::array<bool, Policy::ColumnCount> allVisible = {true, true, true, true, true};
+    const auto totalOf = [](const std::array<int, Policy::ColumnCount>& widths,
+                            const std::array<bool, Policy::ColumnCount>& visible) {
+        int total = 0;
+        for (int column = 0; column < Policy::ColumnCount; ++column) {
+            if (visible.at(column)) {
+                total += widths.at(column);
+            }
+        }
+        return total;
+    };
+
+    QVERIFY(!Policy::isMediumWidth(519));
+    QVERIFY(Policy::isMediumWidth(520));
+    QVERIFY(Policy::isMediumWidth(900));
+    QVERIFY(!Policy::isMediumWidth(901));
+
+    // The normal 800px layout is preserved: spare width goes to Alias.
+    const auto at800 = Policy::fitColumnWidths(Policy::fallbackWidths(), allVisible, 800);
+    QCOMPARE(totalOf(at800, allVisible), 800);
+    QCOMPARE(at800.at(Policy::AliasColumn), 366);
+    QCOMPARE(at800.at(Policy::ResultColumn), 96);
+
+    // A wide window shares the increment: Address and Result grow too,
+    // Result only up to its cap, and the total still fills the viewport.
+    const auto at1600 = Policy::fitColumnWidths(Policy::fallbackWidths(), allVisible, 1600);
+    QCOMPARE(totalOf(at1600, allVisible), 1600);
+    QCOMPARE(at1600.at(Policy::ResultColumn), Policy::ResultMaximumWidth);
+    QVERIFY(at1600.at(Policy::AddressColumn) > Policy::fallbackWidths().at(Policy::AddressColumn));
+    QVERIFY(at1600.at(Policy::AliasColumn) > at800.at(Policy::AliasColumn));
+
+    // A manually widened Address column is honoured while the others yield,
+    // and is itself capped so Result stays inside the viewport.
+    std::array<int, Policy::ColumnCount> wideAddress = Policy::fallbackWidths();
+    wideAddress.at(Policy::AddressColumn) = 420;
+    const auto dragged = Policy::fitColumnWidths(wideAddress, allVisible, 600, Policy::AddressColumn);
+    QCOMPARE(totalOf(dragged, allVisible), 600);
+    QCOMPARE(dragged.at(Policy::ResultColumn), 96);
+    QVERIFY(dragged.at(Policy::AddressColumn) > dragged.at(Policy::AliasColumn));
+
+    // Oversized restored widths clamp per column and in total.
+    const std::array<int, Policy::ColumnCount> oversized = {999, 999, 999, 999, 999};
+    const auto restored = Policy::fitColumnWidths(oversized, allVisible, 800);
+    QCOMPARE(totalOf(restored, allVisible), 800);
+    QCOMPARE(restored.at(Policy::ResultColumn), Policy::ResultMaximumWidth);
+
+    // No scrollbar fallback: below the minimums the columns shrink to the
+    // compact floors instead, Address and Alias eliding first and Result
+    // keeping its readable width, so the total still equals the viewport.
+    const auto tiny = Policy::fitColumnWidths(Policy::fallbackWidths(), allVisible, 300);
+    QCOMPARE(totalOf(tiny, allVisible), 300);
+    QCOMPARE(tiny.at(Policy::AddressColumn), Policy::compactFloorWidths().at(Policy::AddressColumn));
+    QCOMPARE(tiny.at(Policy::AliasColumn), Policy::compactFloorWidths().at(Policy::AliasColumn));
+    QCOMPARE(tiny.at(Policy::ResultColumn), Policy::minimumWidths().at(Policy::ResultColumn));
+
+    // The compact set (Type and Address hidden) at the 360px floor fills
+    // the viewport exactly, and far below it Alias keeps eliding while
+    // Result only ever reaches its compact floor.
+    const std::array<bool, Policy::ColumnCount> compactVisible = {true, false, true, false, true};
+    const auto at360 = Policy::fitColumnWidths(Policy::fallbackWidths(), compactVisible, 360);
+    QCOMPARE(totalOf(at360, compactVisible), 360);
+    QCOMPARE(at360.at(Policy::ResultColumn), Policy::fallbackWidths().at(Policy::ResultColumn));
+    const auto at200 = Policy::fitColumnWidths(Policy::fallbackWidths(), compactVisible, 200);
+    QCOMPARE(totalOf(at200, compactVisible), 200);
+    QVERIFY(at200.at(Policy::AliasColumn) < Policy::minimumWidths().at(Policy::AliasColumn));
+    QCOMPARE(at200.at(Policy::ResultColumn), Policy::minimumWidths().at(Policy::ResultColumn));
+    const auto at150 = Policy::fitColumnWidths(Policy::fallbackWidths(), compactVisible, 150);
+    QCOMPARE(totalOf(at150, compactVisible), 150);
+    QCOMPARE(at150.at(Policy::ResultColumn), Policy::compactFloorWidths().at(Policy::ResultColumn));
+
+    // Capture from preferred widths keeps the user's choices, not a clamp.
+    const QMap<QString, int> captured =
+        WindowLayoutStateSupport::captureServerColumnWidths(QList<int>{44, 84, 500, 420, 96});
+    QCOMPARE(captured.value(QStringLiteral("Remarks")), 500);
+    QCOMPARE(captured.value(QStringLiteral("Address")), 420);
+    QVERIFY(!captured.contains(QStringLiteral("TestResult")));
+}
+
+void MainWindowTests::mediumMainWindowHidesAddressAndAutoCollapsesSharePanel()
+{
+    MainWindow window;
+    Config config = createServerSelectionConfig();
+    config.ui().mainQrPreviewVisible = true;
+    window.setConfig(config);
+    window.restoreUiState(config);
+    window.resize(1000, 640);
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* serverView = window.findChild<QTableView*>(QStringLiteral("serverTableView"));
+    auto* sharePanel = window.findChild<QWidget*>(QStringLiteral("qrPanel"));
+    auto* shareAction = window.findChild<QAction*>(QStringLiteral("toggleQrPanelAction"));
+    auto* serverFilterEdit = window.findChild<QLineEdit*>(QStringLiteral("serverFilterEdit"));
+    QVERIFY(serverView != nullptr);
+    QVERIFY(sharePanel != nullptr);
+    QVERIFY(shareAction != nullptr);
+    QVERIFY(serverFilterEdit != nullptr);
+    QVERIFY(sharePanel->isVisible());
+    QVERIFY(!serverView->isColumnHidden(ServerTableModel::AddressColumn));
+    const int wideFilterMinimum = serverFilterEdit->minimumWidth();
+    QVERIFY(wideFilterMinimum > 72);
+
+    const auto resultInView = [serverView]() {
+        QHeaderView* header = serverView->horizontalHeader();
+        const int resultRight = header->sectionViewportPosition(ServerTableModel::TestResultColumn)
+            + header->sectionSize(ServerTableModel::TestResultColumn);
+        return resultRight <= serverView->viewport()->width() + 1;
+    };
+
+    // Entering the medium band hides Address, auto-collapses Share, and
+    // lets the filter box shrink.
+    window.resize(800, 640);
+    QCoreApplication::processEvents();
+    QVERIFY(serverView->isColumnHidden(ServerTableModel::AddressColumn));
+    QVERIFY(!sharePanel->isVisible());
+    QVERIFY(shareAction->isChecked());
+    QVERIFY(serverFilterEdit->minimumWidth() <= 72);
+    QVERIFY(resultInView());
+
+    // One click on Share reopens it at 800px and the table still fits.
+    shareAction->trigger();
+    QCoreApplication::processEvents();
+    QVERIFY(sharePanel->isVisible());
+    QVERIFY(shareAction->isChecked());
+    QVERIFY(serverView->isColumnHidden(ServerTableModel::AddressColumn));
+    QVERIFY(resultInView());
+
+    // Back to wide: Address and the filter minimum return, Share stays open.
+    window.resize(1000, 640);
+    QCoreApplication::processEvents();
+    QVERIFY(!serverView->isColumnHidden(ServerTableModel::AddressColumn));
+    QVERIFY(sharePanel->isVisible());
+    QCOMPARE(serverFilterEdit->minimumWidth(), wideFilterMinimum);
+
+    // Auto-collapse is not a preference change: leaving the band restores it.
+    window.resize(800, 640);
+    QCoreApplication::processEvents();
+    QVERIFY(!sharePanel->isVisible());
+    window.resize(1000, 640);
+    QCoreApplication::processEvents();
+    QVERIFY(sharePanel->isVisible());
+}
+
+void MainWindowTests::serverTableDraggedWideColumnDoesNotPushResultOutOfView()
+{
+    MainWindow window;
+    Config config = createServerSelectionConfig();
+    window.setConfig(config);
+    window.resize(1000, 640);
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* serverView = window.findChild<QTableView*>(QStringLiteral("serverTableView"));
+    QVERIFY(serverView != nullptr);
+    QHeaderView* header = serverView->horizontalHeader();
+    QVERIFY(header != nullptr);
+
+    // Dragging Address far wider than the viewport caps the drag instead of
+    // pushing Result off the right edge.
+    header->resizeSection(ServerTableModel::AddressColumn, 900);
+    QCoreApplication::processEvents();
+    const int resultRight = header->sectionViewportPosition(ServerTableModel::TestResultColumn)
+        + header->sectionSize(ServerTableModel::TestResultColumn);
+    QVERIFY(resultRight <= serverView->viewport()->width() + 1);
+    QVERIFY(header->sectionSize(ServerTableModel::TestResultColumn) >= 84);
+    QVERIFY(header->sectionSize(ServerTableModel::TestResultColumn)
+            <= ServerTableColumnLayoutPolicy::ResultMaximumWidth);
+
+    // The preferred width survives the clamp: on a wide window the column
+    // the user widened is wide again.
+    window.resize(1600, 640);
+    QCoreApplication::processEvents();
+    QVERIFY(header->sectionSize(ServerTableModel::AddressColumn) > 300);
 }
 
 void MainWindowTests::trayMenuSupportBuildsServerAndRoutingEntries()
@@ -2372,7 +2631,7 @@ void MainWindowTests::subscriptionTabsFollowTheSubscriptionListOrderAndPinUngrou
     QVERIFY(tabBar != nullptr);
     // A hidden subscription has no tab, and Ungrouped is not a subscription: it stays pinned last.
     QCOMPARE(tabTexts(tabBar), (QStringList{
-        QStringLiteral("Group 2"), QStringLiteral("Group 1"), QStringLiteral("Ungrouped")}));
+        QStringLiteral("Group 2 (1)"), QStringLiteral("Group 1 (2)"), QStringLiteral("Ungrouped (0)")}));
     QCOMPARE(tabKeys(tabBar), (QStringList{
         QStringLiteral("sub:sub-2"), QStringLiteral("sub:sub-1"), QStringLiteral("ungrouped")}));
     QVERIFY(tabBar->isMovable());
@@ -3063,16 +3322,22 @@ void MainWindowTests::currentServerStatusUsesNoServerPlaceholderWhenEmpty()
 
     auto* currentServerStatusLabel = window.findChild<QLabel*>(QStringLiteral("currentServerStatusLabel"));
     QVERIFY(currentServerStatusLabel != nullptr);
-    QCOMPARE(currentServerStatusLabel->text(), QStringLiteral("Current: <No Server>"));
+    QCOMPARE(
+        currentServerStatusLabel->text(),
+        QStringLiteral("No servers - import a subscription or add a server"));
 
     RuntimeStateSnapshot snapshot;
     snapshot.currentServerName = QStringLiteral("Test Server");
     window.applyRuntimeState(snapshot);
-    QCOMPARE(currentServerStatusLabel->text(), QStringLiteral("Current: Test Server"));
+    QCOMPARE(
+        currentServerStatusLabel->text(),
+        QStringLiteral("Fixed: Test Server \u00b7 Stopped"));
 
     snapshot.currentServerName.clear();
     window.applyRuntimeState(snapshot);
-    QCOMPARE(currentServerStatusLabel->text(), QStringLiteral("Current: <No Server>"));
+    QCOMPARE(
+        currentServerStatusLabel->text(),
+        QStringLiteral("No servers - import a subscription or add a server"));
 }
 
 void MainWindowTests::currentServerStatusAppendsLocation()
@@ -3088,14 +3353,19 @@ void MainWindowTests::currentServerStatusAppendsLocation()
     snapshot.currentServerName = QStringLiteral("Test Server");
     snapshot.currentServerLocation = QStringLiteral("United States, Los Angeles");
     window.applyRuntimeState(snapshot);
+    // The location is tooltip detail now; the segment itself is one
+    // effective-state sentence.
     QCOMPARE(
         currentServerStatusLabel->text(),
-        QStringLiteral("Current: Test Server | United States, Los Angeles"));
-
+        QStringLiteral("Fixed: Test Server \u00b7 Stopped"));
+    QVERIFY(currentServerStatusLabel->toolTip().contains(
+        QStringLiteral("United States, Los Angeles")));
 
     snapshot.currentServerLocation.clear();
     window.applyRuntimeState(snapshot);
-    QCOMPARE(currentServerStatusLabel->text(), QStringLiteral("Current: Test Server"));
+    QCOMPARE(
+        currentServerStatusLabel->text(),
+        QStringLiteral("Fixed: Test Server \u00b7 Stopped"));
 }
 
 // The undo warning rides the same status-bar segment as the server warning (issue #14 item 5):
@@ -3105,10 +3375,15 @@ void MainWindowTests::undoWarningRidesTheServerWarningSegment()
 {
     MainWindow window;
     window.setConfig(Config());
+    window.show();
+    QCoreApplication::processEvents();
 
     auto* currentServerStatusLabel =
         window.findChild<QLabel*>(QStringLiteral("currentServerStatusLabel"));
+    auto* noticeStatusLabel =
+        window.findChild<QLabel*>(QStringLiteral("backgroundTaskStatusLabel"));
     QVERIFY(currentServerStatusLabel != nullptr);
+    QVERIFY(noticeStatusLabel != nullptr);
 
     RuntimeStateSnapshot snapshot;
     snapshot.currentServerName = QStringLiteral("Test Server");
@@ -3116,29 +3391,26 @@ void MainWindowTests::undoWarningRidesTheServerWarningSegment()
     window.applyRuntimeState(snapshot);
     QCOMPARE(
         currentServerStatusLabel->text(),
-        QStringLiteral("Current: Test Server | Failed to restore your system proxy."));
+        QStringLiteral("Fixed: Test Server \u00b7 Stopped"));
+    QCOMPARE(noticeStatusLabel->text(), QStringLiteral("Failed to restore your system proxy."));
+    QVERIFY(noticeStatusLabel->isVisible());
 
     snapshot.currentServerWarning = QStringLiteral("Please verify manually");
     window.applyRuntimeState(snapshot);
     QCOMPARE(
-        currentServerStatusLabel->text(),
-        QStringLiteral("Current: Test Server | Please verify manually | Failed to restore your system proxy."));
-
+        noticeStatusLabel->text(),
+        QStringLiteral("Please verify manually | Failed to restore your system proxy."));
 
     // A stopped session has no server name, and the undo failure is exactly then at its most
-    // urgent: the warning must survive the "<No Server>" placeholder, not be swallowed by it.
+    // urgent: the warning must survive the no-server state, not be swallowed by it.
     snapshot.currentServerName.clear();
     snapshot.currentServerWarning.clear();
     window.applyRuntimeState(snapshot);
-    QCOMPARE(
-        currentServerStatusLabel->text(),
-        QStringLiteral("Current: <No Server> | Failed to restore your system proxy."));
+    QCOMPARE(noticeStatusLabel->text(), QStringLiteral("Failed to restore your system proxy."));
     snapshot.currentServerName = QStringLiteral("Test Server");
     snapshot.systemProxyUndoWarning.clear();
     window.applyRuntimeState(snapshot);
-    QCOMPARE(
-        currentServerStatusLabel->text(),
-        QStringLiteral("Current: Test Server"));
+    QVERIFY(!noticeStatusLabel->isVisible());
 }
 
 
@@ -3158,25 +3430,27 @@ void MainWindowTests::activeSessionWithUnknownLocationSaysSo()
     snapshot.proxyUiState = ProxyUiState::Active;
 
     window.applyRuntimeState(snapshot);
-    QCOMPARE(
-        currentServerStatusLabel->text(),
-        QStringLiteral("Current: Test Server | Location unknown"));
+    QCOMPARE(currentServerStatusLabel->text(), QStringLiteral("Fixed: Test Server"));
+    QVERIFY(currentServerStatusLabel->toolTip().contains(QStringLiteral("Location unknown")));
 
     // Once the location arrives the placeholder is replaced, not appended to.
     snapshot.currentServerLocation = QStringLiteral("Japan, Tokyo");
     window.applyRuntimeState(snapshot);
-    QCOMPARE(
-        currentServerStatusLabel->text(),
-        QStringLiteral("Current: Test Server | Japan, Tokyo"));
+    QCOMPARE(currentServerStatusLabel->text(), QStringLiteral("Fixed: Test Server"));
+    QVERIFY(currentServerStatusLabel->toolTip().contains(QStringLiteral("Japan, Tokyo")));
 }
 
 void MainWindowTests::currentServerStatusAppendsManualVerificationWarning()
 {
     MainWindow window;
     window.setConfig(Config());
+    window.show();
+    QCoreApplication::processEvents();
 
     auto* currentServerStatusLabel = window.findChild<QLabel*>(QStringLiteral("currentServerStatusLabel"));
+    auto* noticeStatusLabel = window.findChild<QLabel*>(QStringLiteral("backgroundTaskStatusLabel"));
     QVERIFY(currentServerStatusLabel != nullptr);
+    QVERIFY(noticeStatusLabel != nullptr);
 
     RuntimeStateSnapshot snapshot;
     snapshot.currentServerName = QStringLiteral("Test Server");
@@ -3185,13 +3459,12 @@ void MainWindowTests::currentServerStatusAppendsManualVerificationWarning()
     window.applyRuntimeState(snapshot);
     QCOMPARE(
         currentServerStatusLabel->text(),
-        QStringLiteral("Current: Test Server | United States, Los Angeles | Please verify manually"));
+        QStringLiteral("Fixed: Test Server \u00b7 Stopped"));
+    QCOMPARE(noticeStatusLabel->text(), QStringLiteral("Please verify manually"));
 
     snapshot.currentServerWarning.clear();
     window.applyRuntimeState(snapshot);
-    QCOMPARE(
-        currentServerStatusLabel->text(),
-        QStringLiteral("Current: Test Server | United States, Los Angeles"));
+    QVERIFY(!noticeStatusLabel->isVisible());
 }
 
 void MainWindowTests::statusBarSupportFormatsLabelsAndTransientState()
@@ -3199,51 +3472,54 @@ void MainWindowTests::statusBarSupportFormatsLabelsAndTransientState()
     QWidget widget;
     const QFontMetrics fontMetrics = widget.fontMetrics();
 
+    StatusBarSupport::EffectiveStatusInput input;
     QCOMPARE(
-        StatusBarSupport::currentServerStatusText(
-            fontMetrics,
-            QString(),
-            QString(),
-            QString(),
-            300),
-        QStringLiteral("Current: <No Server>"));
+        StatusBarSupport::effectiveStatus(input).text,
+        QStringLiteral("No servers - import a subscription or add a server"));
+
+    input.hasServers = true;
+    input.currentServerName = QStringLiteral("Test Server");
+    input.currentServerLocation = QStringLiteral("United States, Los Angeles");
+    input.listenSummary = QStringLiteral("SOCKS 2080 | HTTP 2081");
+    input.coreName = QStringLiteral("sing-box");
+    const StatusBarSupport::EffectiveStatus fixed = StatusBarSupport::effectiveStatus(input);
+    QCOMPARE(fixed.text, QStringLiteral("Fixed: Test Server \u00b7 Stopped"));
+    QVERIFY(fixed.toolTip.contains(QStringLiteral("SOCKS 2080")));
+    QVERIFY(fixed.toolTip.contains(QStringLiteral("sing-box")));
+
+    // Group auto-switch merges the old Current and group-node segments into
+    // one sentence; TUN rides along while running.
+    input.proxyUiState = ProxyUiState::Active;
+    input.groupAutoSwitch = true;
+    input.groupLabel = QStringLiteral("HK/TW");
+    input.coreSelectedNodeText = QStringLiteral("Group node: Node X");
+    input.tunEnabled = true;
+    input.systemProxyApplied = true;
+    input.systemProxyExpected = true;
+    const StatusBarSupport::EffectiveStatus group = StatusBarSupport::effectiveStatus(input);
     QCOMPARE(
-        StatusBarSupport::currentServerStatusText(
-            fontMetrics,
-            QStringLiteral("Test Server"),
-            QStringLiteral("United States, Los Angeles"),
-            QStringLiteral("Please verify manually"),
-            300),
-        QStringLiteral("Current: Test Server | United States, Los Angeles | Please verify manually"));
-    QCOMPARE(
-        StatusBarSupport::currentServerToolTip(fontMetrics, QString(), 300),
-        QStringLiteral("Click to show the current server."));
-    QVERIFY(StatusBarSupport::currentServerToolTip(
-        fontMetrics,
-        QStringLiteral("Test Server"),
-        300).contains(QStringLiteral("Test Server")));
-    QCOMPARE(StatusBarSupport::routingStatusText(QString()), QStringLiteral("Listening: Unavailable"));
-    QCOMPARE(StatusBarSupport::routingStatusText(QStringLiteral("127.0.0.1:2080")), QStringLiteral("Listening: 127.0.0.1:2080"));
+        group.text,
+        QStringLiteral("HK/TW group \u00b7 Auto-switch \u2192 Node X \u00b7 TUN"));
+    QCOMPARE(group.semanticState, QStringLiteral("success"));
+
+    // Active but the system proxy never applied: called out and coloured.
+    input.groupAutoSwitch = false;
+    input.tunEnabled = false;
+    input.systemProxyApplied = false;
+    const StatusBarSupport::EffectiveStatus abnormal = StatusBarSupport::effectiveStatus(input);
+    QVERIFY(abnormal.text.contains(QStringLiteral("System proxy off")));
+    QCOMPARE(abnormal.semanticState, QStringLiteral("error"));
+
     QCOMPARE(
         StatusBarSupport::backgroundTaskStatusText(
-            true,
-            QStringLiteral("Updating subscriptions"),
-            QStringLiteral("2.2.1"),
-            QString()),
+            true, QStringLiteral("Updating subscriptions"), QString()),
         QStringLiteral("Task: Updating subscriptions"));
     QCOMPARE(
-        StatusBarSupport::backgroundTaskStatusText(
-            false,
-            QString(),
-            QStringLiteral("2.2.1"),
-            QString()),
-        QStringLiteral("2.2.1"));
+        StatusBarSupport::backgroundTaskStatusText(false, QString(), QString()),
+        QString());
     QCOMPARE(
         StatusBarSupport::backgroundTaskStatusText(
-            false,
-            QString(),
-            QStringLiteral("2.2.1"),
-            QStringLiteral("Update available: 2.2.2")),
+            false, QString(), QStringLiteral("Update available: 2.2.2")),
         QStringLiteral("Update available: 2.2.2"));
 
     const QString longText = QStringLiteral("A very long status message that must be elided");
@@ -3292,9 +3568,10 @@ void MainWindowTests::coreStatusRemainsStartingUntilStrictActivation()
     window.applyRuntimeState(snapshot);
     QCoreApplication::processEvents();
 
-    QCOMPARE(proxyButton->toolTip(), QStringLiteral("Proxy state is inconsistent. Check logs."));
+    QCOMPARE(proxyButton->text(), QStringLiteral("RETRY"));
+    QVERIFY(proxyButton->toolTip().contains(QStringLiteral("retry startup")));
     QVERIFY(!proxyButton->isChecked());
-    QVERIFY(!proxyButton->isEnabled());
+    QVERIFY(proxyButton->isEnabled());
 }
 
 void MainWindowTests::runtimeStatusLabelsRemainVisibleInStatusBar()
@@ -3308,11 +3585,46 @@ void MainWindowTests::runtimeStatusLabelsRemainVisibleInStatusBar()
 
     auto* currentServerStatusLabel = window.findChild<QLabel*>(QStringLiteral("currentServerStatusLabel"));
     auto* routingStatusLabel = window.findChild<QLabel*>(QStringLiteral("routingStatusLabel"));
+    auto* noticeStatusLabel = window.findChild<QLabel*>(QStringLiteral("backgroundTaskStatusLabel"));
     QVERIFY(currentServerStatusLabel != nullptr);
-    QVERIFY(routingStatusLabel != nullptr);
+    QVERIFY(routingStatusLabel == nullptr);
+    QVERIFY(noticeStatusLabel != nullptr);
 
     QVERIFY(currentServerStatusLabel->isVisible());
-    QVERIFY(routingStatusLabel->isVisible());
+    QVERIFY(!noticeStatusLabel->isVisible());
+}
+
+void MainWindowTests::realtimeTrafficAndCoreSelectedNodeLabelsShowAndHide()
+{
+    MainWindow window;
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* realtimeTrafficStatusLabel =
+        window.findChild<QLabel*>(QStringLiteral("realtimeTrafficStatusLabel"));
+    auto* coreSelectedNodeStatusLabel =
+        window.findChild<QLabel*>(QStringLiteral("coreSelectedNodeStatusLabel"));
+    QVERIFY(realtimeTrafficStatusLabel != nullptr);
+    // The group node merged into the effective-status sentence; it has no
+    // segment of its own any more.
+    QVERIFY(coreSelectedNodeStatusLabel == nullptr);
+    QVERIFY(!realtimeTrafficStatusLabel->isVisible());
+
+    window.setRealtimeTrafficText(QStringLiteral("Up 1.0 KB/s Down 2.0 KB/s"));
+    window.setCoreSelectedNodeText(QStringLiteral("Group node: Test Node"));
+    QCoreApplication::processEvents();
+
+    QVERIFY(realtimeTrafficStatusLabel->isVisible());
+    QCOMPARE(realtimeTrafficStatusLabel->text(), QStringLiteral("Up 1.0 KB/s Down 2.0 KB/s"));
+
+    // A regular status refresh must not clear the caller-owned traffic text.
+    window.setBackgroundTaskDescription(QStringLiteral("Refreshing"));
+    QCoreApplication::processEvents();
+    QVERIFY(realtimeTrafficStatusLabel->isVisible());
+
+    window.setRealtimeTrafficText(QString());
+    QCoreApplication::processEvents();
+    QVERIFY(!realtimeTrafficStatusLabel->isVisible());
 }
 
 void MainWindowTests::serverSelectionDoesNotShowTransientStatusMessage()
@@ -3336,7 +3648,10 @@ void MainWindowTests::serverSelectionDoesNotShowTransientStatusMessage()
         QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
     QCoreApplication::processEvents();
 
-    QVERIFY(!backgroundTaskStatusLabel->text().trimmed().isEmpty());
+    // Selecting a server is not an event: the on-demand notice segment
+    // stays empty and hidden.
+    QVERIFY(backgroundTaskStatusLabel->text().trimmed().isEmpty());
+    QVERIFY(!backgroundTaskStatusLabel->isVisible());
 }
 
 void MainWindowTests::longBackgroundTaskStatusUsesThreeDotsAndTooltip()
@@ -3441,8 +3756,9 @@ void MainWindowTests::statusLabelsUseThemePropertiesInsteadOfInlineStyleSheets()
     config.ui().autoRunEnabled = true;
     window.setConfig(config);
 
-    auto* routingStatusLabel = window.findChild<QLabel*>(QStringLiteral("routingStatusLabel"));
-    QVERIFY(routingStatusLabel != nullptr);
+    auto* currentServerStatusLabel = window.findChild<QLabel*>(QStringLiteral("currentServerStatusLabel"));
+    QVERIFY(currentServerStatusLabel != nullptr);
+    QVERIFY(currentServerStatusLabel->styleSheet().isEmpty());
 }
 
 void MainWindowTests::compactUiZonesDoNotExceedServerTableFont()
@@ -3466,7 +3782,6 @@ void MainWindowTests::compactUiZonesDoNotExceedServerTableFont()
     auto* mainToolbarHost = window.findChild<QWidget*>(QStringLiteral("mainToolbarHost"));
     auto* serverFilterEdit = window.findChild<QLineEdit*>(QStringLiteral("serverFilterEdit"));
     auto* logFilterEdit = window.findChild<QLineEdit*>(QStringLiteral("logFilterEdit"));
-    auto* routingStatusLabel = window.findChild<QLabel*>(QStringLiteral("routingStatusLabel"));
     auto* currentServerStatusLabel = window.findChild<QLabel*>(QStringLiteral("currentServerStatusLabel"));
     QVERIFY(serverView != nullptr);
     QVERIFY(routingCombo != nullptr);
@@ -3478,7 +3793,6 @@ void MainWindowTests::compactUiZonesDoNotExceedServerTableFont()
     QVERIFY(mainToolbarHost != nullptr);
     QVERIFY(serverFilterEdit != nullptr);
     QVERIFY(logFilterEdit != nullptr);
-    QVERIFY(routingStatusLabel != nullptr);
     QVERIFY(currentServerStatusLabel != nullptr);
 
     const qreal serverTableFontSize = serverView->font().pointSizeF();
@@ -3506,7 +3820,6 @@ void MainWindowTests::compactUiZonesDoNotExceedServerTableFont()
     QCOMPARE(rootSplitter->mapTo(&window, QPoint(0, 0)).y(), mainToolbarHost->geometry().bottom() + 1);
     QVERIFY(serverFilterEdit->font().pointSizeF() <= serverTableFontSize);
     QVERIFY(logFilterEdit->font().pointSizeF() <= serverTableFontSize);
-    QVERIFY(routingStatusLabel->font().pointSizeF() <= serverTableFontSize);
     QVERIFY(currentServerStatusLabel->font().pointSizeF() <= serverTableFontSize);
     QCOMPARE(routingCombo->sizePolicy().horizontalPolicy(), QSizePolicy::Fixed);
     QCOMPARE(serverFilterEdit->sizePolicy().horizontalPolicy(), QSizePolicy::Preferred);
@@ -3773,7 +4086,17 @@ void MainWindowTests::serverTableEmptyStateDistinguishesFilterFromEmptyList()
     QVERIFY(emptyState->isVisible());
     QVERIFY(emptyState->filterActive());
     QCOMPARE(emptyState->state(), ServerEmptyStatePolicy::State::NodesElsewhere);
+    QVERIFY(emptyState->clearFilterButton()->isVisible());
 
+    // The panel's own button is the fix it names.
+    emptyState->clearFilterButton()->click();
+    QCoreApplication::processEvents();
+    QVERIFY(serverFilterEdit->text().isEmpty());
+    QVERIFY(!emptyState->isVisible());
+
+    serverFilterEdit->setText(QStringLiteral("no-such-server"));
+    QCoreApplication::processEvents();
+    QVERIFY(emptyState->isVisible());
     serverFilterEdit->clear();
     QCoreApplication::processEvents();
     QVERIFY(!emptyState->isVisible());
@@ -3929,11 +4252,21 @@ void MainWindowTests::serverTableEmptyStatePointsAtTheTabWithholdingTheNodes()
 
     // "Ungrouped" is where the withheld wording belongs: it lists only nodes that belong
     // to no subscription, so with three nodes on file and none of them here, the panel has
-    // to say where they are -- and offer nothing to press, because nothing is broken.
+    // to say where they are -- and offer the jump to that tab.
     QVERIFY(window.selectSubscriptionTab(QStringLiteral("__unsubscribed__")));
     QCoreApplication::processEvents();
     QCOMPARE(emptyState->state(), ServerEmptyStatePolicy::State::WithheldSubscription);
     QVERIFY(!refreshButton->isVisible());
+
+    // The panel can take the user to the tab holding the nodes (sub-1 is the
+    // first subscription with any), instead of only describing it.
+    QVERIFY(emptyState->goToTabButton()->isVisible());
+    emptyState->goToTabButton()->click();
+    QCoreApplication::processEvents();
+    QVERIFY(!emptyState->isVisible());
+    auto* tabBar = window.findChild<QTabBar*>(QStringLiteral("subscriptionTabBar"));
+    QVERIFY(tabBar != nullptr);
+    QCOMPARE(tabBar->tabData(tabBar->currentIndex()).toString(), QStringLiteral("sub:sub-1"));
 }
 
 void MainWindowTests::restoreUiStateSelectsTheSavedSubscriptionEvenWithoutNodes()
@@ -4263,8 +4596,12 @@ void MainWindowTests::serverTableResultColumnColoursLatencyBands()
     slow.testResult = QStringLiteral("1500 ms");
     VmessItem failed = createServer(QStringLiteral("server-failed"), QStringLiteral("Failed"), 4);
     failed.testResult = QStringLiteral("Timeout");
-    servers << fast << medium << slow << failed;
-    model.setItems(servers);
+    VmessItem bandwidth = createServer(QStringLiteral("server-bandwidth"), QStringLiteral("Bandwidth"), 5);
+    bandwidth.testResult = QStringLiteral("12.3 MB/s");
+    servers << fast << medium << slow << failed << bandwidth;
+    // The slow node is the current one: its result must keep the band colour
+    // instead of being repainted in the current-row colour.
+    model.setItems(servers, QStringLiteral("server-slow"));
 
     constexpr int resultColumn = ServerTableModel::TestResultColumn;
     const QColor success(AppTheme::successColor());
@@ -4281,10 +4618,168 @@ void MainWindowTests::serverTableResultColumnColoursLatencyBands()
     QCOMPARE(foregroundAt(1), warning);
     QCOMPARE(foregroundAt(2), error);
     QCOMPARE(foregroundAt(3), error);
+    // A bandwidth result is a successful test, not a failure: no band colour.
+    QVERIFY(!model.index(4, resultColumn).data(Qt::ForegroundRole).isValid());
+    // Elided cells carry their full text as a tooltip.
+    QCOMPARE(
+        model.index(4, ServerTableModel::RemarksColumn).data(Qt::ToolTipRole).toString(),
+        QStringLiteral("Bandwidth"));
+    QCOMPARE(model.index(4, resultColumn).data(Qt::ToolTipRole).toString(), QStringLiteral("12.3 MB/s"));
 
     // An empty result is not a failure and gets no colour at all.
     model.updateTestResult(QStringLiteral("server-fast"), QString());
     QVERIFY(!model.index(0, resultColumn).data(Qt::ForegroundRole).isValid());
+}
+
+void MainWindowTests::serverTableHeaderSortingCyclesThroughUnsorted()
+{
+    MainWindow window;
+    Config config;
+    VmessItem node10 = createServer(QStringLiteral("server-10"), QStringLiteral("node10"), 10);
+    node10.testResult = QStringLiteral("2 MB/s");
+    VmessItem node2 = createServer(QStringLiteral("server-2"), QStringLiteral("node2"), 2);
+    node2.testResult = QStringLiteral("10 MB/s");
+    VmessItem node1 = createServer(QStringLiteral("server-1"), QStringLiteral("node1"), 1);
+    node1.testResult = QStringLiteral("5 MB/s");
+    config.collection().servers = {node10, node2, node1};
+    window.setConfig(config);
+    window.resize(800, 640);
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* serverView = window.findChild<QTableView*>(QStringLiteral("serverTableView"));
+    QVERIFY(serverView != nullptr);
+    QHeaderView* header = serverView->horizontalHeader();
+    QVERIFY(header != nullptr);
+    // No stretch section: the responsive fit shares spare width out and
+    // clamps overflow; the result stays fixed for the user.
+    QCOMPARE(header->sectionResizeMode(ServerTableModel::RemarksColumn), QHeaderView::Interactive);
+    QCOMPARE(header->sectionResizeMode(ServerTableModel::TestResultColumn), QHeaderView::Fixed);
+    // No horizontal scrollbar at any width: narrow layouts shrink and
+    // elide columns instead of scrolling sideways.
+    QCOMPARE(serverView->horizontalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
+    QCOMPARE(serverView->textElideMode(), Qt::ElideRight);
+    QVERIFY(!serverView->wordWrap());
+
+    const auto visibleNames = [serverView]() {
+        QStringList names;
+        for (int row = 0; row < serverView->model()->rowCount(); ++row) {
+            names.append(serverView->model()
+                              ->index(row, ServerTableModel::RemarksColumn)
+                              .data(Qt::DisplayRole)
+                              .toString());
+        }
+        return names;
+    };
+    const auto clickSection = [header](int section) {
+        const QPoint point(
+            header->sectionViewportPosition(section) + header->sectionSize(section) / 2,
+            header->height() / 2);
+        QTest::mouseClick(header->viewport(), Qt::LeftButton, Qt::NoModifier, point);
+        QCoreApplication::processEvents();
+    };
+
+    QCOMPARE(visibleNames(), QStringList({QStringLiteral("node10"), QStringLiteral("node2"), QStringLiteral("node1")}));
+
+    // Natural order: node2 before node10, not the lexical node10 first.
+    clickSection(ServerTableModel::RemarksColumn);
+    QCOMPARE(visibleNames(), QStringList({QStringLiteral("node1"), QStringLiteral("node2"), QStringLiteral("node10")}));
+    clickSection(ServerTableModel::RemarksColumn);
+    QCOMPARE(visibleNames(), QStringList({QStringLiteral("node10"), QStringLiteral("node2"), QStringLiteral("node1")}));
+    // The third click returns to the stored order and clears the indicator.
+    clickSection(ServerTableModel::RemarksColumn);
+    QCOMPARE(visibleNames(), QStringList({QStringLiteral("node10"), QStringLiteral("node2"), QStringLiteral("node1")}));
+    QCOMPARE(header->sortIndicatorSection(), -1);
+
+    // Bandwidth sorts best first on the first click, like latency does.
+    clickSection(ServerTableModel::TestResultColumn);
+    QCOMPARE(visibleNames(), QStringList({QStringLiteral("node2"), QStringLiteral("node1"), QStringLiteral("node10")}));
+}
+
+void MainWindowTests::logPanelHeaderOffersCopyClearCountAndScrollbar()
+{
+    MainWindow window;
+    window.resize(800, 640);
+    window.show();
+    QCoreApplication::processEvents();
+
+    window.appendLog(QStringLiteral("routine step"));
+    window.appendLog(QStringLiteral("activation failed"), LogSeverity::Error);
+    window.appendLog(QStringLiteral("another routine step"));
+    QCoreApplication::processEvents();
+
+    auto* logView = window.findChild<QListView*>(QStringLiteral("logView"));
+    auto* countLabel = window.findChild<QLabel*>(QStringLiteral("logCountLabel"));
+    auto* copyAllButton = window.findChild<QToolButton*>(QStringLiteral("logCopyAllButton"));
+    auto* clearButton = window.findChild<QToolButton*>(QStringLiteral("logClearButton"));
+    auto* filterEdit = window.findChild<QLineEdit*>(QStringLiteral("logFilterEdit"));
+    QVERIFY(logView != nullptr);
+    QVERIFY(countLabel != nullptr);
+    QVERIFY(copyAllButton != nullptr);
+    QVERIFY(clearButton != nullptr);
+    QVERIFY(filterEdit != nullptr);
+
+    QCOMPARE(logView->verticalScrollBarPolicy(), Qt::ScrollBarAsNeeded);
+    // Long lines wrap; there is no horizontal scrollbar to hide behind.
+    QCOMPARE(logView->horizontalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
+    QVERIFY(logView->wordWrap());
+    QVERIFY(logView->font().fixedPitch());
+    QCOMPARE(countLabel->text(), QStringLiteral("3 line(s)"));
+    // The stored severity reaches the delegate through the model role.
+    QCOMPARE(
+        logView->model()->index(1, 0).data(LogListModel::SeverityRole).toInt(),
+        static_cast<int>(LogSeverity::Error));
+
+    filterEdit->setText(QStringLiteral("routine"));
+    QCoreApplication::processEvents();
+    QCOMPARE(countLabel->text(), QStringLiteral("2 of 3 lines"));
+
+    copyAllButton->click();
+    QCoreApplication::processEvents();
+    QVERIFY(QApplication::clipboard()->text().contains(QStringLiteral("routine step")));
+    QVERIFY(!QApplication::clipboard()->text().contains(QStringLiteral("activation failed")));
+
+    clearButton->click();
+    QCoreApplication::processEvents();
+    QCOMPARE(logView->model()->rowCount(), 0);
+    QVERIFY(!copyAllButton->isEnabled());
+    QVERIFY(!clearButton->isEnabled());
+}
+
+void MainWindowTests::sharePanelReportsCopiedLinkAndWhichLinkTheQrShows()
+{
+    MainWindow window;
+    const Config config = createServerSelectionConfig();
+    window.restoreUiState(config);
+    window.setConfig(config);
+    window.setShareUrlResolver(shareUrlResolverForConfig(config));
+    window.resize(800, 640);
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* serverView = window.findChild<QTableView*>(QStringLiteral("serverTableView"));
+    auto* shareAction = window.findChild<QAction*>(QStringLiteral("toggleQrPanelAction"));
+    QVERIFY(serverView != nullptr);
+    QVERIFY(shareAction != nullptr);
+    selectServerRows(serverView, 0, 1);
+    shareAction->trigger();
+    QCoreApplication::processEvents();
+
+    auto* statusLabel = window.findChild<QLabel*>(QStringLiteral("shareStatusLabel"));
+    auto* shareLinkLabel = window.findChild<QPlainTextEdit*>(QStringLiteral("shareLinkLabel"));
+    QVERIFY(statusLabel != nullptr);
+    QVERIFY(shareLinkLabel != nullptr);
+    // Two links selected: the QR can only show the first, and says so.
+    QVERIFY2(statusLabel->text().contains(QStringLiteral("link 1 of 2")), qPrintable(statusLabel->text()));
+
+    QTest::mouseClick(
+        shareLinkLabel->viewport(),
+        Qt::LeftButton,
+        Qt::NoModifier,
+        QPoint(8, shareLinkLabel->fontMetrics().height() / 2));
+    QCoreApplication::processEvents();
+    QVERIFY2(statusLabel->text().contains(QStringLiteral("Copied link 1 of 2")), qPrintable(statusLabel->text()));
+    QVERIFY(!QApplication::clipboard()->text().isEmpty());
 }
 
 // The status label is clickable, and a user staring at an undo warning is exactly the user

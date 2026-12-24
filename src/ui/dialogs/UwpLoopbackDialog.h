@@ -66,6 +66,7 @@ private:
     };
 
     void setupUi();
+    void clampToAvailableGeometry();
     void startLoadingPackages();
     void finishLoadingPackages(QList<WindowsUwpPackageInfo> loadedPackages, const OperationResult& result);
     void setLoading(bool loading);

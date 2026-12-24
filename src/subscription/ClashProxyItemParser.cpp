@@ -250,6 +250,10 @@ VmessItem baseItemFromProxy(const QJsonObject& proxy)
     if (item.network.isEmpty()) {
         item.network = QStringLiteral("tcp");
     }
+    if (proxy.contains(QStringLiteral("udp"))
+        && proxy.value(QStringLiteral("udp")).isBool()) {
+        item.udpSupported = proxy.value(QStringLiteral("udp")).toBool();
+    }
     item.headerType = QStringLiteral("none");
     item.requestHost = firstNonEmpty(proxy, {"host"});
     item.path = firstNonEmpty(proxy, {"path"});

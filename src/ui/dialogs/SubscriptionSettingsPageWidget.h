@@ -35,6 +35,7 @@ public:
     // SettingsDialogApplyPlan's general-field comparison.
     void setAutoUpdate(bool enabled, int intervalHours);
     bool autoUpdateEnabled() const;
+    bool validate(QString* errorMessage);
     int autoUpdateIntervalHours() const;
 
     static QString resolveUserAgent(const QString& storedValue);

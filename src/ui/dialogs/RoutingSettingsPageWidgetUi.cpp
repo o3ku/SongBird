@@ -6,6 +6,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPalette>
+#include <QPalette>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTextEdit>
@@ -51,6 +52,20 @@ void RoutingSettingsPageWidget::setupUi()
     applyBoldSectionTitle(customRulesTitleLabel_);
     routingLayout->addWidget(customRulesTitleLabel_);
 
+    auto* customRulesNote = new QLabel(
+        tr("Custom rules are checked before the base route above. Leave a column empty "
+           "to match everything in that column."),
+        this);
+    customRulesNote->setObjectName(QStringLiteral("routingCustomRulesNote"));
+    customRulesNote->setWordWrap(true);
+    AppTheme::applyCompactFont(customRulesNote);
+    {
+        QPalette notePalette = customRulesNote->palette();
+        notePalette.setColor(QPalette::WindowText, QColor(AppTheme::mutedTextColor()));
+        customRulesNote->setPalette(notePalette);
+    }
+    routingLayout->addWidget(customRulesNote);
+
     customRuleTabs_ = new QTabWidget(this);
     customRuleTabs_->setObjectName(QStringLiteral("routingCustomRuleTabs"));
     AppTheme::applyCompactFont(customRuleTabs_);
@@ -78,11 +93,11 @@ void RoutingSettingsPageWidget::setupUi()
         editors.protocolEdit = new QTextEdit(protocolPortColumn);
         editors.protocolEdit->setObjectName(QStringLiteral("routingCustom%1ProtocolEdit").arg(action));
         editors.protocolEdit->setTabChangesFocus(true);
-        editors.protocolEdit->setPlaceholderText(QStringLiteral("tcp\nudp"));
+        editors.protocolEdit->setPlaceholderText(tr("tcp\nudp\n(one per line; empty = any)"));
         auto* portLabel = new QLabel(tr("Port"), protocolPortColumn);
         editors.portEdit = new QLineEdit(protocolPortColumn);
         editors.portEdit->setObjectName(QStringLiteral("routingCustom%1PortEdit").arg(action));
-        editors.portEdit->setPlaceholderText(QStringLiteral("0-65535"));
+        editors.portEdit->setPlaceholderText(tr("443, 8000-9000 (empty = any)"));
         AppTheme::applyCompactFont({protocolLabel, editors.protocolEdit, portLabel, editors.portEdit});
         protocolPortLayout->addWidget(protocolLabel);
         protocolPortLayout->addWidget(editors.protocolEdit, 1);
@@ -156,6 +171,20 @@ void RoutingSettingsPageWidget::setupUi()
     });
 
     for (auto it = customRuleEditors_.cbegin(); it != customRuleEditors_.cend(); ++it) {
+        if (it.value().protocolEdit != nullptr) {
+            QTextEdit* protocolEdit = it.value().protocolEdit;
+            connect(protocolEdit, &QTextEdit::textChanged, this, [this, protocolEdit]() {
+                protocolEdit->setStyleSheet(QString());
+                updateRoutingValueWarnings();
+            });
+        }
+        if (it.value().portEdit != nullptr) {
+            QLineEdit* portEdit = it.value().portEdit;
+            connect(portEdit, &QLineEdit::textChanged, this, [this, portEdit]() {
+                portEdit->setStyleSheet(QString());
+                updateRoutingValueWarnings();
+            });
+        }
         if (it.value().domainEdit != nullptr) {
             connect(it.value().domainEdit, &QTextEdit::textChanged, this, [this]() {
                 updateRoutingValueWarnings();

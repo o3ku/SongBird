@@ -8,6 +8,8 @@
 #include <QProcess>
 
 #include "app/AppUpdateInstallService.h"
+#include "app/ConfigPathResolver.h"
+#include "common/AppPaths.h"
 #include "app/SingleInstanceBootstrap.h"
 #include "appcore/StartupAdminElevation.h"
 #include "app/TunAdminMessages.h"
@@ -130,10 +132,12 @@ bool ApplicationRestartCoordinator::promptRestartForDownloadedAppUpdate(
 
 bool ApplicationRestartCoordinator::restartApplication(bool requireAdministrator)
 {
-    const QStringList arguments = startupRelaunchArgumentsForRunningInstance(
-        QCoreApplication::arguments(),
-        requireAdministrator,
-        QCoreApplication::applicationPid());
+    const QStringList arguments = ensureConfigArgument(
+        startupRelaunchArgumentsForRunningInstance(
+            QCoreApplication::arguments(),
+            requireAdministrator,
+            QCoreApplication::applicationPid()),
+        AppPaths::resolvedConfigPath());
 
     SingleInstanceBootstrap::releaseCurrentInstance();
 
@@ -141,7 +145,8 @@ bool ApplicationRestartCoordinator::restartApplication(bool requireAdministrator
     if (requireAdministrator) {
         restarted = restartProcessAsAdministrator(QCoreApplication::applicationFilePath(), arguments);
     } else {
-        restarted = QProcess::startDetached(QCoreApplication::applicationFilePath(), arguments);
+        restarted = QProcess::startDetached(
+            QCoreApplication::applicationFilePath(), arguments, AppPaths::applicationDirectory());
     }
 
     if (!restarted) {

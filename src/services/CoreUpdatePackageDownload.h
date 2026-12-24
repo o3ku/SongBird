@@ -21,6 +21,7 @@ PackageDownloadResult downloadPackage(
     const CoreUpdateService::DownloadHandler& downloadHandler,
     const CoreUpdateService::CancelCheckHandler& cancelCheck,
     const CoreUpdateService::ProgressHandler& progressHandler,
-    const CoreUpdateService::DownloadProgressHandler& downloadProgress = {});
+    const CoreUpdateService::DownloadProgressHandler& downloadProgress = {},
+    bool metadataFromMirror = false);
 
 } // namespace CoreUpdatePackageDownload

@@ -1,119 +1,142 @@
 #include "ui/mainwindow/StatusBarController.h"
 
-#include <QContextMenuEvent>
 #include <QEvent>
 #include <QLabel>
 #include <QMouseEvent>
-#include <QPoint>
+#include <QObject>
 #include <QSizePolicy>
 #include <QStatusBar>
-#include <QStyle>
+#include <QTimer>
 #include <QWidget>
 
-#include "ui/mainwindow/StatusBarSupport.h"
 #include "ui/theme/AppTheme.h"
 
 namespace {
 
-constexpr int CurrentServerNameMaximumWidth = 260;
-constexpr int CurrentServerTooltipNameMaximumWidth = 360;
+// The notice segment must not starve the effective sentence at ~800px: it
+// elides past this width and keeps the full text in its tooltip. At the
+// 360px compact floor the cap tightens so the effective segment keeps
+// roughly half the bar; both segments elide with full tooltips.
+constexpr int NoticeMaximumWidth = 300;
+constexpr int CompactNoticeMaximumWidth = 160;
+constexpr int TransientMessageTimeoutMs = 5000;
+
+void applySemanticState(QLabel* label, const QString& state)
+{
+    if (label == nullptr || label->property("semanticState").toString() == state) {
+        return;
+    }
+    label->setProperty("semanticState", state);
+    AppTheme::refreshStyle(label);
+}
+
+QString elidedToLabel(QLabel* label, const QString& fullText, bool ownerVisible)
+{
+    const int availableWidth = label->contentsRect().width();
+    if (!ownerVisible || availableWidth <= 0) {
+        return fullText;
+    }
+    return StatusBarSupport::elideTextWithThreeDots(
+        label->fontMetrics(), fullText, availableWidth);
+}
 
 } // namespace
 
 StatusBarController::StatusBarController(
     QWidget* owner,
     QStatusBar* statusBar,
-    std::function<void()> settingsRequested,
     std::function<void()> currentServerRequested,
-    std::function<void()> updateDownloadRequested)
+    std::function<void()> updateDownloadRequested,
+    std::function<void()> logRequested)
     : owner_(owner)
-    , settingsRequested_(std::move(settingsRequested))
     , currentServerRequested_(std::move(currentServerRequested))
     , updateDownloadRequested_(std::move(updateDownloadRequested))
+    , logRequested_(std::move(logRequested))
 {
-    currentServerStatusLabel_ = new QLabel(owner);
-    routingStatusLabel_ = new QLabel(owner);
-    backgroundTaskStatusLabel_ = new QLabel(owner);
+    effectiveStatusLabel_ = new QLabel(owner);
+    realtimeTrafficStatusLabel_ = new QLabel(owner);
+    noticeStatusLabel_ = new QLabel(owner);
 
-    currentServerStatusLabel_->setObjectName(QStringLiteral("currentServerStatusLabel"));
-    routingStatusLabel_->setObjectName(QStringLiteral("routingStatusLabel"));
-    backgroundTaskStatusLabel_->setObjectName(QStringLiteral("backgroundTaskStatusLabel"));
+    // Object names keep the pre-refactor spellings where a segment survived
+    // (effective = the old current-server segment, notice = the old
+    // background-task segment) so probes and tests keep addressing them.
+    effectiveStatusLabel_->setObjectName(QStringLiteral("currentServerStatusLabel"));
+    realtimeTrafficStatusLabel_->setObjectName(QStringLiteral("realtimeTrafficStatusLabel"));
+    noticeStatusLabel_->setObjectName(QStringLiteral("backgroundTaskStatusLabel"));
 
     AppTheme::applyCompactFont({
         statusBar,
-        currentServerStatusLabel_,
-        routingStatusLabel_,
-        backgroundTaskStatusLabel_});
+        effectiveStatusLabel_,
+        realtimeTrafficStatusLabel_,
+        noticeStatusLabel_});
 
-    currentServerStatusLabel_->setCursor(Qt::PointingHandCursor);
-    currentServerStatusLabel_->setToolTip(QObject::tr("Click to show the current server."));
-    currentServerStatusLabel_->installEventFilter(owner);
-    routingStatusLabel_->setCursor(Qt::PointingHandCursor);
-    routingStatusLabel_->setToolTip(QObject::tr("Click to open settings."));
-    routingStatusLabel_->installEventFilter(owner);
-    backgroundTaskStatusLabel_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    backgroundTaskStatusLabel_->setMinimumWidth(0);
-    backgroundTaskStatusLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    backgroundTaskStatusLabel_->installEventFilter(owner);
+    effectiveStatusLabel_->setCursor(Qt::PointingHandCursor);
+    effectiveStatusLabel_->setMinimumWidth(0);
+    effectiveStatusLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    effectiveStatusLabel_->installEventFilter(owner);
 
-    statusBar->addPermanentWidget(currentServerStatusLabel_);
-    statusBar->addPermanentWidget(routingStatusLabel_);
-    statusBar->addPermanentWidget(backgroundTaskStatusLabel_, 1);
+    noticeStatusLabel_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    noticeStatusLabel_->setMinimumWidth(0);
+    noticeStatusLabel_->setMaximumWidth(NoticeMaximumWidth);
+    noticeStatusLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    noticeStatusLabel_->installEventFilter(owner);
 
-    updateStatusIndicators();
+    statusBar->addPermanentWidget(effectiveStatusLabel_, 1);
+    statusBar->addPermanentWidget(realtimeTrafficStatusLabel_);
+    statusBar->addPermanentWidget(noticeStatusLabel_);
+
+    transientTimer_ = new QTimer(owner);
+    transientTimer_->setSingleShot(true);
+    QObject::connect(transientTimer_, &QTimer::timeout, owner, [this]() {
+        transientText_.clear();
+        updateLabels();
+    });
+
+    updateLabels();
 }
 
-void StatusBarController::refresh(
-    const QString& currentServerName,
-    const QString& currentServerLocation,
-    const QString& currentServerWarning,
-    const QString& listenSummary,
-    bool backgroundTaskRunning,
-    const QString& backgroundTaskDescription,
-    const QString& idleStatusText,
-    const QString& updateAvailableText,
-    bool updateAvailable)
+void StatusBarController::refresh(const Input& input)
 {
-    snapshot_.currentServerName = currentServerName;
-    snapshot_.currentServerLocation = currentServerLocation;
-    snapshot_.currentServerWarning = currentServerWarning;
-    snapshot_.listenSummary = listenSummary;
-    snapshot_.backgroundTaskRunning = backgroundTaskRunning;
-    snapshot_.backgroundTaskDescription = backgroundTaskDescription;
-    snapshot_.idleStatusText = idleStatusText;
-    snapshot_.updateAvailableText = updateAvailableText;
-    snapshot_.updateAvailable = updateAvailable;
-    updateStatusIndicators();
+    // The core's pick arrives through its own setter and must survive a
+    // regular refresh, exactly like the traffic text.
+    const QString coreSelectedNodeText = input_.effective.coreSelectedNodeText;
+    input_ = input;
+    if (input_.effective.coreSelectedNodeText.isEmpty()) {
+        input_.effective.coreSelectedNodeText = coreSelectedNodeText;
+    }
+    updateLabels();
 }
 
-const StatusBarController::Snapshot& StatusBarController::snapshot() const
+void StatusBarController::setRealtimeTrafficText(const QString& text)
 {
-    return snapshot_;
+    realtimeTrafficText_ = text;
+    updateLabels();
 }
 
-void StatusBarController::refreshBackgroundTaskStatusLabel(bool ownerVisible)
+void StatusBarController::setCoreSelectedNodeText(const QString& text)
 {
-    if (backgroundTaskStatusLabel_ == nullptr) {
+    input_.effective.coreSelectedNodeText = text;
+    updateLabels();
+}
+
+void StatusBarController::showTransientMessage(const QString& text, NoticeKind kind)
+{
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) {
         return;
     }
-
-    const QString fullText = currentBackgroundTaskStatusText();
-    QString visibleText = fullText;
-    const int availableWidth = backgroundTaskStatusLabel_->contentsRect().width();
-    if (ownerVisible && availableWidth > 0) {
-        visibleText = StatusBarSupport::elideTextWithThreeDots(
-            backgroundTaskStatusLabel_->fontMetrics(),
-            fullText,
-            availableWidth);
+    transientText_ = trimmed;
+    transientKind_ = kind;
+    if (transientTimer_ != nullptr) {
+        transientTimer_->start(TransientMessageTimeoutMs);
     }
+    updateLabels();
+}
 
-    backgroundTaskStatusLabel_->setText(visibleText);
-    if (snapshot_.updateAvailable && !snapshot_.backgroundTaskRunning) {
-        backgroundTaskStatusLabel_->setToolTip(QObject::tr("Click to download the available update."));
-    } else {
-        backgroundTaskStatusLabel_->setToolTip(visibleText == fullText ? QString() : fullText);
-    }
-    updateBackgroundTaskStatusInteraction();
+void StatusBarController::refreshLabels(bool ownerVisible)
+{
+    Q_UNUSED(ownerVisible)
+    updateLabels();
 }
 
 void StatusBarController::setCompactMode(bool compact)
@@ -123,62 +146,44 @@ void StatusBarController::setCompactMode(bool compact)
     }
 
     compactMode_ = compact;
-    updateStatusIndicators();
+    if (noticeStatusLabel_ != nullptr) {
+        noticeStatusLabel_->setMaximumWidth(
+            compactMode_ ? CompactNoticeMaximumWidth : NoticeMaximumWidth);
+    }
+    updateLabels();
 }
 
 bool StatusBarController::handleEvent(QObject* watched, QEvent* event)
 {
-    if (watched == currentServerStatusLabel_ && event != nullptr) {
-        if (event->type() == QEvent::MouseButtonPress) {
-            auto* mouseEvent = static_cast<QMouseEvent*>(event);
-            if (mouseEvent->button() == Qt::LeftButton) {
-                if (currentServerRequested_) {
-                    currentServerRequested_();
-                }
-                return true;
-            }
-        }
-
-        if (event->type() == QEvent::ContextMenu) {
-            if (currentServerRequested_) {
-                currentServerRequested_();
-            }
-            return true;
-        }
+    if (event == nullptr) {
+        return false;
     }
 
-    if (watched == routingStatusLabel_ && event != nullptr) {
-        if (event->type() == QEvent::MouseButtonPress) {
-            auto* mouseEvent = static_cast<QMouseEvent*>(event);
-            if (mouseEvent->button() == Qt::LeftButton) {
-                if (settingsRequested_) {
-                    settingsRequested_();
-                }
-                return true;
-            }
-        }
-
-        if (event->type() == QEvent::ContextMenu) {
-            if (settingsRequested_) {
-                settingsRequested_();
-            }
-            return true;
-        }
-    }
-
-    if (watched == backgroundTaskStatusLabel_ && event != nullptr
+    if ((watched == effectiveStatusLabel_ || watched == noticeStatusLabel_)
         && (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
-        refreshBackgroundTaskStatusLabel(owner_ != nullptr && owner_->isVisible());
+        updateLabels();
     }
-    if (watched == backgroundTaskStatusLabel_ && event != nullptr
-        && event->type() == QEvent::MouseButtonPress) {
-        auto* mouseEvent = static_cast<QMouseEvent*>(event);
-        if (mouseEvent->button() == Qt::LeftButton
-            && snapshot_.updateAvailable
-            && !snapshot_.backgroundTaskRunning) {
+
+    if (watched == effectiveStatusLabel_
+        && event->type() == QEvent::MouseButtonPress
+        && static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton) {
+        if (currentServerRequested_) {
+            currentServerRequested_();
+        }
+        return true;
+    }
+
+    if (watched == noticeStatusLabel_
+        && event->type() == QEvent::MouseButtonPress
+        && static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton) {
+        if (input_.updateAvailable && !input_.backgroundTaskRunning && transientText_.isEmpty()) {
             if (updateDownloadRequested_) {
                 updateDownloadRequested_();
             }
+            return true;
+        }
+        if (noticeOpensLog() && logRequested_) {
+            logRequested_();
             return true;
         }
     }
@@ -186,49 +191,86 @@ bool StatusBarController::handleEvent(QObject* watched, QEvent* event)
     return false;
 }
 
-void StatusBarController::updateStatusIndicators()
+void StatusBarController::updateLabels()
 {
-    if (currentServerStatusLabel_ != nullptr) {
-        currentServerStatusLabel_->setVisible(true);
-        currentServerStatusLabel_->setText(StatusBarSupport::currentServerStatusText(
-            currentServerStatusLabel_->fontMetrics(),
-            snapshot_.currentServerName,
-            snapshot_.currentServerLocation,
-            snapshot_.currentServerWarning,
-            CurrentServerNameMaximumWidth));
-        currentServerStatusLabel_->setToolTip(StatusBarSupport::currentServerToolTip(
-            currentServerStatusLabel_->fontMetrics(),
-            snapshot_.currentServerName,
-            CurrentServerTooltipNameMaximumWidth));
+    const bool ownerVisible = owner_ != nullptr && owner_->isVisible();
+
+    if (effectiveStatusLabel_ != nullptr) {
+        const StatusBarSupport::EffectiveStatus status =
+            StatusBarSupport::effectiveStatus(input_.effective);
+        effectiveStatusLabel_->setVisible(true);
+        effectiveStatusLabel_->setText(elidedToLabel(effectiveStatusLabel_, status.text, ownerVisible));
+        effectiveStatusLabel_->setToolTip(status.toolTip);
+        applySemanticState(effectiveStatusLabel_, status.semanticState);
     }
 
-    if (routingStatusLabel_ != nullptr) {
-        routingStatusLabel_->setVisible(!compactMode_);
-        routingStatusLabel_->setText(StatusBarSupport::routingStatusText(snapshot_.listenSummary));
+    if (realtimeTrafficStatusLabel_ != nullptr) {
+        realtimeTrafficStatusLabel_->setText(realtimeTrafficText_);
+        // Traffic is opt-in (the settings switch, or group mode feeding it);
+        // an empty feed and the compact layout both hide the segment.
+        realtimeTrafficStatusLabel_->setVisible(
+            !compactMode_ && !realtimeTrafficText_.trimmed().isEmpty());
     }
 
-    if (backgroundTaskStatusLabel_ != nullptr) {
-        refreshBackgroundTaskStatusLabel(owner_ != nullptr && owner_->isVisible());
+    if (noticeStatusLabel_ != nullptr) {
+        const QString fullText = noticeText();
+        const QString visibleText = elidedToLabel(noticeStatusLabel_, fullText, ownerVisible);
+        noticeStatusLabel_->setText(visibleText);
+        noticeStatusLabel_->setVisible(!fullText.trimmed().isEmpty());
+        applySemanticState(noticeStatusLabel_, noticeSemanticState());
+        const bool clickable = noticeOpensLog()
+            || (input_.updateAvailable && !input_.backgroundTaskRunning && transientText_.isEmpty());
+        noticeStatusLabel_->setCursor(clickable ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        if (input_.updateAvailable && !input_.backgroundTaskRunning && transientText_.isEmpty()) {
+            noticeStatusLabel_->setToolTip(QObject::tr("Click to download the available update."));
+        } else if (noticeOpensLog()) {
+            noticeStatusLabel_->setToolTip(
+                (visibleText == fullText ? QString() : fullText + QLatin1Char('\n'))
+                + QObject::tr("Click to view the log."));
+        } else {
+            noticeStatusLabel_->setToolTip(visibleText == fullText ? QString() : fullText);
+        }
     }
 }
 
-QString StatusBarController::currentBackgroundTaskStatusText() const
+QString StatusBarController::noticeText() const
 {
+    if (!transientText_.isEmpty()) {
+        return transientText_;
+    }
+    if (!input_.warningText.trimmed().isEmpty()) {
+        return input_.warningText.trimmed();
+    }
     return StatusBarSupport::backgroundTaskStatusText(
-        snapshot_.backgroundTaskRunning,
-        snapshot_.backgroundTaskDescription,
-        snapshot_.idleStatusText,
-        snapshot_.updateAvailableText);
+        input_.backgroundTaskRunning,
+        input_.backgroundTaskDescription,
+        input_.updateAvailableText);
 }
 
-void StatusBarController::updateBackgroundTaskStatusInteraction()
+QString StatusBarController::noticeSemanticState() const
 {
-    if (backgroundTaskStatusLabel_ == nullptr) {
-        return;
+    if (!transientText_.isEmpty()) {
+        switch (transientKind_) {
+        case NoticeKind::Success:
+            return QStringLiteral("success");
+        case NoticeKind::Warning:
+            return QStringLiteral("warning");
+        case NoticeKind::Error:
+            return QStringLiteral("error");
+        case NoticeKind::Info:
+            return QStringLiteral("neutral");
+        }
     }
+    if (!input_.warningText.trimmed().isEmpty()) {
+        return QStringLiteral("warning");
+    }
+    return QStringLiteral("neutral");
+}
 
-    backgroundTaskStatusLabel_->setCursor(
-        snapshot_.updateAvailable && !snapshot_.backgroundTaskRunning
-            ? Qt::PointingHandCursor
-            : Qt::ArrowCursor);
+bool StatusBarController::noticeOpensLog() const
+{
+    if (!transientText_.isEmpty()) {
+        return transientKind_ == NoticeKind::Warning || transientKind_ == NoticeKind::Error;
+    }
+    return !input_.warningText.trimmed().isEmpty();
 }

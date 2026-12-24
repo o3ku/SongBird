@@ -16,6 +16,10 @@ public:
     QString extractVersionFromOutput(const QString& output) const override;
     OperationResult validateServer(const VmessItem& server) const override;
     QJsonObject buildClientRoot(const Config& config, const VmessItem& server) const override;
+    QJsonObject buildClientRoot(
+        const Config& config,
+        const VmessItem& server,
+        const std::optional<GroupPlan>& groupPlan) const override;
     QUrl releasesApiUrl() const override;
     CoreUpdateAssetPolicy updateAssetPolicy(CoreAssetPlatform platform) const override;
     int scoreReleaseAssetName(const QString& assetName, CoreAssetPlatform platform) const override;
@@ -23,5 +27,10 @@ public:
 private:
     static QJsonObject buildLog(const Config& config);
     static QJsonArray buildInbounds(const Config& config);
-    static QJsonArray buildOutbounds(const Config& config, const VmessItem& server);
+    QJsonArray buildOutbounds(
+        const Config& config,
+        const VmessItem& server,
+        const std::optional<GroupPlan>& groupPlan,
+        QStringList* memberTags) const;
+    static bool applyFragmentDialerProxy(const Config& config, QJsonObject& outbound);
 };

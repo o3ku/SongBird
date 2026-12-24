@@ -1,6 +1,6 @@
 QMainWindow { background: @background@; color: @text@; }
 QDialog, QMessageBox { background: @surface@; color: @text@; }
-QWidget { color: @text@; font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; font-size: 9pt; }
+QWidget { color: @text@; font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; font-size: @fontSize@pt; }
 QWidget#mainToolbarHost { background: @toolbarSurface@; border: none; border-bottom: 1px solid @toolbarBorder@; }
 QToolBar#mainToolBar { background: transparent; border: none; spacing: 0px; }
 QToolBar#mainToolBar::separator { width: 0px; margin: 0px; background: transparent; }
@@ -60,7 +60,7 @@ QSpinBox::up-button, QSpinBox::down-button { width: 18px; border: none; border-l
 QSpinBox::up-button:hover, QSpinBox::down-button:hover { background: @accentSoft@; }
 QSpinBox::up-arrow { image: url(@upArrowImage@); width: 10px; height: 10px; }
 QSpinBox::down-arrow { image: url(@downArrowImage@); width: 10px; height: 10px; }
-QProgressBar { background: @surfaceMuted@; border: 1px solid @border@; border-radius: 0px; text-align: center; color: @text@; font-size: 8pt; min-height: 12px; }
+QProgressBar { background: @surfaceMuted@; border: 1px solid @border@; border-radius: 0px; text-align: center; color: @text@; font-size: @fontSizeSmall@pt; min-height: 12px; }
 QProgressBar::chunk { background: @accent@; border: none; }
 QAbstractItemView { selection-background-color: @selection@; selection-color: @selectionText@; outline: 0; }
 QAbstractItemView#toolbarComboPopupView, QAbstractItemView#settingsComboPopupView { background: @surface@; color: @text@; border: 1px solid @border@; border-radius: 0px; padding: 4px; outline: 0; }
@@ -168,10 +168,10 @@ QPushButton#uwpLoopbackRefreshButton:disabled { background: transparent; border:
 #logHeaderRow { background: @sectionHeader@; border: none; border-bottom: 1px solid @border@; }
 QWidget#loadingOverlay { background: @overlay@; border: none; }
 QWidget#loadingContentWidget { background: @loadingContent@; border: 1px solid @border@; }
-QLabel#loadingTitleLabel { color: @text@; font-weight: 700; font-size: 12pt; }
+QLabel#loadingTitleLabel { color: @text@; font-weight: 700; font-size: @fontSizeTitle@pt; }
 QWidget#loadingItemsWidget { background: transparent; border: none; }
-QLabel#loadingChecklistItem { color: @neutral@; font-family: 'Segoe UI', 'Microsoft YaHei UI', 'Segoe UI Emoji', sans-serif; font-size: 10pt; }
-QLabel#loadingChecklistDetail { color: @textSubtle@; font-family: 'Segoe UI', 'Microsoft YaHei UI', sans-serif; font-size: 9pt; }
+QLabel#loadingChecklistItem { color: @neutral@; font-family: 'Segoe UI', 'Microsoft YaHei UI', 'Segoe UI Emoji', sans-serif; font-size: @fontSizeLarge@pt; }
+QLabel#loadingChecklistDetail { color: @textSubtle@; font-family: 'Segoe UI', 'Microsoft YaHei UI', sans-serif; font-size: @fontSize@pt; }
 QToolButton#logStickToBottomButton { background: transparent; border: 1px solid @subtleButtonBorder@; padding: 0px; }
 QToolButton#logStickToBottomButton:hover { background: @hover@; border: 1px solid @accentHover@; }
 QToolButton#logStickToBottomButton:pressed { background: @selection@; border: 1px solid @accentHover@; }
@@ -187,7 +187,7 @@ QComboBox#uaCombo::drop-down:hover { background: transparent; }
 QComboBox#uaCombo::down-arrow { image: url(@downArrowImage@); width: 10px; height: 10px; border: none; }
 QLineEdit#uaComboLineEdit { border: none; background: transparent; padding: 0px; }
 QLabel#logTitleLabel { color: @textMuted@; font-weight: 600; }
-QLabel#aboutTitleLabel { font-size: 22px; font-weight: 700; }
+QLabel#aboutTitleLabel { font-size: @fontSizeAboutTitle@px; font-weight: 700; }
 QLabel#aboutRepoUrlValueLabel { color: @link@; }
 QLabel#qrPlaceholder { border: none; background: @surface@; color: @textSubtle@; border-radius: 0px; }
 QPlainTextEdit#shareLinkLabel { border: none; color: @textMuted@; padding: 0px; border-radius: 0px; }
@@ -199,14 +199,16 @@ QLabel[semanticState="success"] { color: @success@; font-weight: 600; }
 QLabel[semanticState="warning"] { color: @warning@; font-weight: 600; }
 QLabel[semanticState="error"] { color: @error@; font-weight: 600; }
 QLabel[semanticState="neutral"] { color: @neutral@; font-weight: 600; }
+/* Splitter handles are at least 4px so they stay grabbable; the root
+   divider keeps the 4px minimum to limit its visual weight. */
 QSplitter::handle { background: @surface@; }
-QSplitter::handle:horizontal { width: 2px; margin: 0px; }
-QSplitter::handle:vertical { height: 2px; margin: 0px; }
+QSplitter::handle:horizontal { width: 5px; margin: 0px; }
+QSplitter::handle:vertical { height: 5px; margin: 0px; }
 QSplitter#rootSplitter::handle { background: @splitter@; }
-QSplitter#rootSplitter::handle:vertical { height: 1px; margin: 0px; }
+QSplitter#rootSplitter::handle:vertical { height: 4px; margin: 0px; }
 QSplitter#topSplitter::handle { background: @splitter@; }
 QSplitter#topSplitter::handle:hover { background: @splitterHover@; }
-QSplitter#topSplitter::handle:horizontal { width: 3px; margin: 0px; }
+QSplitter#topSplitter::handle:horizontal { width: 5px; margin: 0px; }
 QMenu { background: @surface@; color: @text@; border: 1px solid @border@; border-radius: 0px; padding: 4px; }
 QMenu::item { padding: 4px 20px; border-radius: 0px; margin: 0px; }
 QMenu#trayMenu::item { padding-left: 0px; }
@@ -216,8 +218,10 @@ QMenu::separator { height: 1px; background: @menuSeparator@; margin: 4px 0px; }
 QCheckBox { color: @text@; }
 QCheckBox:disabled { color: @textSubtle@; }
 QPushButton[baseRouteCard="true"] { text-align: left; padding: 8px; }
-QScrollBar:vertical { background: transparent; width: 8px; margin: 6px 2px 6px 0; }
-QScrollBar:horizontal { background: transparent; height: 8px; margin: 0 6px 2px 6px; }
+/* 12px track with a 1px inset leaves an 11px handle, above the 10px
+   minimum for a reliably grabbable scrollbar. */
+QScrollBar:vertical { background: transparent; width: 12px; margin: 6px 1px 6px 0; }
+QScrollBar:horizontal { background: transparent; height: 12px; margin: 0 6px 1px 6px; }
 QScrollBar::handle:vertical, QScrollBar::handle:horizontal { background: @scrollbar@; min-height: 24px; min-width: 24px; border-radius: 0px; }
 QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { background: @scrollbarHover@; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical,

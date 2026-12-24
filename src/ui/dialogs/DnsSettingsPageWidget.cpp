@@ -1,11 +1,16 @@
 #include "ui/dialogs/DnsSettingsPageWidget.h"
 
 #include <QCheckBox>
+#include <QColor>
 #include <QComboBox>
 #include <QFormLayout>
+#include <QFont>
+#include <QLabel>
 #include <QLineEdit>
+#include <QPalette>
 #include <QSizePolicy>
 #include <QTextEdit>
+#include <QUrl>
 
 #include "ui/theme/AppTheme.h"
 
@@ -29,7 +34,6 @@ namespace {
 QStringList domainStrategyOptions()
 {
     return {
-        QString(),
         QStringLiteral("AsIs"),
         QStringLiteral("UseIPv4"),
         QStringLiteral("UseIPv6"),
@@ -60,6 +64,99 @@ bool bootstrapPlaceholderNeeded(const QString& remoteDns, const QString& directD
     return isHostnameAddressed(remoteDns) || isHostnameAddressed(directDns);
 }
 
+QLabel* makeSectionTitle(QWidget* parent, const QString& text, const QString& objectName)
+{
+    auto* label = new QLabel(text, parent);
+    label->setObjectName(objectName);
+    AppTheme::applyCompactFont(label);
+    QFont titleFont = label->font();
+    titleFont.setBold(true);
+    label->setFont(titleFont);
+    return label;
+}
+
+QLabel* makeMutedNote(QWidget* parent, const QString& text, const QString& objectName)
+{
+    auto* label = new QLabel(text, parent);
+    label->setObjectName(objectName);
+    label->setWordWrap(true);
+    AppTheme::applyCompactFont(label);
+    QPalette palette = label->palette();
+    palette.setColor(QPalette::WindowText, QColor(AppTheme::mutedTextColor()));
+    label->setPalette(palette);
+    return label;
+}
+
+void markInvalid(QWidget* widget, bool invalid)
+{
+    if (widget == nullptr) {
+        return;
+    }
+    widget->setStyleSheet(invalid
+        ? QStringLiteral("%1 { border: 1px solid %2; border-radius: 4px; }")
+              .arg(QString::fromLatin1(widget->metaObject()->className()), AppTheme::errorColor())
+        : QString());
+}
+
+// One DNS address as the cores accept it: a bare host/IP with an optional
+// port, or a scheme URL (https/tls/quic/...). The field may hold several,
+// comma- or semicolon-separated, matching DnsAddressParser::splitDnsAddresses.
+bool isValidDnsAddress(const QString& text)
+{
+    const QStringList addresses = DnsAddressParser::splitDnsAddresses(text);
+    if (addresses.isEmpty()) {
+        return false;
+    }
+    const QStringList schemes = {
+        QStringLiteral("https"), QStringLiteral("http"), QStringLiteral("tls"),
+        QStringLiteral("quic"), QStringLiteral("udp"), QStringLiteral("tcp"),
+        QStringLiteral("dns"), QStringLiteral("h3")};
+    for (const QString& address : addresses) {
+        if (address.contains(QChar(' '))) {
+            return false;
+        }
+        if (address.contains(QStringLiteral("://"))) {
+            const QUrl url(address);
+            if (!url.isValid() || !schemes.contains(url.scheme().toLower())
+                || url.host().trimmed().isEmpty()
+                || (url.port() != -1 && (url.port() < 1 || url.port() > 65535))) {
+                return false;
+            }
+            continue;
+        }
+        if (address.contains(QChar('/')) || address.contains(QChar('?'))
+            || address.contains(QChar('#')) || address.contains(QChar('@'))) {
+            return false;
+        }
+        const QPair<QString, int> authority = DnsAddressParser::parseAuthority(address);
+        if (authority.first.trimmed().isEmpty()
+            || (authority.second != 0 && (authority.second < 1 || authority.second > 65535))) {
+            return false;
+        }
+        // A colon that parseAuthority could not read as a port (host:abc)
+        // leaves the whole text as the host; reject it unless it is IPv6.
+        const QString host = authority.first;
+        if (host.contains(QChar(':')) && !host.startsWith(QChar('['))
+            && host.count(QChar(':')) < 2) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void setComboValue(QComboBox* combo, const QString& value)
+{
+    const QString trimmed = value.trimmed();
+    int index = combo->findData(trimmed);
+    if (index < 0) {
+        // Keep a value saved by another version instead of silently
+        // replacing it with the first entry.
+        combo->addItem(trimmed, trimmed);
+        index = combo->count() - 1;
+    }
+    combo->setCurrentIndex(index);
+}
+
 } // namespace
 
 DnsSettingsPageWidget::DnsSettingsPageWidget(QWidget* parent)
@@ -73,8 +170,8 @@ void DnsSettingsPageWidget::setConfig(const Config& config)
     remoteDnsEdit_->setText(config.dns().remoteDns);
     directDnsEdit_->setText(config.dns().directDns);
     bootstrapDnsEdit_->setText(config.dns().bootstrapDns);
-    domainStrategyForFreedomCombo_->setCurrentText(config.dns().domainStrategyForFreedom);
-    domainStrategyForProxyCombo_->setCurrentText(config.dns().domainStrategyForProxy);
+    setComboValue(domainStrategyForFreedomCombo_, config.dns().domainStrategyForFreedom);
+    setComboValue(domainStrategyForProxyCombo_, config.dns().domainStrategyForProxy);
     useSystemHostsCheck_->setChecked(config.dns().useSystemHosts);
     addCommonHostsCheck_->setChecked(config.dns().addCommonHosts);
     fakeIpCheck_->setChecked(config.dns().fakeIp);
@@ -86,17 +183,58 @@ void DnsSettingsPageWidget::applyToConfig(Config& config) const
     config.dns().remoteDns = remoteDnsEdit_->text().trimmed();
     config.dns().directDns = directDnsEdit_->text().trimmed();
     config.dns().bootstrapDns = bootstrapDnsEdit_->text().trimmed();
-    config.dns().domainStrategyForFreedom = domainStrategyForFreedomCombo_->currentText().trimmed();
-    config.dns().domainStrategyForProxy = domainStrategyForProxyCombo_->currentText().trimmed();
+    config.dns().domainStrategyForFreedom =
+        domainStrategyForFreedomCombo_->currentData().toString().trimmed();
+    config.dns().domainStrategyForProxy =
+        domainStrategyForProxyCombo_->currentData().toString().trimmed();
     config.dns().useSystemHosts = useSystemHostsCheck_->isChecked();
     config.dns().addCommonHosts = addCommonHostsCheck_->isChecked();
     config.dns().fakeIp = fakeIpCheck_->isChecked();
     config.dns().dnsHosts = dnsHostsEdit_->toPlainText().trimmed();
 }
 
+bool DnsSettingsPageWidget::validate(QString* errorMessage)
+{
+    struct Field {
+        QLineEdit* edit;
+        QString label;
+    };
+    const QList<Field> fields = {
+        {remoteDnsEdit_, tr("Remote DNS")},
+        {directDnsEdit_, tr("Direct DNS")},
+        {bootstrapDnsEdit_, tr("Bootstrap DNS")}};
+    QWidget* firstInvalid = nullptr;
+    QString firstError;
+    for (const Field& field : fields) {
+        const QString text = field.edit->text().trimmed();
+        const bool valid = text.isEmpty() || isValidDnsAddress(text);
+        markInvalid(field.edit, !valid);
+        if (!valid && firstInvalid == nullptr) {
+            firstInvalid = field.edit;
+            firstError = tr(
+                "%1 is not a valid DNS address. Use an IP/hostname, optionally with a "
+                "port, or a URL such as https://1.1.1.1/dns-query or tls://1.1.1.1. "
+                "Several addresses may be separated by commas.")
+                             .arg(field.label);
+        }
+    }
+    if (firstInvalid != nullptr) {
+        if (errorMessage != nullptr) {
+            *errorMessage = firstError;
+        }
+        firstInvalid->setFocus();
+        if (auto* edit = qobject_cast<QLineEdit*>(firstInvalid)) {
+            edit->selectAll();
+        }
+        return false;
+    }
+    return true;
+}
+
 void DnsSettingsPageWidget::setupUi()
 {
     auto* dnsLayout = new QFormLayout(this);
+    dnsLayout->setRowWrapPolicy(QFormLayout::WrapLongRows);
 
     remoteDnsEdit_ = new QLineEdit(this);
     remoteDnsEdit_->setObjectName(QStringLiteral("settingsRemoteDnsEdit"));
@@ -115,15 +253,22 @@ void DnsSettingsPageWidget::setupUi()
     bootstrapDnsEdit_->setPlaceholderText(QStringLiteral("https://223.5.5.5/dns-query"));
     bootstrapDnsEdit_->setToolTip(tr("Resolves the hostnames of the two servers above. Only needed when Remote DNS or Direct DNS is a hostname rather than an IP; leave empty when they are IP addresses."));
 
+    // Not editable: a typed value outside this list reaches a core verbatim
+    // and is rejected or silently unmapped there (see domainStrategyOptions).
+    const auto fillDomainStrategyCombo = [this](QComboBox* combo) {
+        combo->setEditable(false);
+        combo->addItem(tr("(empty - let the core decide)"), QString());
+        for (const QString& option : domainStrategyOptions()) {
+            combo->addItem(option, option);
+        }
+    };
     domainStrategyForFreedomCombo_ = new QComboBox(this);
     domainStrategyForFreedomCombo_->setObjectName(QStringLiteral("settingsDomainStrategyForFreedomCombo"));
-    domainStrategyForFreedomCombo_->setEditable(true);
-    domainStrategyForFreedomCombo_->addItems(domainStrategyOptions());
+    fillDomainStrategyCombo(domainStrategyForFreedomCombo_);
 
     domainStrategyForProxyCombo_ = new QComboBox(this);
     domainStrategyForProxyCombo_->setObjectName(QStringLiteral("settingsDomainStrategyForProxyCombo"));
-    domainStrategyForProxyCombo_->setEditable(true);
-    domainStrategyForProxyCombo_->addItems(domainStrategyOptions());
+    fillDomainStrategyCombo(domainStrategyForProxyCombo_);
 
     useSystemHostsCheck_ = new QCheckBox(tr("Use system hosts file"), this);
     useSystemHostsCheck_->setObjectName(QStringLiteral("settingsUseSystemHostsCheck"));
@@ -148,13 +293,31 @@ void DnsSettingsPageWidget::setupUi()
         fakeIpCheck_,
         dnsHostsEdit_});
 
+    const auto addSpanning = [dnsLayout](QWidget* widget) {
+        dnsLayout->setWidget(dnsLayout->rowCount(), QFormLayout::SpanningRole, widget);
+    };
+    addSpanning(makeSectionTitle(this, tr("DNS Servers"), QStringLiteral("settingsDnsServersTitle")));
     dnsLayout->addRow(tr("Remote DNS"), remoteDnsEdit_);
     dnsLayout->addRow(tr("Direct DNS"), directDnsEdit_);
-    dnsLayout->addRow(tr("Bootstrap DNS"), bootstrapDnsEdit_);    dnsLayout->addRow(tr("Domain Strategy (Freedom)"), domainStrategyForFreedomCombo_);
-    dnsLayout->addRow(tr("Domain Strategy (Proxy)"), domainStrategyForProxyCombo_);
-    dnsLayout->setWidget(dnsLayout->rowCount(), QFormLayout::SpanningRole, useSystemHostsCheck_);
-    dnsLayout->setWidget(dnsLayout->rowCount(), QFormLayout::SpanningRole, addCommonHostsCheck_);
-    dnsLayout->setWidget(dnsLayout->rowCount(), QFormLayout::SpanningRole, fakeIpCheck_);
+    dnsLayout->addRow(tr("Bootstrap DNS"), bootstrapDnsEdit_);
+    addSpanning(makeMutedNote(
+        this,
+        tr("Leave a field empty to use the built-in default for that role."),
+        QStringLiteral("settingsDnsEmptyNote")));
+    addSpanning(makeSectionTitle(
+        this, tr("Address Family"), QStringLiteral("settingsDnsStrategyTitle")));
+    dnsLayout->addRow(tr("Domain strategy for direct connections"), domainStrategyForFreedomCombo_);
+    dnsLayout->addRow(tr("Domain strategy for proxied connections"), domainStrategyForProxyCombo_);
+    addSpanning(makeSectionTitle(
+        this, tr("Hosts and FakeIP"), QStringLiteral("settingsDnsHostsTitle")));
+    addSpanning(useSystemHostsCheck_);
+    addSpanning(addCommonHostsCheck_);
+    addSpanning(fakeIpCheck_);
+    addSpanning(makeMutedNote(
+        this,
+        tr("FakeIP answers with placeholder addresses and resolves the real address at the "
+           "proxy, so routing can still see the domain name."),
+        QStringLiteral("settingsDnsFakeIpNote")));
     dnsLayout->addRow(tr("DNS Hosts"), dnsHostsEdit_);
     // The hosts box used to be capped at 120px, and QFormLayout spends a row's surplus height on
     // its resizable rows, so the leftover went into the gaps between rows instead of anywhere
@@ -187,5 +350,10 @@ void DnsSettingsPageWidget::setupUi()
     };
     connect(remoteDnsEdit_, &QLineEdit::textChanged, this, refreshBootstrapHint);
     connect(directDnsEdit_, &QLineEdit::textChanged, this, refreshBootstrapHint);
+    for (QLineEdit* edit : {remoteDnsEdit_, directDnsEdit_, bootstrapDnsEdit_}) {
+        connect(edit, &QLineEdit::textChanged, this, [edit]() {
+            markInvalid(edit, false);
+        });
+    }
     refreshBootstrapHint();
 }

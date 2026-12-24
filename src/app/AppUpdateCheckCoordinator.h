@@ -29,7 +29,9 @@ public:
         const QUrl& downloadUrl,
         const QString& assetName,
         const QString& targetDirectory,
-        QString* savedPath)>;
+        QString* savedPath,
+        const QString& expectedSha256Digest,
+        qint64 expectedSizeBytes)>;
     using ThreadRunner = std::function<void(std::function<void()> task)>;
     using UiInvoker = std::function<void(QObject* context, std::function<void()> callback)>;
 

@@ -9,6 +9,8 @@
 #include <QScopeGuard>
 #include <QTemporaryDir>
 
+#include "common/AppPaths.h"
+#include "common/LoopbackControlEndpoint.h"
 #include "runtime/ClientConfigWriter.h"
 #include "runtime/TunAdapterNames.h"
 #include "runtime/core/CoreBackendRegistry.h"
@@ -77,7 +79,9 @@ private slots:
     void generateClientConfigsUsesDefaultFingerprintForLegacyRealityWhenServerValueMissing();
     void generateClientConfigsAddsDefaultSingBoxWebSocketEarlyDataHeader();
     void generateClientConfigsOverridesSingBoxWebSocketEarlyDataHeaderFromEh();
-    void generateClientConfigsUsesTcpNetworkForSingBoxWebSocketTransport();
+    void generateClientConfigsOmitsSingBoxNetworkForWebSocketTransport();
+    void generateClientConfigsWritesTcpNetworkWhenUdpDisabled();
+    void generateClientConfigsWritesTcpNetworkWhenNodeDeclaresNoUdp();
     void generateClientConfigsCreatesTunCompatSingBoxRelayForXray();
     void generateClientConfigsCreatesTunCompatSingBoxRelayForXrayWithoutLegacyProtect();
     void generateClientConfigsUsesModernLocalDnsServerForTunCompatSingBoxRelay();
@@ -102,6 +106,8 @@ private slots:
     void generateClientConfigsUsesServerMuxOverrideToEnableSingBoxMultiplex();
     void generateClientConfigsSkipsSingBoxMultiplexWhenConfiguredProtocolEmpty();
     void generateClientConfigsAddsSingBoxCacheFileExperimentalWhenEnabled();
+    void generateClientConfigsEmbedsControlEndpointPerCore();
+    void generateClientConfigsWithoutControlEndpointIsUnchangedOnEveryCore();
     void generateClientConfigsBuildsSimpleDnsPackForSingBoxCore();
     void generateClientConfigsUsesDirectDnsAsFinalServerForCatchAllDirectRouting();
     void generateClientConfigsAddsSingBoxFakeDnsServerAndCacheStorageWhenEnabled();
@@ -1679,7 +1685,7 @@ void ClientConfigWriterTests::generateClientConfigsOverridesSingBoxWebSocketEarl
         QStringLiteral("X-Ed-Header"));
 }
 
-void ClientConfigWriterTests::generateClientConfigsUsesTcpNetworkForSingBoxWebSocketTransport()
+void ClientConfigWriterTests::generateClientConfigsOmitsSingBoxNetworkForWebSocketTransport()
 {
     Config config = baseConfig();
     config.tun().tunModeItem.enableTun = false;
@@ -1695,11 +1701,60 @@ void ClientConfigWriterTests::generateClientConfigsUsesTcpNetworkForSingBoxWebSo
         generated.primary.root.value(QStringLiteral("outbounds")).toArray(),
         QStringLiteral("proxy"));
 
-    QCOMPARE(proxyOutbound.value(QStringLiteral("network")).toString(), QStringLiteral("tcp"));
+    // No `network` field: sing-box reads it as "which networks this outbound
+    // may carry", so the old "tcp" here disabled UDP for the node outright
+    // ("UDP is not supported by outbound: proxy") even though ws is only the
+    // transport. Omitting it is sing-box's tcp+udp default.
+    QVERIFY(proxyOutbound.value(QStringLiteral("network")).isUndefined());
     QCOMPARE(proxyOutbound.value(QStringLiteral("transport")).toObject().value(QStringLiteral("type")).toString(), QStringLiteral("ws"));
 }
 
-void ClientConfigWriterTests::generateClientConfigsCreatesTunCompatSingBoxRelayForXray()
+void ClientConfigWriterTests::generateClientConfigsWritesTcpNetworkWhenUdpDisabled()
+{
+    Config config = baseConfig();
+    config.tun().tunModeItem.enableTun = false;
+    config.udpEnabled = false;
+    VmessItem server = baseServer();
+    server.coreType = CoreType::SingBox;
+    server.network = QStringLiteral("ws");
+    server.path = QStringLiteral("/ws");
+
+    ClientConfigWriter writer;
+    const ClientConfigWriter::GeneratedConfigSet generated = writer.generateClientConfigs(config, server);
+
+    const QJsonObject proxyOutbound = findObjectByTag(
+        generated.primary.root.value(QStringLiteral("outbounds")).toArray(),
+        QStringLiteral("proxy"));
+
+    // The global UDP switch is the one case that still writes "tcp": that
+    // restriction is exactly what the field expresses. This path previously
+    // ignored config.udpEnabled entirely.
+    QCOMPARE(proxyOutbound.value(QStringLiteral("network")).toString(), QStringLiteral("tcp"));
+}
+
+void ClientConfigWriterTests::generateClientConfigsWritesTcpNetworkWhenNodeDeclaresNoUdp()
+{
+    Config config = baseConfig();
+    config.tun().tunModeItem.enableTun = false;
+    config.udpEnabled = true;
+    VmessItem server = baseServer();
+    server.coreType = CoreType::SingBox;
+    server.network = QStringLiteral("ws");
+    server.path = QStringLiteral("/ws");
+    server.udpSupported = false;
+
+    ClientConfigWriter writer;
+    const ClientConfigWriter::GeneratedConfigSet generated = writer.generateClientConfigs(config, server);
+    const QJsonObject proxyOutbound = findObjectByTag(
+        generated.primary.root.value(QStringLiteral("outbounds")).toArray(),
+        QStringLiteral("proxy"));
+
+    // The subscription declared udp: false for this node; UDP must be
+    // rejected at the outbound instead of timing out per application.
+    QCOMPARE(proxyOutbound.value(QStringLiteral("network")).toString(), QStringLiteral("tcp"));
+}
+
+void ClientConfigWriterTests::generateClientConfigsCreatesTunCompatSingBoxRelayForXray() 
 {
     const Config config = tunCompatXrayBaseConfig();
     const VmessItem server = baseServer();
@@ -2295,7 +2350,84 @@ void ClientConfigWriterTests::generateClientConfigsAddsSingBoxCacheFileExperimen
     const QJsonObject cacheFile = experimental.value(QStringLiteral("cache_file")).toObject();
 
     QCOMPARE(cacheFile.value(QStringLiteral("enabled")).toBool(), true);
-    QVERIFY(cacheFile.value(QStringLiteral("path")).toString().endsWith(QStringLiteral("cache.db")));
+    // Regenerable runtime state: under runtimeDirectory(), never beside
+    // the executable where a portable install may be read-only or synced.
+    QCOMPARE(cacheFile.value(QStringLiteral("path")).toString(),
+        QDir(AppPaths::runtimeDirectory()).filePath(QStringLiteral("cache.db")));
+}
+
+void ClientConfigWriterTests::generateClientConfigsEmbedsControlEndpointPerCore()
+{
+    const LoopbackControlEndpoint::Endpoint endpoint{19090, QStringLiteral("test-secret")};
+    const auto rootForCore = [&endpoint](CoreType coreType) {
+        Config config = baseConfig();
+        config.tun().tunModeItem.enableTun = false;
+        config.dns().enableCacheFile4Sbox = true;
+        setProtocolCore(config, ConfigType::VMess, coreType);
+        VmessItem server = baseServer();
+        server.coreType = coreType;
+        ClientConfigWriter writer;
+        writer.setExistingCoreTypes({coreType});
+        return writer.generateClientConfigs(config, server, std::nullopt, endpoint).primary.root;
+    };
+
+    const QJsonObject singBox = rootForCore(CoreType::SingBox);
+    const QJsonObject experimental = singBox.value(QStringLiteral("experimental")).toObject();
+    const QJsonObject clashApi = experimental.value(QStringLiteral("clash_api")).toObject();
+    QCOMPARE(clashApi.value(QStringLiteral("external_controller")).toString(),
+        QStringLiteral("127.0.0.1:19090"));
+    QCOMPARE(clashApi.value(QStringLiteral("secret")).toString(), QStringLiteral("test-secret"));
+    // The API joins cache_file under experimental instead of replacing it.
+    QCOMPARE(experimental.value(QStringLiteral("cache_file")).toObject()
+                 .value(QStringLiteral("enabled")).toBool(),
+        true);
+
+    const QJsonObject mihomo = rootForCore(CoreType::Mihomo);
+    QCOMPARE(mihomo.value(QStringLiteral("external-controller")).toString(),
+        QStringLiteral("127.0.0.1:19090"));
+    QCOMPARE(mihomo.value(QStringLiteral("secret")).toString(), QStringLiteral("test-secret"));
+
+    // Xray has no control API: the endpoint is ignored, not approximated
+    // with another core's spelling.
+    const QJsonObject xray = rootForCore(CoreType::Xray);
+    QVERIFY(!xray.contains(QStringLiteral("external-controller")));
+    QVERIFY(!xray.contains(QStringLiteral("secret")));
+    QVERIFY(!xray.value(QStringLiteral("experimental")).toObject()
+                 .contains(QStringLiteral("clash_api")));
+}
+
+void ClientConfigWriterTests::generateClientConfigsWithoutControlEndpointIsUnchangedOnEveryCore()
+{
+    // No endpoint (or an invalid one) must render exactly what the writer
+    // rendered before the endpoint existed, on every core; a valid
+    // endpoint on xray is likewise a no-op. The comparison is root against
+    // root, so any stray key the endpoint path left behind fails here.
+    const LoopbackControlEndpoint::Endpoint endpoint{19090, QStringLiteral("test-secret")};
+    const LoopbackControlEndpoint::Endpoint invalidEndpoint{0, QString()};
+    for (const CoreType coreType : {CoreType::SingBox, CoreType::Mihomo, CoreType::Xray}) {
+        Config config = baseConfig();
+        config.tun().tunModeItem.enableTun = false;
+        setProtocolCore(config, ConfigType::VMess, coreType);
+        VmessItem server = baseServer();
+        server.coreType = coreType;
+        ClientConfigWriter writer;
+        writer.setExistingCoreTypes({coreType});
+
+        const QJsonObject withoutEndpoint =
+            writer.generateClientConfigs(config, server).primary.root;
+        QVERIFY(!withoutEndpoint.isEmpty());
+        QCOMPARE(writer.generateClientConfigs(config, server, std::nullopt, std::nullopt)
+                     .primary.root,
+            withoutEndpoint);
+        QCOMPARE(writer.generateClientConfigs(config, server, std::nullopt, invalidEndpoint)
+                     .primary.root,
+            withoutEndpoint);
+        if (coreType == CoreType::Xray) {
+            QCOMPARE(writer.generateClientConfigs(config, server, std::nullopt, endpoint)
+                         .primary.root,
+                withoutEndpoint);
+        }
+    }
 }
 
 void ClientConfigWriterTests::generateClientConfigsBuildsSimpleDnsPackForSingBoxCore()

@@ -24,7 +24,18 @@ QJsonObject SingBoxOutboundConfigFragments::buildPrimaryOutbound(const Config& c
         && server.configType != ConfigType::AnyTLS
         && server.configType != ConfigType::HTTP;
     if (needsNetworkField) {
-        outbound.insert(QStringLiteral("network"), ProtocolConfigMapper::resolveSingBoxNetwork(server));
+        // Empty means omit: sing-box then carries tcp+udp. The one case that
+        // still writes "tcp" is the user turning UDP off globally -- that is
+        // exactly the restriction the field exists to express, and this path
+        // previously ignored config.udpEnabled entirely (only mihomo read it).
+        QString network = ProtocolConfigMapper::resolveSingBoxNetwork(server);
+        if (network.isEmpty()
+            && (!config.udpEnabled || server.udpSupported == false)) {
+            network = QStringLiteral("tcp");
+        }
+        if (!network.isEmpty()) {
+            outbound.insert(QStringLiteral("network"), network);
+        }
     }
 
     switch (server.configType) {

@@ -96,6 +96,7 @@ void AboutDialog::setupUi()
     subtitlePalette.setColor(QPalette::WindowText, QColor(AppTheme::mutedTextColor()));
     subtitleLabel_->setPalette(subtitlePalette);
     subtitleLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    subtitleLabel_->setWordWrap(true);
     refreshSubtitle();
 
     auto* heroText = new QVBoxLayout();
@@ -126,6 +127,7 @@ void AboutDialog::setupUi()
     repoUrlValueLabel_->setObjectName(QStringLiteral("aboutRepoUrlValueLabel"));
     repoUrlValueLabel_->setTextInteractionFlags(Qt::TextBrowserInteraction);
     repoUrlValueLabel_->setOpenExternalLinks(true);
+    repoUrlValueLabel_->setWordWrap(true);
 
     configPathValueLabel_ = new QLabel(tr("Unavailable"), this);
     configPathValueLabel_->setObjectName(QStringLiteral("aboutConfigPathValueLabel"));
@@ -133,6 +135,7 @@ void AboutDialog::setupUi()
     configPathValueLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
     auto* formLayout = new QFormLayout();
+    formLayout->setRowWrapPolicy(QFormLayout::WrapLongRows);
     formLayout->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
     formLayout->setHorizontalSpacing(16);
     formLayout->setVerticalSpacing(6);

@@ -15,6 +15,11 @@ namespace AppTheme {
 void applyApplicationTheme(QApplication& app);
 void applyApplicationTheme(QApplication& app, QStringView themeName);
 void polishThemedWidgets(QApplication& app);
+// The compact UI size follows the system font instead of a hard-coded 9pt:
+// 9pt is the design anchor at the default system font size, so raising the
+// OS text size scales the compact UI proportionally and the default look is
+// unchanged. Falls back to the 9pt anchor when no application font exists.
+qreal compactFontPointSizeF();
 void applyCompactFont(QWidget* widget);
 void applyCompactFont(const QList<QWidget*>& widgets);
 // Re-evaluates the widget's style after a property change that QSS selectors

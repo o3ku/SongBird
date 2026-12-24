@@ -83,6 +83,24 @@ public:
 
     void setCompactMode(bool compact);
     bool compactMode() const;
+    // The compact panel's header row (grouping toggle, then the filter).
+    // Exposed so the window can park its resident auto-switch toggle there
+    // while compact, between the two, instead of hiding it with the tab row.
+    QHBoxLayout* compactHeaderLayout() const;
+    // The 520-900px band between compact and the wide layout: Address is
+    // hidden, the share panel auto-collapses on entry (it can be reopened
+    // manually and the table still fits), and the filter box may shrink.
+    bool mediumMode() const;
+    // If the share panel is only hidden because entering the medium band
+    // auto-collapsed it, show it again and return true. The Share toggle
+    // uses this so one click reopens the panel instead of first turning
+    // the (still checked) preference off.
+    bool revealSharePanelIfAutoCollapsed();
+    // The column widths the user chose (or the defaults), before the
+    // responsive fit clamps/shares them for the current viewport. This is
+    // what gets persisted, so closing the window narrow does not lose a
+    // wide column the user dragged open on a wide window.
+    QList<int> preferredServerColumnWidths() const;
     void syncCompactSections();
     void setCompactSelectionHandler(std::function<void(const QString&)> handler);
     void setCompactContextMenuHandler(std::function<void(const QString&, const QPoint&)> handler);
@@ -92,10 +110,30 @@ public:
     void setGroupByLocationContextMenu(std::function<bool()> autoSwitchChecked,
                                         std::function<void(bool)> autoSwitchToggled);
 
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
     void rebuildCompactSections();
+    // Responsive table layout: see ServerTableColumnLayoutPolicy for the
+    // clamping/distribution rules. fitServerColumnWidths() applies them to
+    // the header for the current viewport; scheduleColumnFit() coalesces a
+    // burst of sectionResized signals (a drag, a multi-column restore) into
+    // one fit on the next event-loop turn.
+    void fitServerColumnWidths(int honoredColumn = -1);
+    void scheduleColumnFit(int honoredColumn);
+    void setMediumMode(bool medium);
+    void syncResponsiveColumnVisibility();
+    void syncResponsiveFilterWidth();
+    void syncSharePanelVisibility();
     void moveServerFilterToDesktop();
     void moveServerFilterToCompact();
+    // The grouping toggle follows the filter: compact header row while
+    // compact (the tab row hides with the desktop panel), back to the
+    // left of the tab bar on desktop.
+    void moveGroupByLocationButtonToDesktop();
+    void moveGroupByLocationButtonToCompact();
     void moveServerViewToDesktop();
     void moveServerViewToCompact();
     // Shows the empty-state overlay when the proxy model has no visible rows,
@@ -103,6 +141,12 @@ private:
     void syncEmptyStateVisibility();
     // Nodes in the source model that belong to the tab the panel is describing.
     int countSourceNodesForSubscription(const QAbstractItemModel* sourceModel) const;
+    // The first enabled subscription that actually holds nodes, or empty.
+    // This is where the empty panel's "go to tab" button leads when the tab
+    // on screen lists none of them.
+    QString subscriptionIdWithNodes() const;
+    bool hasTabForSubscription(const QString& subscriptionId) const;
+    void goToSubscriptionTabWithNodes();
 
     ServerTableView* serverView_ = nullptr;
     ServerTableEmptyStateWidget* emptyState_ = nullptr;
@@ -116,6 +160,8 @@ private:
     QWidget* subscriptionTabBarContainer_ = nullptr;
     QVBoxLayout* compactPanelLayout_ = nullptr;
     QWidget* compactPanel_ = nullptr;
+    QWidget* compactHeaderRow_ = nullptr;
+    QHBoxLayout* compactHeaderLayout_ = nullptr;
     QWidget* compactSectionsWidget_ = nullptr;
     QVBoxLayout* compactSectionsLayout_ = nullptr;
     QWidget* serverPanel_ = nullptr;
@@ -126,6 +172,13 @@ private:
     QString emptyStateListedSubscriptionId_;
     std::function<bool()> emptyStateCanStartBackgroundTask_;
     bool compactMode_ = false;
+    bool mediumMode_ = false;
+    bool shareAutoCollapsed_ = false;
+    bool applyingResponsiveColumnWidths_ = false;
+    bool columnFitScheduled_ = false;
+    int pendingHonoredColumn_ = -1;
+    int filterPreferredMinimumWidth_ = 0;
+    QList<int> preferredColumnWidths_;
     std::function<void(const QString&)> compactSelectionHandler_;
     std::function<void(const QString&, const QPoint&)> compactContextMenuHandler_;
     std::function<bool()> groupMenuAutoSwitchChecked_;

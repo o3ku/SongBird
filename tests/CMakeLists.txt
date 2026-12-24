@@ -926,6 +926,13 @@ songbird_add_qt_test(songbird_backend_contract_tests backend-contract
         Qt${QT_VERSION_MAJOR}::Widgets
 )
 
+songbird_add_qt_test(songbird_group_plan_tests group-plan
+    SOURCES GroupPlanTests.cpp
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+        Qt${QT_VERSION_MAJOR}::Widgets
+)
+
 set(SONGBIRD_TUN_COMPAT_CORE_REQUIREMENT_TEST_SOURCES
     TunCompatCoreRequirementTests.cpp
 )
@@ -1123,12 +1130,6 @@ if(WIN32)
     )
 endif()
 
-# HealthStripPolicy folds probe records into the 24-hour strip shown beside a server. Pure integer
-# logic over an explicitly-supplied clock, so it gets its own target and needs no timer.
-set(SONGBIRD_HEALTH_STRIP_POLICY_TEST_SOURCES
-    HealthStripPolicyTests.cpp
-)
-
 # LocationCatalog is the decision table for the location-grouped server view: which items exist
 # and in what order, which countries fold where (HK -> the merged TW item, the rest -> Other),
 # and manual override vs name inference. Pure logic, linked from songbird_shared_objs.
@@ -1160,13 +1161,6 @@ songbird_add_qt_test(songbird_server_filter_location_tests server-filter-locatio
     LIBRARIES
         Qt${QT_VERSION_MAJOR}::Test
         Qt${QT_VERSION_MAJOR}::Widgets
-)
-
-songbird_add_qt_test(songbird_health_strip_policy_tests health-strip-policy
-    SOURCES
-        ${SONGBIRD_HEALTH_STRIP_POLICY_TEST_SOURCES}
-    LIBRARIES
-        Qt${QT_VERSION_MAJOR}::Test
 )
 
 # The empty-state decision is pure: it turns "is there a subscription on record" plus the row
@@ -1312,6 +1306,64 @@ songbird_add_qt_test(songbird_log_file_writer_tests log-file-writer
         Qt${QT_VERSION_MAJOR}::Widgets
 )
 
+# The one-time move out of the doubled legacy data directory
+# (SongBird/SongBird). Both directories are parameters, so every case runs
+# against temporary directories; the rules under test are never-overwrite,
+# unknown files stay, and a second run is a no-op.
+songbird_add_qt_test(songbird_app_data_migration_tests app-data-migration
+    SOURCES
+        AppDataMigrationTests.cpp
+        ../src/common/AppDataMigration.h
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+)
+
+# Repeated core log lines collapse by fingerprint before they reach the panel
+# and the log file. The clock is injected, so the minute window is moved by
+# hand instead of waited out.
+songbird_add_qt_test(songbird_core_log_aggregator_tests core-log-aggregator
+    SOURCES
+        CoreLogAggregatorTests.cpp
+        ../src/common/CoreLogAggregator.h
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+)
+
+# Download integrity: GitHub digest parsing, byte verification, and the
+# candidate ordering that anchors metadata to the origin while packages stay
+# mirror-first.
+songbird_add_qt_test(songbird_download_integrity_tests download-integrity
+    SOURCES
+        DownloadIntegrityTests.cpp
+        ../src/common/DownloadIntegrity.h
+        ../src/common/GitHubMirrorHelper.h
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+)
+
+# Core control API: the pure Clash-API parsers (selector `now`, /traffic
+# rates, /connections totals), the loopback endpoint generator, and the
+# showRealtimeTraffic state round-trip.
+songbird_add_qt_test(songbird_core_control_api_tests core-control-api
+    SOURCES
+        CoreControlApiTests.cpp
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+        Qt${QT_VERSION_MAJOR}::Network
+)
+
+# Three-way config merge: the UI thread and background subscription workers
+# save from independent snapshots, and neither may revert the other's
+# changes. Includes the repository-level concurrent-writer scenario and the
+# relaunch --config pinning helper.
+songbird_add_qt_test(songbird_json_three_way_merge_tests json-three-way-merge
+    SOURCES
+        JsonThreeWayMergeTests.cpp
+        ../src/common/JsonThreeWayMerge.h
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+)
+
 # StartupSequencer is the abort-on-failure primitive AppBootstrap::run() drives its startup
 # tail through, and decideStartupWindowAction is the tray-less fallback branch that used to be
 # an untested nested if inside run(). Both are pure and dependency-free, so they get a target of
@@ -1359,22 +1411,6 @@ set(SONGBIRD_PROXY_HEALTH_WATCH_POLICY_TEST_SOURCES
 songbird_add_qt_test(songbird_proxy_health_watch_policy_tests proxy-health-watch-policy
     SOURCES
         ${SONGBIRD_PROXY_HEALTH_WATCH_POLICY_TEST_SOURCES}
-    LIBRARIES
-        Qt${QT_VERSION_MAJOR}::Test
-        Qt${QT_VERSION_MAJOR}::Widgets
-)
-
-# RoutingScorePolicy ranks candidate nodes: EWMA smoothing so one outlier does not reorder the
-# list, a circuit breaker so a dead node cannot win on a stale score, and a switch margin so two
-# nodes within noise of each other do not trade the active connection on every probe. Pure logic,
-# so it gets its own target rather than dragging in the ProxySession chain.
-set(SONGBIRD_ROUTING_SCORE_POLICY_TEST_SOURCES
-    RoutingScorePolicyTests.cpp
-)
-
-songbird_add_qt_test(songbird_routing_score_policy_tests routing-score-policy
-    SOURCES
-        ${SONGBIRD_ROUTING_SCORE_POLICY_TEST_SOURCES}
     LIBRARIES
         Qt${QT_VERSION_MAJOR}::Test
         Qt${QT_VERSION_MAJOR}::Widgets

@@ -159,6 +159,8 @@ inline bool areSettingsGeneralFieldsEqual(const Config& previousConfig, const Co
         && previousConfig.skipOutboundCheck == updatedConfig.skipOutboundCheck
         && previousConfig.subscriptionAutoUpdateEnabled == updatedConfig.subscriptionAutoUpdateEnabled
         && previousConfig.subscriptionAutoUpdateIntervalHours == updatedConfig.subscriptionAutoUpdateIntervalHours
+        && previousConfig.ui().terminalProxyEnabled == updatedConfig.ui().terminalProxyEnabled
+        && previousConfig.ui().showRealtimeTraffic == updatedConfig.ui().showRealtimeTraffic
         && normalizeSettingsLanguageCode(previousConfig.ui().languageCode)
             == normalizeSettingsLanguageCode(updatedConfig.ui().languageCode)
         && normalizeSettingsThemeName(previousConfig.ui().themeName)
@@ -215,10 +217,23 @@ inline SettingsDialogApplyPlan evaluateSettingsDialogApplyPlan(
         isWindows,
         isProcessElevated,
         isCoreRunning);
+    // showRealtimeTraffic is baked into the generated core config: the
+    // control API section (sing-box clash_api / mihomo external-controller)
+    // only appears while it is on, so toggling it either way has to
+    // regenerate the config and restart a running core, exactly like the
+    // other runtime fields. terminalProxyEnabled deliberately does not
+    // join it: the terminal variables are applied and restored by the app
+    // layer on activation/stop and immediately on toggle, so a toggle
+    // takes effect without touching the core -- it only has to reach the
+    // dirty comparison above so the choice persists. The elevation gate
+    // matches shouldHotApplyRuntimeSettings: when the configured TUN needs an
+    // admin restart, that restart regenerates the config anyway.
     plan.runtimeSettingsChanged = shouldHotApplyRuntimeSettings(
-        previousConfig,
-        updatedConfig,
-        plan.tunSaveBehavior.applyDecision);
+                                     previousConfig,
+                                     updatedConfig,
+                                     plan.tunSaveBehavior.applyDecision)
+        || (!plan.tunSaveBehavior.applyDecision.requiresAdminForConfiguredTun
+            && previousConfig.ui().showRealtimeTraffic != updatedConfig.ui().showRealtimeTraffic);
     plan.autoRunChanged = previousConfig.ui().autoRunEnabled != updatedConfig.ui().autoRunEnabled;
     // Normalised the same way as the general-page comparison above. An unset port and the default
     // it stands for are one value; treating them as two made a save with nothing edited reapply

@@ -137,6 +137,7 @@ OperationResult downloadBytesWithNetwork(
     const QString& userAgent,
     int timeoutMs,
     const CoreUpdateService::CancelCheckHandler& cancelCheck,
+    qint64 maxBytes,
     const CoreUpdateService::ProgressHandler& progressHandler,
     const CoreUpdateService::DownloadProgressHandler& downloadProgress)
 {
@@ -166,8 +167,15 @@ OperationResult downloadBytesWithNetwork(
     QNetworkReply* reply = manager.get(request);
     auto lastReportedPercent = std::make_shared<int>(-1);
     auto lastReportedBytes = std::make_shared<qint64>(0);
-    QObject::connect(reply, &QNetworkReply::downloadProgress, reply, [progressHandler, downloadProgress, lastReportedPercent, lastReportedBytes](qint64 bytesReceived, qint64 bytesTotal) {
+    auto tooLarge = std::make_shared<bool>(false);
+    QObject::connect(reply, &QNetworkReply::downloadProgress, reply, [reply, maxBytes, tooLarge, progressHandler, downloadProgress, lastReportedPercent, lastReportedBytes](qint64 bytesReceived, qint64 bytesTotal) {
         if (bytesReceived < 0) {
+            return;
+        }
+
+        if (maxBytes > 0 && bytesReceived > maxBytes) {
+            *tooLarge = true;
+            reply->abort();
             return;
         }
 
@@ -238,6 +246,12 @@ OperationResult downloadBytesWithNetwork(
         return cancelledResult();
     }
 
+    if (*tooLarge) {
+        reply->deleteLater();
+        return OperationResult::fail(QCoreApplication::translate(
+            "CoreUpdateService", "Download exceeded the %1 MB size limit and was aborted.")
+            .arg(maxBytes / (1024 * 1024)));
+    }
     if (timedOut) {
         reply->deleteLater();
         return OperationResult::fail(
@@ -258,6 +272,12 @@ OperationResult downloadBytesWithNetwork(
     *content = reply->readAll();
     reply->deleteLater();
 
+    if (maxBytes > 0 && content->size() > maxBytes) {
+        content->clear();
+        return OperationResult::fail(QCoreApplication::translate(
+            "CoreUpdateService", "Download exceeded the %1 MB size limit and was aborted.")
+            .arg(maxBytes / (1024 * 1024)));
+    }
     if (statusCode >= 400) {
         return OperationResult::fail(
             QCoreApplication::translate("CoreUpdateService", "HTTP %1").arg(statusCode));

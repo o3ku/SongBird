@@ -10,6 +10,10 @@
 struct AppUpdateReleaseAsset {
     QString name;
     QUrl downloadUrl;
+    // Bare lowercase SHA-256 hex from the release metadata, empty when the
+    // release publishes no digest. See DownloadIntegrity.
+    QString sha256Digest;
+    qint64 sizeBytes = 0;
 };
 
 struct AppUpdateRelease {

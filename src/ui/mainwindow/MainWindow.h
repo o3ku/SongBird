@@ -103,6 +103,15 @@ public:
     void setBackgroundTaskDescription(const QString& description);
     void setAvailableAppUpdateVersion(const QString& version);
     void clearAvailableAppUpdateVersion();
+    // Caller-formatted status-bar text beside the routing status; an empty
+    // string hides the label. Formatting stays with the caller.
+    void setRealtimeTrafficText(const QString& text);
+    void setCoreSelectedNodeText(const QString& text);
+    // Short result line in the status bar's notice segment (success green,
+    // warning/error clickable through to the log). Internal callers use it
+    // for export/copy/selection outcomes; appendLog() feeds it for
+    // warning/error lines so a failure is visible without opening the log.
+    void showStatusMessage(const QString& text, LogSeverity severity = LogSeverity::Info);
     void applyRuntimeState(const RuntimeStateSnapshot& snapshot);
     void restoreUiState(const Config& config);
     void captureUiState(Config& config) const;
@@ -257,8 +266,22 @@ private:
         const QString& defaultSuffix);
     void syncStatusBarController();
     void syncProxyToolbarController();
+    // Resident tab-bar-row controls (auto-switch toggle + subscription
+    // refresh) and keyboard focus policy, installed once the workspace
+    // exists. They live in the workspace's tab row layout but are owned
+    // here, where the preference and the update signals already are.
+    void setupTabBarRowControls();
+    void syncAutoSwitchToggle();
+    void setAutoSwitchInGroup(bool enabled);
+    void refreshCurrentSubscriptionFromTabBar();
+    void showLogPanel();
+    QString currentGroupLabel() const;
     void applyCompactMode(bool compact);
     void applyToolbarCompactMode(bool compact);
+    // Moves the resident auto-switch toggle between the desktop tab row and
+    // the compact header row, so it stays visible below the compact width
+    // instead of hiding with the tab row.
+    void syncCompactHeaderControls(bool compact);
     void applyServerTableCompactMode(bool compact);
 
     ServerTableModel* serverModel_ = nullptr;
@@ -309,6 +332,8 @@ private:
     QAction* tunToggleAction_ = nullptr;
     QAction* toggleQrPanelAction_ = nullptr;
     QComboBox* routingModeCombo_ = nullptr;
+    QToolButton* autoSwitchToggleButton_ = nullptr;
+    QToolButton* subscriptionRefreshButton_ = nullptr;
     QLineEdit* serverFilterEdit_ = nullptr;
     QWidget* mainContentWidget_ = nullptr;
     QVBoxLayout* mainContentLayout_ = nullptr;
@@ -333,6 +358,13 @@ private:
     QHash<QToolButton*, QString> toolbarStandaloneIconFiles_;
     QList<QWidget*> desktopOnlyToolbarWidgets_;
     QList<QAction*> desktopOnlyToolbarWidgetActions_;
+    // Compact-only overflow entry carrying the secondary toolbar actions
+    // (Subscriptions / Routing / Share / Help) that hide below the compact
+    // width, plus the Settings button, which drops to icon-only there so
+    // the row still fits the 360px minimum width.
+    QToolButton* settingsButton_ = nullptr;
+    QToolButton* toolbarOverflowButton_ = nullptr;
+    QAction* toolbarOverflowWidgetAction_ = nullptr;
     MainWindowConfigSnapshot configSnapshot_;
     // The auto-switch preference (config.ui().autoSwitchInGroup's mirror): the location context
     // menu reads it to draw its checkmark, toggling it updates the member and emits
@@ -350,6 +382,8 @@ private:
     QString routingSummary_;
     QString listenSummary_;
     bool tunEnabled_ = false;
+    bool systemProxyApplied_ = false;
+    bool systemProxyExpected_ = false;
     bool initialCurrentServerRevealScheduled_ = false;
     bool initialCurrentServerRevealDone_ = false;
     bool compactMode_ = false;

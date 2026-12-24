@@ -94,7 +94,7 @@ constexpr int MinimumMainWindowWidth = 360;
 constexpr int MinimumMainWindowHeight = 540;
 constexpr int CompactMainWindowWidth = 520;
 constexpr int ProxyToggleButtonWidth = 64;
-constexpr int RoutingModeComboWidth = 90;
+constexpr int RoutingModeComboMinimumWidth = 90;
 constexpr int WindowTitleServerNameMaximumWidth = 300;
 constexpr int ServerTypeColumn = 1;
 constexpr int ServerAddressColumn = 3;
@@ -119,16 +119,6 @@ struct ProxyToggleDecision {
     ProxyToggleCommand command = ProxyToggleCommand::None;
     QString selectedServerId;
 };
-
-void applySemanticState(QLabel* label, const QString& state)
-{
-    if (label == nullptr) {
-        return;
-    }
-
-    label->setProperty("semanticState", state);
-    AppTheme::refreshStyle(label);
-}
 
 QAction* toolbarWidgetAction(QWidget* widget)
 {
@@ -258,9 +248,13 @@ void MainWindow::applyConfig(const Config& config)
         updateSelectionForVisibleRows();
     }
 
+    if (subscriptionViewController_ != nullptr) {
+        subscriptionViewController_->setActiveServerId(currentIndexId_);
+    }
     scheduleInitialCurrentServerReveal();
     updateQrPreview();
     updateActionState();
+    updateStatusPresentation();
     updateWindowTitle();
 }
 
@@ -297,6 +291,9 @@ void MainWindow::exportServersToFile(
         // Nothing exportable in the selection. Saying so is better than opening a save dialog and
         // writing a file that contains only a YAML key or a blank line.
         appendLog(tr("The selected servers cannot be exported; they have no shareable form."));
+        showStatusMessage(
+            tr("The selected servers cannot be exported; they have no shareable form."),
+            LogSeverity::Warning);
         return;
     }
 
@@ -311,15 +308,18 @@ void MainWindow::exportServersToFile(
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         appendLog(tr("Failed to open the export file for writing."));
+        showStatusMessage(tr("Failed to open the export file for writing."), LogSeverity::Error);
         return;
     }
     const QByteArray bytes = content.toUtf8();
     if (file.write(bytes) != bytes.size() || !file.commit()) {
         appendLog(tr("Failed to write the export file."));
+        showStatusMessage(tr("Failed to write the export file."), LogSeverity::Error);
         return;
     }
 
     appendLog(tr("Exported %1 server(s) to %2.").arg(indexIds.size()).arg(path));
+    showStatusMessage(tr("Exported %1 server(s).").arg(indexIds.size()));
 }
 
 void MainWindow::setExistingCoreTypes(const QList<CoreType>& coreTypes)
@@ -384,6 +384,26 @@ void MainWindow::appendLog(const QString& message, LogSeverity severity)
     if (serverWorkspace_ != nullptr && serverWorkspace_->logPanel() != nullptr) {
         serverWorkspace_->logPanel()->appendLog(message, severity);
     }
+
+    // A warning/error that only lands in the log panel is easy to miss at
+    // the usual window size; its first line also flashes in the status
+    // bar's notice segment, clickable through to the log.
+    if (severity != LogSeverity::Info) {
+        showStatusMessage(message.section(QLatin1Char('\n'), 0, 0), severity);
+    }
+}
+
+void MainWindow::showStatusMessage(const QString& text, LogSeverity severity)
+{
+    if (statusBarController_ == nullptr || text.trimmed().isEmpty()) {
+        return;
+    }
+    const StatusBarController::NoticeKind kind = severity == LogSeverity::Error
+        ? StatusBarController::NoticeKind::Error
+        : severity == LogSeverity::Warning
+            ? StatusBarController::NoticeKind::Warning
+            : StatusBarController::NoticeKind::Success;
+    statusBarController_->showTransientMessage(text, kind);
 }
 
 void MainWindow::setImportFailure(const QString& reason)
@@ -393,6 +413,9 @@ void MainWindow::setImportFailure(const QString& reason)
     }
 
     serverWorkspace_->setImportFailure(reason);
+    if (!reason.trimmed().isEmpty()) {
+        showStatusMessage(reason.section(QLatin1Char('\n'), 0, 0), LogSeverity::Error);
+    }
 }
 
 QString MainWindow::importFailure() const
@@ -437,7 +460,11 @@ void MainWindow::setCoreStartupChecklist(const QStringList& items)
     coreStartupChecklistVisible_ = true;
     startupOverlay_->showChecklist(tr("Starting system proxy..."), items);
     coreStartupChecklistFailed_ = startupOverlay_->isChecklistFailed();
+    if (coreStartupChecklistFailed_) {
+        showStatusMessage(tr("Proxy startup failed."), LogSeverity::Error);
+    }
     updateActionState();
+    updateStatusPresentation();
 }
 
 void MainWindow::clearCoreStartupChecklist()
@@ -484,6 +511,20 @@ void MainWindow::clearAvailableAppUpdateVersion()
     updateStatusPresentation();
 }
 
+void MainWindow::setRealtimeTrafficText(const QString& text)
+{
+    if (statusBarController_ != nullptr) {
+        statusBarController_->setRealtimeTrafficText(text);
+    }
+}
+
+void MainWindow::setCoreSelectedNodeText(const QString& text)
+{
+    if (statusBarController_ != nullptr) {
+        statusBarController_->setCoreSelectedNodeText(text);
+    }
+}
+
 void MainWindow::applyRuntimeState(const RuntimeStateSnapshot& snapshot)
 {
     currentServerName_ = snapshot.currentServerName.trimmed();
@@ -493,6 +534,8 @@ void MainWindow::applyRuntimeState(const RuntimeStateSnapshot& snapshot)
     routingSummary_ = snapshot.routingSummary.trimmed();
     listenSummary_ = snapshot.listenSummary.trimmed();
     proxyUiState_ = snapshot.proxyUiState;
+    systemProxyApplied_ = snapshot.systemProxyApplied;
+    systemProxyExpected_ = expectedSystemProxyEnabled(snapshot.systemProxyMode);
 
     updateActionState();
     updateStatusPresentation(true);
@@ -525,6 +568,7 @@ void MainWindow::restoreUiState(const Config& config)
         // shows, and the saved location item only exists to be selected in that mode.
         persistedLocationSelectionId_ = config.ui().mainSelectedLocationId;
         autoSwitchInGroup_ = config.ui().autoSwitchInGroup;
+        syncAutoSwitchToggle();
         if (serverWorkspace_ != nullptr && serverWorkspace_->groupByLocationButton() != nullptr) {
             // Set without emitting: the toggle's handler rebuilds through the controller, and the
             // controller's rebuild below is the one that must win here (it runs on the model that
@@ -675,6 +719,9 @@ void MainWindow::updateActionState()
     // grey while the app is idle again.
     if (serverWorkspace_ != nullptr && serverWorkspace_->emptyState() != nullptr) {
         serverWorkspace_->emptyState()->refreshActionEnablement();
+    }
+    if (subscriptionRefreshButton_ != nullptr) {
+        subscriptionRefreshButton_->setEnabled(canStartTask);
     }
 
     syncProxyToolbarController();
@@ -849,6 +896,7 @@ void MainWindow::setupUi()
     setupToolbar();
     setupServerView();
     setupDiagnosticsPanel();
+    setupTabBarRowControls();
 
     startupOverlay_ = new StartupOverlayWidget(this);
     connect(startupOverlay_, &StartupOverlayWidget::retryRequested,
@@ -979,7 +1027,7 @@ void MainWindow::createToolbarMenus(QToolBar* toolBar, QMenu*& helpMenu)
 
 void MainWindow::populateToolbarWidgets(QToolBar* toolBar, QMenu* helpMenu)
 {
-    ToolbarWidgets::createActionButton(
+    settingsButton_ = ToolbarWidgets::createActionButton(
         toolBar,
         QStringLiteral("settingButton"),
         tr("Settings"),
@@ -1021,6 +1069,34 @@ void MainWindow::populateToolbarWidgets(QToolBar* toolBar, QMenu* helpMenu)
     desktopOnlyToolbarWidgets_.append(helpButton);
     desktopOnlyToolbarWidgetActions_.append(toolbarWidgetAction(helpButton));
 
+    // Below the compact width the Subscriptions / Routing / Help / Share
+    // buttons hide (desktopOnly above and below); this overflow menu is
+    // their only entry there, so it carries the same actions rather than
+    // copies -- checkable Share state and the background-task gate on the
+    // Help entries stay in step for free. It starts hidden and
+    // applyToolbarCompactMode() is the only place that shows it.
+    auto* overflowMenu = new QMenu(tr("More"), toolBar);
+    overflowMenu->setObjectName(QStringLiteral("toolbarOverflowMenu"));
+    overflowMenu->addAction(subAction_);
+    overflowMenu->addAction(routingSettingsAction_);
+    overflowMenu->addAction(toggleQrPanelAction_);
+    overflowMenu->addSeparator();
+    overflowMenu->addMenu(helpMenu);
+    toolbarOverflowButton_ = ToolbarWidgets::createMenuButton(
+        toolBar,
+        QStringLiteral("toolbarOverflowButton"),
+        tr("More"),
+        QIcon(),
+        overflowMenu);
+    toolbarOverflowButton_->setToolTip(tr("More"));
+    toolbarOverflowButton_->setAccessibleName(tr("More"));
+    toolbarOverflowButton_->setFocusPolicy(Qt::StrongFocus);
+    toolbarOverflowWidgetAction_ = toolbarWidgetAction(toolbarOverflowButton_);
+    toolbarOverflowButton_->hide();
+    if (toolbarOverflowWidgetAction_ != nullptr) {
+        toolbarOverflowWidgetAction_->setVisible(false);
+    }
+
     toolbarFlexibleSpacer_ = new QWidget(toolBar);
     toolbarFlexibleSpacer_->setObjectName(QStringLiteral("toolbarFlexibleSpacer"));
     toolbarFlexibleSpacer_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -1033,13 +1109,15 @@ void MainWindow::populateToolbarWidgets(QToolBar* toolBar, QMenu* helpMenu)
         QIcon(),
         proxyToggleAction_);
     proxyToggleButton->setFixedWidth(ProxyToggleButtonWidth);
+    proxyToggleButton->setFocusPolicy(Qt::StrongFocus);
     toolBar->addWidget(ToolbarWidgets::createSpacing(toolBar, ToolbarWidgets::ControlSpacing));
-    ToolbarWidgets::createActionButton(
+    QToolButton* tunToggleButton = ToolbarWidgets::createActionButton(
         toolBar,
         QStringLiteral("tunToggleButton"),
         tr("TUN"),
         QIcon(),
         tunToggleAction_);
+    tunToggleButton->setFocusPolicy(Qt::StrongFocus);
     toolBar->addWidget(ToolbarWidgets::createSpacing(toolBar, ToolbarWidgets::ControlSpacing));
 
     routingModeCombo_ = ToolbarWidgets::createStyledComboBox(toolBar);
@@ -1047,7 +1125,10 @@ void MainWindow::populateToolbarWidgets(QToolBar* toolBar, QMenu* helpMenu)
     AppTheme::applyCompactFont(routingModeCombo_);
     routingModeCombo_->setFixedHeight(ToolbarWidgets::ControlHeight);
     routingModeCombo_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    routingModeCombo_->setFixedWidth(RoutingModeComboWidth);
+    // Minimum only: RoutingModeController widens the combo to its longest
+    // label (capped) so custom routing names are not truncated.
+    routingModeCombo_->setMinimumWidth(RoutingModeComboMinimumWidth);
+    routingModeCombo_->setFocusPolicy(Qt::StrongFocus);
     ToolbarWidgets::configureStyledComboBox(routingModeCombo_);
     toolBar->addWidget(routingModeCombo_);
     QWidget* routingComboSpacing = ToolbarWidgets::createSpacing(toolBar, ToolbarWidgets::ControlSpacing);
@@ -1212,10 +1293,7 @@ void MainWindow::setupSubscriptionViewController()
         // the value (see autoSwitchInGroupChanged wiring).
         serverWorkspace_->setGroupByLocationContextMenu(
             [this]() { return autoSwitchInGroup_; },
-            [this](bool enabled) {
-                autoSwitchInGroup_ = enabled;
-                emit autoSwitchInGroupChanged(enabled);
-            });
+            [this](bool enabled) { setAutoSwitchInGroup(enabled); });
     }
 }
 
@@ -1260,9 +1338,9 @@ void MainWindow::setupStatusBarController()
     statusBarController_ = new StatusBarController(
         this,
         statusBar(),
-        [this]() { emit settingsRequested(); },
         [this]() { showCurrentServerInTable(); },
-        [this]() { emit downloadAppUpdateRequested(); });
+        [this]() { emit downloadAppUpdateRequested(); },
+        [this]() { showLogPanel(); });
 }
 
 void MainWindow::setupServerSelectionController()
@@ -1407,6 +1485,12 @@ void MainWindow::setupToggleConnections()
         snapshot.tunEnabled = tunEnabled_;
         snapshot.existingCoreTypes = existingCoreTypes_;
         snapshot.coreTypeItems = configSnapshot_.coreTypeItems;
+        // Abnormal states turn START into RETRY (see ProxyToolbarController);
+        // the click retries startup instead of toggling a broken session.
+        if (proxyUiState_ == ProxyUiState::Inconsistent || coreStartupChecklistFailed_) {
+            emit retryCoreStartupRequested();
+            return;
+        }
         const ProxyToggleDecision decision = decideProxyToggle(
             snapshot,
             activeServer(),
@@ -1419,7 +1503,16 @@ void MainWindow::setupToggleConnections()
             emit enableSystemProxyRequested();
             return;
         case ProxyToggleCommand::PromoteSelectedServer:
+            // First click both promotes the selected node and starts it.
+            // Promoting already enables the proxy when the core is stopped,
+            // so the chained enable only fires if the session is still idle
+            // a turn later -- never as a second start on top of the first.
             emit setDefaultServerRequested(decision.selectedServerId);
+            QTimer::singleShot(0, this, [this]() {
+                if (proxyUiState_ == ProxyUiState::Idle && activeServer() != nullptr) {
+                    emit enableSystemProxyRequested();
+                }
+            });
             updateActionState();
             return;
         case ProxyToggleCommand::SelectServer:
@@ -1444,6 +1537,15 @@ void MainWindow::setupToggleConnections()
         emit tunEnabledChanged(checked);
     });
     connect(toggleQrPanelAction_, &QAction::triggered, this, [this](bool checked) {
+        // In the medium band the panel may be hidden only because it
+        // auto-collapsed on entry, with the preference (and this action)
+        // still checked: one click reopens it instead of turning the
+        // preference off.
+        if (!checked && serverWorkspace_ != nullptr
+            && serverWorkspace_->revealSharePanelIfAutoCollapsed()) {
+            updateQrPanelActionText();
+            return;
+        }
         if (windowLayoutStateController_ != nullptr) {
             windowLayoutStateController_->handleQrPreviewToggled(checked);
             qrPreviewVisible_ = windowLayoutStateController_->qrPreviewVisible();
@@ -1485,6 +1587,7 @@ void MainWindow::setupSubscriptionViewConnections()
             pushEmptyStateContext();
             serverWorkspace_->syncCompactSections();
         }
+        updateStatusPresentation();
     });
     connect(subscriptionTabBar_, &QTabBar::customContextMenuRequested, this, [this](const QPoint& position) {
         if (subscriptionViewController_ != nullptr) {
@@ -1530,6 +1633,7 @@ void MainWindow::setupSubscriptionViewConnections()
                 pushEmptyStateContext();
                 serverWorkspace_->syncCompactSections();
             }
+            updateStatusPresentation();
         });
     }
 }
@@ -1566,7 +1670,13 @@ void MainWindow::setupShortcutController()
             shortcutsAction_},
         {
             [this]() { triggerCurrentSubscriptionUpdate(); },
-            [this]() { requestExit(); }},
+            [this]() { requestExit(); },
+            [this]() {
+                if (proxyToggleAction_ != nullptr && proxyToggleAction_->isEnabled()) {
+                    proxyToggleAction_->trigger();
+                }
+            },
+            [this]() { setAutoSwitchInGroup(!autoSwitchInGroup_); }},
         this);
     shortcutController_->setup();
 }
@@ -1592,6 +1702,7 @@ void MainWindow::copyCurrentSubscriptionUrlToClipboard()
     }
 
     appendLog(tr("Copied subscription URL to the clipboard."));
+    showStatusMessage(tr("Copied subscription URL to the clipboard."));
 }
 
 void MainWindow::triggerCurrentSubscriptionUpdate()
@@ -1722,7 +1833,7 @@ void MainWindow::showEvent(QShowEvent* event)
         updateQrPreview();
         updateQrPanelActionText();
         if (statusBarController_ != nullptr) {
-            statusBarController_->refreshBackgroundTaskStatusLabel(isVisible());
+            statusBarController_->refreshLabels(isVisible());
         }
     });
 }
@@ -1737,6 +1848,11 @@ void MainWindow::showSelectServerHint()
     if (serverView_ != nullptr) {
         serverView_->flashAttention();
     }
+    showStatusMessage(
+        serverModel_ != nullptr && serverModel_->rowCount() > 0
+            ? tr("Select a server first, then START.")
+            : tr("No servers - import a subscription or add a server"),
+        LogSeverity::Warning);
 }
 
 void MainWindow::refreshServerSelectionUi()
@@ -1768,6 +1884,20 @@ void MainWindow::setSubscriptionUpdateFailures(const QHash<QString, QString>& fa
 {
     subscriptionUpdateFailures_ = failures;
     refreshSubscriptionTabToolTips();
+    if (subscriptionViewController_ != nullptr) {
+        QSet<QString> failedIds;
+        for (auto it = failures.cbegin(); it != failures.cend(); ++it) {
+            if (!it.value().trimmed().isEmpty()) {
+                failedIds.insert(it.key());
+            }
+        }
+        subscriptionViewController_->setFailedSubscriptionIds(failedIds);
+        if (!failedIds.isEmpty()) {
+            showStatusMessage(
+                tr("%1 subscription(s) failed to update.").arg(failedIds.size()),
+                LogSeverity::Error);
+        }
+    }
 }
 
 QString MainWindow::subscriptionNetworkError(const QString& subscriptionId) const
@@ -1863,24 +1993,178 @@ void MainWindow::syncStatusBarController()
         statusLocation = tr("Location unknown");
     }
 
-    // The undo warning rides the same segment as the server warning: one slot, the rarer
-    // event second, and no new permanent widget -- a layout change here means new README
-    // screenshots, which a status text is not worth.
     const QString composedWarning = currentServerWarning_.isEmpty()
         ? systemProxyUndoWarning_
         : (systemProxyUndoWarning_.isEmpty()
                ? currentServerWarning_
                : currentServerWarning_ + QStringLiteral(" | ") + systemProxyUndoWarning_);
-    statusBarController_->refresh(
-        currentServerName_,
-        statusLocation,
-        composedWarning,
-        listenSummary_,
-        backgroundTaskRunning_,
-        backgroundTaskDescription_,
-        appVersionStatusText_,
-        appUpdateStatusText_,
-        appUpdateAvailable_);
+
+    StatusBarController::Input input;
+    input.effective.proxyUiState = proxyUiState_;
+    input.effective.hasServers = (serverModel_ != nullptr && serverModel_->rowCount() > 0)
+        || !currentServerName_.isEmpty();
+    input.effective.groupAutoSwitch = subscriptionViewController_ != nullptr
+        && subscriptionViewController_->groupByLocation()
+        && autoSwitchInGroup_;
+    input.effective.groupLabel = currentGroupLabel();
+    input.effective.currentServerName = currentServerName_;
+    input.effective.currentServerLocation = statusLocation;
+    input.effective.warningText = composedWarning;
+    input.effective.tunEnabled = tunEnabled_;
+    input.effective.systemProxyApplied = systemProxyApplied_;
+    input.effective.systemProxyExpected = systemProxyExpected_;
+    input.effective.listenSummary = listenSummary_;
+    input.effective.coreName = currentCoreName_;
+    input.backgroundTaskRunning = backgroundTaskRunning_;
+    input.backgroundTaskDescription = backgroundTaskDescription_;
+    // The notice segment carries the warning on demand; a proxy error with
+    // no specific warning still names itself there, clickable to the log.
+    input.warningText = !composedWarning.isEmpty()
+        ? composedWarning
+        : proxyUiState_ == ProxyUiState::Inconsistent
+            ? tr("Proxy state is inconsistent.")
+            : coreStartupChecklistFailed_
+                ? tr("Proxy startup failed.")
+                : QString();
+    input.updateAvailableText = appUpdateStatusText_;
+    input.updateAvailable = appUpdateAvailable_;
+    statusBarController_->refresh(input);
+}
+
+QString MainWindow::currentGroupLabel() const
+{
+    if (subscriptionTabBar_ == nullptr
+        || subscriptionViewController_ == nullptr
+        || !subscriptionViewController_->groupByLocation()
+        || subscriptionTabBar_->currentIndex() < 0) {
+        return {};
+    }
+    // Tab labels carry the node count ("HK/TW (12)"); the status sentence
+    // wants the group name alone.
+    QString label = subscriptionTabBar_->tabText(subscriptionTabBar_->currentIndex()).trimmed();
+    const int countSuffix = label.lastIndexOf(QStringLiteral(" ("));
+    if (countSuffix > 0 && label.endsWith(QLatin1Char(')'))) {
+        label = label.left(countSuffix).trimmed();
+    }
+    return label;
+}
+
+void MainWindow::setupTabBarRowControls()
+{
+    if (subscriptionTabBar_ == nullptr) {
+        return;
+    }
+    subscriptionTabBar_->setElideMode(Qt::ElideRight);
+    subscriptionTabBar_->setFocusPolicy(Qt::StrongFocus);
+    if (serverView_ != nullptr) {
+        serverView_->setFocusPolicy(Qt::StrongFocus);
+    }
+    if (serverFilterEdit_ != nullptr) {
+        serverFilterEdit_->setFocusPolicy(Qt::StrongFocus);
+    }
+    if (serverWorkspace_ != nullptr && serverWorkspace_->groupByLocationButton() != nullptr) {
+        serverWorkspace_->groupByLocationButton()->setFocusPolicy(Qt::StrongFocus);
+    }
+    for (QToolButton* button : findChildren<QToolButton*>()) {
+        if (button != nullptr && button->focusPolicy() == Qt::NoFocus) {
+            button->setFocusPolicy(Qt::StrongFocus);
+        }
+    }
+
+    // The resident auto-switch toggle and the tab-bar refresh sit in the
+    // workspace's tab row, right of the tabs and left of the filter. They
+    // are inserted from here because the preference, the update signals and
+    // the background-task gate all live in the window; the workspace layout
+    // itself is untouched.
+    QWidget* tabRow = subscriptionTabBar_->parentWidget();
+    auto* tabRowLayout = tabRow == nullptr ? nullptr : qobject_cast<QHBoxLayout*>(tabRow->layout());
+    if (tabRowLayout == nullptr) {
+        return;
+    }
+    const int insertIndex = tabRowLayout->indexOf(subscriptionTabBar_) + 1;
+
+    autoSwitchToggleButton_ = new QToolButton(tabRow);
+    autoSwitchToggleButton_->setObjectName(QStringLiteral("autoSwitchToggleButton"));
+    autoSwitchToggleButton_->setText(tr("Auto"));
+    autoSwitchToggleButton_->setCheckable(true);
+    autoSwitchToggleButton_->setAutoRaise(true);
+    autoSwitchToggleButton_->setFocusPolicy(Qt::StrongFocus);
+    autoSwitchToggleButton_->setToolTip(tr("Auto Switch in Group on Failure"));
+    autoSwitchToggleButton_->setAccessibleName(tr("Auto Switch in Group on Failure"));
+    AppTheme::applyCompactFont(autoSwitchToggleButton_);
+    connect(autoSwitchToggleButton_, &QToolButton::toggled, this, [this](bool checked) {
+        setAutoSwitchInGroup(checked);
+    });
+    tabRowLayout->insertWidget(insertIndex, autoSwitchToggleButton_, 0, Qt::AlignVCenter);
+
+    subscriptionRefreshButton_ = new QToolButton(tabRow);
+    subscriptionRefreshButton_->setObjectName(QStringLiteral("subscriptionRefreshButton"));
+    subscriptionRefreshButton_->setText(tr("Refresh"));
+    subscriptionRefreshButton_->setAutoRaise(true);
+    subscriptionRefreshButton_->setFocusPolicy(Qt::StrongFocus);
+    subscriptionRefreshButton_->setToolTip(tr("Update the current subscription"));
+    subscriptionRefreshButton_->setAccessibleName(tr("Update the current subscription"));
+    AppTheme::applyCompactFont(subscriptionRefreshButton_);
+    connect(subscriptionRefreshButton_, &QToolButton::clicked, this, [this]() {
+        refreshCurrentSubscriptionFromTabBar();
+    });
+    tabRowLayout->insertWidget(insertIndex + 1, subscriptionRefreshButton_, 0, Qt::AlignVCenter);
+
+    syncAutoSwitchToggle();
+}
+
+void MainWindow::syncAutoSwitchToggle()
+{
+    if (autoSwitchToggleButton_ == nullptr) {
+        return;
+    }
+    const QSignalBlocker blocker(autoSwitchToggleButton_);
+    autoSwitchToggleButton_->setChecked(autoSwitchInGroup_);
+}
+
+void MainWindow::setAutoSwitchInGroup(bool enabled)
+{
+    if (autoSwitchInGroup_ == enabled) {
+        syncAutoSwitchToggle();
+        return;
+    }
+    autoSwitchInGroup_ = enabled;
+    syncAutoSwitchToggle();
+    emit autoSwitchInGroupChanged(enabled);
+    updateStatusPresentation();
+}
+
+void MainWindow::refreshCurrentSubscriptionFromTabBar()
+{
+    if (!ensureCanStartBackgroundTask()) {
+        return;
+    }
+    // Location mode has no single subscription to refresh, and neither does
+    // the Ungrouped tab: both refresh everything, matching the empty-state
+    // panel's refresh button.
+    if (subscriptionViewController_ != nullptr
+        && !subscriptionViewController_->groupByLocation()
+        && !isUngroupedSubscriptionTabSelected()) {
+        triggerCurrentSubscriptionUpdate();
+        return;
+    }
+    emit updateSubscriptionsRequested();
+}
+
+void MainWindow::showLogPanel()
+{
+    if (serverWorkspace_ == nullptr || serverWorkspace_->logPanel() == nullptr) {
+        return;
+    }
+    QWidget* logPanel = serverWorkspace_->logPanel();
+    logPanel->show();
+    if (auto* rootSplitter = findChild<QSplitter*>(QStringLiteral("rootSplitter"))) {
+        const QList<int> sizes = rootSplitter->sizes();
+        if (sizes.size() == 2 && sizes.at(1) < 120 && sizes.at(0) > 120) {
+            rootSplitter->setSizes({sizes.at(0) - (120 - sizes.at(1)), 120});
+        }
+    }
+    logPanel->setFocus(Qt::OtherFocusReason);
 }
 
 void MainWindow::syncProxyToolbarController()
@@ -1892,6 +2176,7 @@ void MainWindow::syncProxyToolbarController()
     ProxyToolbarController::Snapshot snapshot;
     snapshot.uiState = proxyUiState_;
     snapshot.tunEnabled = tunEnabled_;
+    snapshot.startupFailed = coreStartupChecklistFailed_;
     snapshot.existingCoreTypes = existingCoreTypes_;
     snapshot.coreTypeItems = configSnapshot_.coreTypeItems;
     proxyToolbarController_->sync(snapshot, activeServer());
@@ -1909,6 +2194,7 @@ void MainWindow::applyCompactMode(bool compact)
     if (serverWorkspace_ != nullptr) {
         serverWorkspace_->setCompactMode(compactMode_);
     }
+    syncCompactHeaderControls(compactMode_);
     if (statusBarController_ != nullptr) {
         statusBarController_->setCompactMode(compactMode_);
     }
@@ -1934,6 +2220,44 @@ void MainWindow::applyToolbarCompactMode(bool compact)
         if (action != nullptr) {
             action->setVisible(!compact);
         }
+    }
+    // The overflow entry replaces the hidden secondary buttons, and
+    // Settings drops its label so Settings + More + START + TUN + the
+    // routing combo still fit the 360px minimum width. The Settings
+    // tooltip keeps naming the icon-only button.
+    if (toolbarOverflowButton_ != nullptr) {
+        toolbarOverflowButton_->setVisible(compact);
+    }
+    if (toolbarOverflowWidgetAction_ != nullptr) {
+        toolbarOverflowWidgetAction_->setVisible(compact);
+    }
+    if (settingsButton_ != nullptr) {
+        settingsButton_->setToolButtonStyle(
+            compact ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
+    }
+}
+
+void MainWindow::syncCompactHeaderControls(bool compact)
+{
+    if (autoSwitchToggleButton_ == nullptr || serverWorkspace_ == nullptr) {
+        return;
+    }
+    if (compact) {
+        // The tab row hides with the desktop server panel, so the resident
+        // auto-switch toggle moves into the compact header row (next to
+        // the grouping toggle and the filter) instead of hiding with it.
+        if (QHBoxLayout* headerLayout = serverWorkspace_->compactHeaderLayout()) {
+            headerLayout->insertWidget(1, autoSwitchToggleButton_, 0, Qt::AlignVCenter);
+            autoSwitchToggleButton_->show();
+        }
+        return;
+    }
+    QWidget* tabRow = subscriptionTabBar_ == nullptr ? nullptr : subscriptionTabBar_->parentWidget();
+    auto* tabRowLayout = tabRow == nullptr ? nullptr : qobject_cast<QHBoxLayout*>(tabRow->layout());
+    if (tabRowLayout != nullptr) {
+        const int insertIndex = tabRowLayout->indexOf(subscriptionTabBar_) + 1;
+        tabRowLayout->insertWidget(insertIndex, autoSwitchToggleButton_, 0, Qt::AlignVCenter);
+        autoSwitchToggleButton_->show();
     }
 }
 

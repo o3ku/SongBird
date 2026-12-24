@@ -3,10 +3,13 @@
 #include "ui/dialogs/AddServerDialogOptions.h"
 
 #include <QComboBox>
+#include <QGuiApplication>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScreen>
+#include <QShowEvent>
 #include <QSpinBox>
 #include <QWidget>
 
@@ -17,6 +20,41 @@ AddServerDialog::AddServerDialog(QWidget* parent)
 {
     setupUi();
     updateFieldState();
+}
+
+void AddServerDialog::showEvent(QShowEvent* event)
+{
+    QDialog::showEvent(event);
+    clampToAvailableGeometry();
+}
+
+void AddServerDialog::clampToAvailableGeometry()
+{
+    QScreen* screen = QGuiApplication::screenAt(frameGeometry().center());
+    if (screen == nullptr) {
+        screen = QGuiApplication::primaryScreen();
+    }
+    if (screen == nullptr) {
+        return;
+    }
+    const QRect available = screen->availableGeometry();
+    // The form scrolls, so on a display smaller than the usual 460x560 the
+    // dialog shrinks to what there is instead of opening partly off-screen.
+    // Frame decorations sit outside width()/height() and come off too.
+    const QSize frameExtra = frameGeometry().size() - size();
+    const int width = qMin(width(),
+        qMax(available.width() - frameExtra.width(), minimumWidth()));
+    const int height = qMin(height(),
+        qMax(available.height() - frameExtra.height(), minimumHeight()));
+    if (width != this->width() || height != this->height()) {
+        resize(width, height);
+    }
+    QRect frame = frameGeometry();
+    frame.moveLeft(qBound(available.left(), frame.left(),
+        qMax(available.left(), available.right() - frame.width() + 1)));
+    frame.moveTop(qBound(available.top(), frame.top(),
+        qMax(available.top(), available.bottom() - frame.height() + 1)));
+    move(frame.topLeft());
 }
 
 void AddServerDialog::updateFieldState()

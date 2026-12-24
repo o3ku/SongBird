@@ -14,6 +14,8 @@
 #include "appcore/IUserFeedback.h"
 #include "app/AutoSwitchCoordinator.h"
 #include "app/SpeedTestCoordinator.h"
+#include "common/AppDataMigration.h"
+#include "common/AppPaths.h"
 #include "common/DialogUtils.h"
 #include "common/ServerDisplayName.h"
 #include "common/LogFileWriter.h"
@@ -32,6 +34,17 @@ void AppBootstrap::wireUiObjects()
     // window: paths belong to the composition root, and a window constructed
     // without a writer stays a pure in-memory sink, which is what keeps the window
     // tests off the real application data directory.
+    // Move logs/shutdown record into the local data directory before the
+    // writer opens its file there: from the doubled legacy directory
+    // (Roaming/SongBird/SongBird) and from the single-level roaming one
+    // (Roaming/SongBird), so logs stay out of the roaming profile sync.
+    // Idempotent and never overwriting, so running it on every startup is
+    // safe; on platforms where local and roaming coincide both calls are
+    // same-directory no-ops. See AppPaths::localDataDirectory().
+    AppDataMigration::migrateLegacyAppData(
+        AppPaths::legacyAppDataDirectory(), AppPaths::localDataDirectory());
+    AppDataMigration::migrateLegacyAppData(
+        AppPaths::appDataDirectory(), AppPaths::localDataDirectory());
     objects_->logFileWriter = std::make_unique<LogFileWriter>(
         LogFileWriter::defaultDirectory(), QStringLiteral("songbird"));
     objects_->mainWindow->setLogFileWriter(objects_->logFileWriter.get());
@@ -158,7 +171,9 @@ void AppBootstrap::wireUiObjects()
     objects_->autoSwitchCoordinator = std::make_unique<AutoSwitchCoordinator>(
         AutoSwitchCoordinator::Dependencies{
             [this]() { return config_.ui().autoSwitchInGroup; },
-            [this]() { return config_.ui().mainSelectedLocationId; },
+            // The tab on screen, not the last checkpoint-saved selection:
+            // switching location tabs takes effect immediately.
+            [this]() { return currentSelectedLocationId(); },
             [this]() { return config_.currentIndexId; },
             [this]() { return config_.collection().servers; },
             [this]() {
@@ -202,7 +217,10 @@ void AppBootstrap::wireUiObjects()
                 }
                 startManagedProxyCoreInternal(false, false);
             },
-            [this](const OperationResult& result) { appendResult(result); }},
+            [this](const OperationResult& result) { appendResult(result); },
+            // Suppression follows the rendered outcome: a plan that fell
+            // back to the fixed node must not silence app-side failover.
+            [this]() { return groupPlanActuallyActive(); }},
         objects_->mainWindow.get());
     if (objects_->speedTestController != nullptr) {
         // Every finished measurement refreshes the warm data -- the warm round's, the failover

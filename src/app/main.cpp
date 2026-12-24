@@ -221,6 +221,7 @@ int main(int argc, char* argv[])
     app.setOrganizationName(QStringLiteral("SongBird"));
     app.setApplicationVersion(QStringLiteral(SONGBIRD_APP_VERSION));
     const QString requestedConfigPath = resolveRequestedConfigPath(QCoreApplication::arguments());
+    AppPaths::setResolvedConfigPath(requestedConfigPath);
     AppTheme::applyApplicationTheme(app, loadConfiguredThemeName(requestedConfigPath));
     const QIcon appIcon(QStringLiteral(":/app/logo.ico"));
     if (!appIcon.isNull()) {
@@ -315,12 +316,13 @@ int main(int argc, char* argv[])
     if (startupAdminElevation.shouldPromptForElevation) {
         if (restartProcessAsAdministrator(
                 QCoreApplication::applicationFilePath(),
-                startupAdminElevation.relaunchArguments)) {
+                ensureConfigArgument(
+                    startupAdminElevation.relaunchArguments, requestedConfigPath))) {
             return 0;
         }
     }
 
-    SingleInstanceBootstrap singleInstanceBootstrap;
+    SingleInstanceBootstrap singleInstanceBootstrap(requestedConfigPath);
     const StartupSingleInstanceAcquireDecision singleInstanceDecision =
         evaluateStartupSingleInstanceAcquireDecision(
             parser.isSet(disableSingleInstanceOption),

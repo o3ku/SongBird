@@ -130,6 +130,40 @@ QPushButton* ServerTableEmptyStateWidget::refreshButton() const
     return refreshButton_;
 }
 
+QPushButton* ServerTableEmptyStateWidget::clearFilterButton() const
+{
+    return clearFilterButton_;
+}
+
+QPushButton* ServerTableEmptyStateWidget::goToTabButton() const
+{
+    return goToTabButton_;
+}
+
+void ServerTableEmptyStateWidget::setGoToTabAvailable(bool available)
+{
+    if (goToTabAvailable_ == available) {
+        return;
+    }
+
+    goToTabAvailable_ = available;
+    syncActionVisibility();
+}
+
+void ServerTableEmptyStateWidget::refreshThemeAssets()
+{
+    if (hintLabel_ == nullptr) {
+        return;
+    }
+
+    // The hint's muted colour is cached in its palette at construction, so a
+    // theme switch would leave it in the previous theme's grey -- near
+    // invisible on the dark background -- until the panel was rebuilt.
+    QPalette hintPalette = hintLabel_->palette();
+    hintPalette.setColor(QPalette::WindowText, QColor(AppTheme::mutedTextColor()));
+    hintLabel_->setPalette(hintPalette);
+}
+
 void ServerTableEmptyStateWidget::setupUi()
 {
     setObjectName(QStringLiteral("serverTableEmptyState"));
@@ -148,9 +182,7 @@ void ServerTableEmptyStateWidget::setupUi()
     hintLabel_->setObjectName(QStringLiteral("serverEmptyStateHint"));
     hintLabel_->setWordWrap(true);
     hintLabel_->setAlignment(Qt::AlignCenter);
-    QPalette hintPalette = hintLabel_->palette();
-    hintPalette.setColor(QPalette::WindowText, QColor(AppTheme::mutedTextColor()));
-    hintLabel_->setPalette(hintPalette);
+    refreshThemeAssets();
 
     importButton_ = new QPushButton(this);
     importButton_->setObjectName(QStringLiteral("serverEmptyStateImportButton"));
@@ -160,7 +192,12 @@ void ServerTableEmptyStateWidget::setupUi()
     clipboardButton_->setObjectName(QStringLiteral("serverEmptyStateClipboardButton"));
     refreshButton_ = new QPushButton(this);
     refreshButton_->setObjectName(QStringLiteral("serverEmptyStateRefreshButton"));
-    AppTheme::applyCompactFont({importButton_, addButton_, clipboardButton_, refreshButton_});
+    clearFilterButton_ = new QPushButton(this);
+    clearFilterButton_->setObjectName(QStringLiteral("serverEmptyStateClearFilterButton"));
+    goToTabButton_ = new QPushButton(this);
+    goToTabButton_->setObjectName(QStringLiteral("serverEmptyStateGoToTabButton"));
+    AppTheme::applyCompactFont(
+        {importButton_, addButton_, clipboardButton_, refreshButton_, clearFilterButton_, goToTabButton_});
 
     auto* buttonRow = new QHBoxLayout();
     buttonRow->setContentsMargins(0, 0, 0, 0);
@@ -170,6 +207,8 @@ void ServerTableEmptyStateWidget::setupUi()
     buttonRow->addWidget(addButton_);
     buttonRow->addWidget(clipboardButton_);
     buttonRow->addWidget(refreshButton_);
+    buttonRow->addWidget(clearFilterButton_);
+    buttonRow->addWidget(goToTabButton_);
     buttonRow->addStretch(1);
 
     auto* rootLayout = new QVBoxLayout(this);
@@ -187,6 +226,8 @@ void ServerTableEmptyStateWidget::setupUi()
     connect(refreshButton_, &QPushButton::clicked, this, [this]() {
         emit refreshSubscriptionRequested(listedSubscriptionId_);
     });
+    connect(clearFilterButton_, &QPushButton::clicked, this, &ServerTableEmptyStateWidget::clearFilterRequested);
+    connect(goToTabButton_, &QPushButton::clicked, this, &ServerTableEmptyStateWidget::goToTabRequested);
 
     refreshTexts();
 }
@@ -215,6 +256,9 @@ QString ServerTableEmptyStateWidget::subscriptionDisplayName(const QString& subs
 
 void ServerTableEmptyStateWidget::refreshTexts()
 {
+    clearFilterButton_->setText(tr("Clear Filter"));
+    goToTabButton_->setText(tr("Go to Tab"));
+
     switch (state_) {
     case ServerEmptyStatePolicy::State::FirstRun:
         titleLabel_->setText(tr("No servers yet"));
@@ -292,19 +336,37 @@ void ServerTableEmptyStateWidget::refreshTexts()
 
 void ServerTableEmptyStateWidget::syncActionVisibility()
 {
+    if (clearFilterButton_ == nullptr || goToTabButton_ == nullptr) {
+        return;
+    }
+
     // Exactly one set of actions is visible, and it is the set that answers the
     // question this state is asking. A first-run page shows all three ways in; a
-    // broken subscription shows the refresh plus a manual way out; a filter shows
-    // nothing at all, because the fix is in the box above.
+    // broken subscription shows the refresh plus a manual way out; a filter
+    // shows the button that clears it.
     const bool firstRun = state_ == ServerEmptyStatePolicy::State::FirstRun;
     const bool subscriptionWithoutNodes =
         state_ == ServerEmptyStatePolicy::State::SubscriptionWithoutNodes;
 
-    // WithheldSubscription and NodesElsewhere fall through to "nothing visible":
-    // the message alone says where the servers went, and offering an import there
-    // would only invite a duplicate the user does not need.
+    // WithheldSubscription and NodesElsewhere offer no import -- that would
+    // only invite a duplicate the user does not need -- but each has one
+    // action that undoes it: clearing the filter that emptied the table, or
+    // jumping to the tab the nodes actually live under. Naming the fix in
+    // the hint while making the user hunt for the control was the old state.
+    // An import failure overrides the wording (see refreshTexts), so it
+    // overrides these two buttons as well.
+    const bool importFailureShown = !importFailure_.isEmpty()
+        && state_ != ServerEmptyStatePolicy::State::NodesElsewhere;
+    const bool clearFilter = textFilterActive_
+        && state_ == ServerEmptyStatePolicy::State::NodesElsewhere;
+    const bool goToTab = !importFailureShown && !textFilterActive_ && goToTabAvailable_
+        && (state_ == ServerEmptyStatePolicy::State::WithheldSubscription
+            || state_ == ServerEmptyStatePolicy::State::NodesElsewhere);
+
     importButton_->setVisible(firstRun);
     addButton_->setVisible(firstRun || subscriptionWithoutNodes);
     clipboardButton_->setVisible(firstRun || subscriptionWithoutNodes);
     refreshButton_->setVisible(subscriptionWithoutNodes);
+    clearFilterButton_->setVisible(clearFilter);
+    goToTabButton_->setVisible(goToTab);
 }

@@ -1,11 +1,33 @@
 #include "app/SingleInstanceBootstrap.h"
 
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFileInfo>
+
 #include "platform/SingleInstanceGuard.h"
+
+namespace {
+
+QString singleInstanceKeyForConfig(const QString& configPath)
+{
+    if (configPath.trimmed().isEmpty()) {
+        return QStringLiteral("SongBird-single-instance");
+    }
+    const QString normalized = QDir::cleanPath(
+        QFileInfo(configPath).absoluteFilePath()).toLower();
+    const QByteArray digest = QCryptographicHash::hash(
+        normalized.toUtf8(), QCryptographicHash::Sha1).toHex();
+    return QStringLiteral("SongBird-single-instance-%1")
+        .arg(QString::fromLatin1(digest.left(16)));
+}
+
+} // namespace
 
 SingleInstanceBootstrap* SingleInstanceBootstrap::currentInstance_ = nullptr;
 
-SingleInstanceBootstrap::SingleInstanceBootstrap()
-    : guard_(std::make_unique<SingleInstanceGuard>(QStringLiteral("SongBird-single-instance")))
+SingleInstanceBootstrap::SingleInstanceBootstrap(const QString& configPath)
+    : key_(singleInstanceKeyForConfig(configPath))
+    , guard_(std::make_unique<SingleInstanceGuard>(key_))
 {
     currentInstance_ = this;
 }
@@ -41,7 +63,7 @@ bool SingleInstanceBootstrap::reacquireCurrentInstance()
     }
 
     if (currentInstance_->guard_ == nullptr) {
-        currentInstance_->guard_ = std::make_unique<SingleInstanceGuard>(QStringLiteral("SongBird-single-instance"));
+        currentInstance_->guard_ = std::make_unique<SingleInstanceGuard>(currentInstance_->key_);
     }
     return currentInstance_->tryAcquire();
 }

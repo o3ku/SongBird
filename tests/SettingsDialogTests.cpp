@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include <QAction>
+#include <QApplication>
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
@@ -102,7 +103,7 @@ private slots:
     void updateSelectedKeepsTheSubscriptionsThatWereSelectedBeforeAMove();
     void settingsDialogTabBarUsesImageReferenceStyleHooks();
     void settingsDialogSelectedTabReservesBoldTextWidth();
-    void settingsDialogHasMinimumWidth720();
+    void settingsDialogWidthRangeIs420To960();
     void selectTabOpensRoutingPage();
 };
 
@@ -1351,6 +1352,11 @@ void SettingsDialogTests::settingsDialogUsesCompactUiFontBaseline()
     QCoreApplication::processEvents();
 
     const qreal baseline = dialog.font().pointSizeF();
+    // The compact baseline follows the system font size, not a hard 9pt.
+    QCOMPARE(baseline, AppTheme::compactFontPointSizeF());
+    if (QApplication::font().pointSizeF() > 0) {
+        QCOMPARE(baseline, QApplication::font().pointSizeF());
+    }
 
     auto* settingsTabBar = dialog.findChild<QTabBar*>(QStringLiteral("settingsTabBar"));
     auto* subTable = dialog.findChild<QTableWidget*>();
@@ -2232,10 +2238,11 @@ void SettingsDialogTests::settingsDialogSelectedTabReservesBoldTextWidth()
     }
 }
 
-void SettingsDialogTests::settingsDialogHasMinimumWidth720()
+void SettingsDialogTests::settingsDialogWidthRangeIs420To960()
 {
     SettingsDialog dialog;
-    QCOMPARE(dialog.minimumWidth(), 720);
+    QCOMPARE(dialog.minimumWidth(), 420);
+    QCOMPARE(dialog.maximumWidth(), 960);
 }
 
 // The three DNS address fields are not three interchangeable servers, and Bootstrap DNS only

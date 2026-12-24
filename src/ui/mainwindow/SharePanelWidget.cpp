@@ -6,6 +6,7 @@
 #include <QFrame>
 #include <QLabel>
 #include <QMouseEvent>
+#include <QPalette>
 #include <QPlainTextEdit>
 #include <QPixmap>
 #include <QResizeEvent>
@@ -15,6 +16,7 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextOption>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QtMath>
 
@@ -120,11 +122,23 @@ SharePanelWidget::SharePanelWidget(QWidget* parent)
     qrPlaceholder_->installEventFilter(this);
     shareContentLayout->addWidget(qrPlaceholder_, 1);
 
+    shareStatusLabel_ = new QLabel(shareContentPanel_);
+    shareStatusLabel_->setObjectName(QStringLiteral("shareStatusLabel"));
+    shareStatusLabel_->setAlignment(Qt::AlignCenter);
+    shareStatusLabel_->setWordWrap(true);
+    shareStatusLabel_->setContentsMargins(6, 2, 6, 2);
+    AppTheme::applyCompactFont(shareStatusLabel_);
+    refreshThemeAssets();
+    shareStatusLabel_->hide();
+    shareContentLayout->addWidget(shareStatusLabel_, 0);
+
     shareLinkLabel_ = new ShareLinkTextEdit(shareContentPanel_);
     shareLinkLabel_->setObjectName(QStringLiteral("shareLinkLabel"));
     shareLinkLabel_->setMinimumWidth(260);
     shareLinkLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     shareLinkLabel_->installEventFilter(this);
+    // The links are click-to-copy; the cursor is the first hint of that.
+    shareLinkLabel_->setCursor(Qt::PointingHandCursor);
     AppTheme::applyCompactFont(shareLinkLabel_);
     shareContentLayout->addWidget(shareLinkLabel_, 0);
 
@@ -154,6 +168,11 @@ void SharePanelWidget::setShareLinks(const QStringList& shareLinks)
 
     shareText_ = nextShareText;
     firstShareUrl_ = nextFirstShareUrl;
+    shareLinkCount_ = normalizedShareLinks.size();
+    copiedFeedbackActive_ = false;
+    if (copiedFeedbackTimer_ != nullptr) {
+        copiedFeedbackTimer_->stop();
+    }
     clearPreviewPixmap();
     refreshPreview();
 }
@@ -183,6 +202,7 @@ bool SharePanelWidget::eventFilter(QObject* watched, QEvent* event)
             const QString shareUrl = block.text().trimmed();
             if (!shareUrl.isEmpty()) {
                 QApplication::clipboard()->setText(shareUrl);
+                showCopiedFeedback(block.blockNumber() + 1);
                 return true;
             }
         }
@@ -222,13 +242,15 @@ void SharePanelWidget::refreshPreview()
         clearPreviewPixmap();
         qrPlaceholder_->setText(tr("QR preview placeholder"));
         qrPlaceholder_->setToolTip(QString());
+        refreshStatusLabel();
         return;
     }
 
     if (shareLinkLabel_->toPlainText() != shareText_) {
         shareLinkLabel_->setPlainText(shareText_);
     }
-    shareLinkLabel_->setToolTip(shareText_.contains(QChar('\n')) ? QString() : firstShareUrl_);
+    shareLinkLabel_->setToolTip(tr("Click a link to copy it."));
+    refreshStatusLabel();
 
     if (!previewVisible_ || !isVisible()) {
         clearPreviewPixmap();
@@ -249,7 +271,7 @@ void SharePanelWidget::refreshPreview()
     qrPlaceholder_->setText(QString());
     if (qrExtent <= 0) {
         clearPreviewPixmap();
-        qrPlaceholder_->setToolTip(firstShareUrl_);
+        qrPlaceholder_->setToolTip(qrToolTipText());
         return;
     }
 
@@ -261,7 +283,86 @@ void SharePanelWidget::refreshPreview()
         cachedQrExtent_ = qrExtent;
     }
     qrPlaceholder_->setPixmap(cachedQrPixmap_);
-    qrPlaceholder_->setToolTip(firstShareUrl_);
+    if (cachedQrPixmap_.isNull()) {
+        // The renderer returns null for a link too long to encode; say so
+        // instead of leaving a blank square.
+        qrPlaceholder_->setText(tr("QR preview unavailable for this server."));
+    }
+    qrPlaceholder_->setToolTip(qrToolTipText());
+}
+
+QString SharePanelWidget::defaultStatusText() const
+{
+    if (shareLinkCount_ <= 0) {
+        return {};
+    }
+    if (shareLinkCount_ == 1) {
+        return tr("Click the link to copy it.");
+    }
+
+    // Only the first selected link fits in a QR code. Saying so is the
+    // difference between "the QR is wrong" and knowing which node a scan
+    // will import.
+    return tr("QR code shows link 1 of %1. Click a link to copy it.").arg(shareLinkCount_);
+}
+
+QString SharePanelWidget::qrToolTipText() const
+{
+    if (shareLinkCount_ > 1) {
+        return tr("QR code for link 1 of %1\n%2").arg(shareLinkCount_).arg(firstShareUrl_);
+    }
+
+    return firstShareUrl_;
+}
+
+void SharePanelWidget::showCopiedFeedback(int linkIndex)
+{
+    // Copying used to be silent: the click selected nothing, showed
+    // nothing, and the user could not tell whether it had worked.
+    copiedFeedbackActive_ = true;
+    if (shareStatusLabel_ != nullptr) {
+        shareStatusLabel_->setText(shareLinkCount_ > 1
+                ? tr("Copied link %1 of %2.").arg(linkIndex).arg(shareLinkCount_)
+                : tr("Copied."));
+        shareStatusLabel_->show();
+    }
+    refreshThemeAssets();
+
+    if (copiedFeedbackTimer_ == nullptr) {
+        copiedFeedbackTimer_ = new QTimer(this);
+        copiedFeedbackTimer_->setSingleShot(true);
+        copiedFeedbackTimer_->setInterval(1600);
+        connect(copiedFeedbackTimer_, &QTimer::timeout, this, [this]() {
+            copiedFeedbackActive_ = false;
+            refreshStatusLabel();
+            refreshThemeAssets();
+        });
+    }
+    copiedFeedbackTimer_->start();
+}
+
+void SharePanelWidget::refreshStatusLabel()
+{
+    if (shareStatusLabel_ == nullptr || copiedFeedbackActive_) {
+        return;
+    }
+
+    const QString text = defaultStatusText();
+    shareStatusLabel_->setText(text);
+    shareStatusLabel_->setVisible(!text.isEmpty());
+}
+
+void SharePanelWidget::refreshThemeAssets()
+{
+    if (shareStatusLabel_ == nullptr) {
+        return;
+    }
+
+    QPalette statusPalette = shareStatusLabel_->palette();
+    statusPalette.setColor(
+        QPalette::WindowText,
+        QColor(copiedFeedbackActive_ ? AppTheme::successColor() : AppTheme::mutedTextColor()));
+    shareStatusLabel_->setPalette(statusPalette);
 }
 
 void SharePanelWidget::clearPreviewPixmap()

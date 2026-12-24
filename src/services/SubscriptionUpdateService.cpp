@@ -1,6 +1,9 @@
 #include "services/SubscriptionUpdateService.h"
 
+#include <utility>
+
 #include <QCoreApplication>
+#include <QDebug>
 #include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
@@ -16,9 +19,11 @@
 #include <QUrl>
 #include <QUuid>
 
+#include "common/DownloadIntegrity.h"
 #include "common/LocalInboundPorts.h"
 #include "common/UserAgent.h"
 #include "services/ServiceTimeouts.h"
+#include "services/SubscriptionService.h"
 #include "services/SubscriptionUpdateFailureSummary.h"
 #include "services/SubscriptionUpdateOrder.h"
 #include "subscription/ShareUrlParser.h"
@@ -120,6 +125,67 @@ QString appendSkippedSummary(const QString& message, const SubscriptionParseRepo
     return report.hasSkippedNodes()
         ? QStringLiteral("%1 (%2)").arg(message, report.skippedSummary())
         : message;
+}
+
+// Providers sometimes repeat the same node many times, and a hostile or
+// broken payload can carry a hundred thousand entries into the UI, the
+// config file and every speed test. Dedupe on the same key the refresh
+// path uses to re-attach indexIds (serverReuseKey), keeping the first
+// occurrence, so a deduped list still reuses the same ids it would have
+// without dedupe. The cap truncates after dedupe.
+constexpr int kMaxSubscriptionServers = 10000;
+
+struct DedupeOutcome {
+    int duplicatesRemoved = 0;
+    int truncated = 0;
+};
+
+DedupeOutcome dedupeAndCapServers(QList<VmessItem>& servers)
+{
+    DedupeOutcome outcome;
+    QSet<QString> seenKeys;
+    seenKeys.reserve(servers.size());
+    QList<VmessItem> unique;
+    unique.reserve(qMin(servers.size(), kMaxSubscriptionServers));
+    for (VmessItem& server : servers) {
+        if (unique.size() >= kMaxSubscriptionServers) {
+            ++outcome.truncated;
+            continue;
+        }
+        const QString key = SubscriptionService::serverReuseKey(server);
+        if (seenKeys.contains(key)) {
+            ++outcome.duplicatesRemoved;
+            continue;
+        }
+        seenKeys.insert(key);
+        unique.append(std::move(server));
+    }
+    servers = std::move(unique);
+    if (outcome.duplicatesRemoved > 0 || outcome.truncated > 0) {
+        qWarning() << "SubscriptionUpdateService: removed" << outcome.duplicatesRemoved
+                   << "duplicate server(s), truncated" << outcome.truncated
+                   << "over the" << kMaxSubscriptionServers << "server cap";
+    }
+    return outcome;
+}
+
+QString appendDedupeNote(const QString& message, const DedupeOutcome& outcome)
+{
+    QStringList notes;
+    if (outcome.duplicatesRemoved > 0) {
+        notes.append(QCoreApplication::translate(
+            "SubscriptionUpdateService", "%1 duplicate(s) removed")
+            .arg(outcome.duplicatesRemoved));
+    }
+    if (outcome.truncated > 0) {
+        notes.append(QCoreApplication::translate(
+            "SubscriptionUpdateService", "%1 over the %2-server limit dropped")
+            .arg(outcome.truncated)
+            .arg(kMaxSubscriptionServers));
+    }
+    return notes.isEmpty()
+        ? message
+        : QStringLiteral("%1 (%2)").arg(message, notes.join(QStringLiteral(", ")));
 }
 
 // When nothing could be parsed at all, the skipped summary and the per-pass notes
@@ -290,6 +356,7 @@ OperationResult SubscriptionUpdateService::importFromText(Config& config, const 
             report));
     }
 
+    const DedupeOutcome dedupeOutcome = dedupeAndCapServers(servers);
     for (VmessItem& item : servers) {
         item.indexId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         config.collection().servers.append(item);
@@ -303,8 +370,9 @@ OperationResult SubscriptionUpdateService::importFromText(Config& config, const 
         return repository_.saveFailureResult(QCoreApplication::translate("SubscriptionUpdateService", "Failed to save imported servers."));
     }
 
-    return OperationResult::ok(
-        appendSkippedSummary(QCoreApplication::translate("SubscriptionUpdateService", "Imported %1 server(s) from text input.").arg(servers.size()), report));
+    return OperationResult::ok(appendDedupeNote(
+        appendSkippedSummary(QCoreApplication::translate("SubscriptionUpdateService", "Imported %1 server(s) from text input.").arg(servers.size()), report),
+        dedupeOutcome));
 }
 
 OperationResult SubscriptionUpdateService::updateInternal(
@@ -414,6 +482,18 @@ OperationResult SubscriptionUpdateService::updateSingle(Config& config, const Su
         return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "%1 update cancelled.").arg(displayName));
     }
 
+    // Plain http sends the subscription token (usually in the URL) and the
+    // whole node list unencrypted. Warn in the update result, never block:
+    // some providers only offer http, and refusing would strand the user.
+    const bool plainHttp = QUrl::fromUserInput(item.url.trimmed()).scheme()
+        .compare(QStringLiteral("http"), Qt::CaseInsensitive) == 0;
+    const QString httpWarning = plainHttp
+        ? QCoreApplication::translate("SubscriptionUpdateService",
+              "Warning: %1 uses plain http; the subscription token and node "
+              "list are sent unencrypted. Prefer the provider's https URL.")
+              .arg(displayName) + QChar('\n')
+        : QString();
+
     const int proxyPort = useProxy ? LocalInboundPorts::httpPort(config) : 0;
 
     // Retry loop: up to kMaxDownloadAttempts attempts with back-off between failures.
@@ -477,7 +557,7 @@ OperationResult SubscriptionUpdateService::updateSingle(Config& config, const Su
     }
 
     if (!downloadResult.success) {
-        return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "%1 download failed: %2").arg(displayName, downloadResult.message));
+        return OperationResult::fail(httpWarning + QCoreApplication::translate("SubscriptionUpdateService", "%1 download failed: %2").arg(displayName, downloadResult.message));
     }
     if (currentThreadInterruptionRequested()) {
         return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "%1 update cancelled.").arg(displayName));
@@ -489,9 +569,10 @@ OperationResult SubscriptionUpdateService::updateSingle(Config& config, const Su
 
     const SubscriptionParseReport report = SubscriptionContentParser::parseManyWithReport(content);
 
-    const QList<VmessItem> servers = report.items;
+    QList<VmessItem> servers = report.items;
+    const DedupeOutcome dedupeOutcome = dedupeAndCapServers(servers);
     if (servers.isEmpty()) {
-        // The content arrived whole and was not a document this build can read, so the
+        // The content arrived whole  and was not a document this build can read, so the
         // failure is permanent: retrying the same URL returns the same bytes, and
         // counting it as a download failure marked a perfectly reachable subscription
         // unstable after three updates. The streak measures the transport, not the
@@ -507,6 +588,30 @@ OperationResult SubscriptionUpdateService::updateSingle(Config& config, const Su
     }
     if (currentThreadInterruptionRequested()) {
         return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "%1 update cancelled.").arg(displayName));
+    }
+
+    // A provider whose subscription expired, or a truncated document,
+    // often parses successfully into one or two placeholder nodes.
+    // Replacing a healthy list with that destroys every real node with no
+    // way back, so a collapse to under a fifth of the previous count
+    // (from a list large enough for the ratio to mean anything) is
+    // treated as a failed update and the old nodes are kept. The caching
+    // headers are not persisted either, so the next update re-downloads
+    // instead of trusting a 304 against the placeholder document.
+    int previousCount = 0;
+    for (const VmessItem& server : config.collection().servers) {
+        if (server.subId == item.id) {
+            ++previousCount;
+        }
+    }
+    if (previousCount >= 10 && servers.size() * 5 < previousCount) {
+        return OperationResult::fail(QCoreApplication::translate(
+            "SubscriptionUpdateService",
+            "%1 returned only %2 server(s), down from %3; keeping the previous servers. "
+            "The subscription may have expired or the response was truncated.")
+            .arg(displayName)
+            .arg(servers.size())
+            .arg(previousCount));
     }
 
     const OperationResult replaceResult = subscriptionService_.replaceSubscriptionServers(config, item.id, servers);
@@ -536,8 +641,9 @@ OperationResult SubscriptionUpdateService::updateSingle(Config& config, const Su
     }
 
     const int finalImportedCount = importedCount == nullptr ? servers.size() : *importedCount;
-    return OperationResult::ok(appendSkippedSummary(
-        QCoreApplication::translate("SubscriptionUpdateService", "%1 imported %2 server(s).").arg(displayName).arg(finalImportedCount), report));
+    return OperationResult::ok(httpWarning + appendDedupeNote(appendSkippedSummary(
+        QCoreApplication::translate("SubscriptionUpdateService", "%1 imported %2 server(s).").arg(displayName).arg(finalImportedCount), report),
+        dedupeOutcome));
 }
 
 OperationResult SubscriptionUpdateService::downloadText(
@@ -586,7 +692,12 @@ OperationResult SubscriptionUpdateService::downloadText(
     cancellationTimer.setInterval(kCancellationPollIntervalMs);
     bool timedOut = false;
     bool cancelled = false;
+    bool tooLarge = false;
     QNetworkReply* reply = networkAccessManager_.get(request);
+    QObject::connect(reply, &QNetworkReply::downloadProgress, reply,
+        [reply, &tooLarge](qint64 received, qint64) {
+            if (received > DownloadLimits::kSubscriptionBytes) { tooLarge = true; reply->abort(); }
+        });
     QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
     QObject::connect(&timeoutTimer, &QTimer::timeout, &loop, [&]() {
         timedOut = true;
@@ -614,6 +725,13 @@ OperationResult SubscriptionUpdateService::downloadText(
         return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "Subscription download cancelled."));
     }
 
+    if (tooLarge) {
+        networkAccessManager_.setProxy(previousProxy);
+        reply->deleteLater();
+        return OperationResult::fail(QCoreApplication::translate(
+            "SubscriptionUpdateService", "Download exceeded the %1 MB size limit and was aborted.")
+            .arg(DownloadLimits::kSubscriptionBytes / (1024 * 1024)));
+    }
     if (timedOut) {
         networkAccessManager_.setProxy(previousProxy);
         reply->deleteLater();
@@ -653,7 +771,15 @@ OperationResult SubscriptionUpdateService::downloadText(
         *outNotModified = false;
     }
 
-    *content = QString::fromUtf8(reply->readAll()).trimmed();
+    const QByteArray body = reply->readAll();
+    if (body.size() > DownloadLimits::kSubscriptionBytes) {
+        networkAccessManager_.setProxy(previousProxy);
+        reply->deleteLater();
+        return OperationResult::fail(QCoreApplication::translate(
+            "SubscriptionUpdateService", "Download exceeded the %1 MB size limit and was aborted.")
+            .arg(DownloadLimits::kSubscriptionBytes / (1024 * 1024)));
+    }
+    *content = QString::fromUtf8(body).trimmed();
     networkAccessManager_.setProxy(previousProxy);
     reply->deleteLater();
 

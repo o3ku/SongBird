@@ -82,7 +82,7 @@ bool ServerTableModel::updateTestResult(const QString& indexId, const QString& r
 
     item.testResult = trimmedResult;
     const QModelIndex changedIndex = index(row, TestResultColumn);
-    emit dataChanged(changedIndex, changedIndex, {Qt::DisplayRole, Qt::ForegroundRole});
+    emit dataChanged(changedIndex, changedIndex, {Qt::DisplayRole, Qt::ForegroundRole, Qt::ToolTipRole});
     return true;
 }
 
@@ -185,13 +185,31 @@ QVariant ServerTableModel::data(const QModelIndex& index, int role) const
         }
     }
 
-    if (role == Qt::ForegroundRole && isDefault) {
-        return QBrush(QColor(AppTheme::successColor()));
+    // Elided cells still have to be readable in full: the alias and address
+    // columns are the ones that give up width first, so every cell carries
+    // its untruncated text as a tooltip.
+    if (role == Qt::ToolTipRole) {
+        switch (index.column()) {
+        case DefaultColumn:
+            return isDefault ? QVariant(tr("Current server")) : QVariant();
+        case TypeColumn:
+            return configTypeDisplayName(item->configType);
+        case RemarksColumn:
+            return item->displayName;
+        case AddressColumn:
+            return formatAddressDisplay(*item);
+        case TestResultColumn:
+            return item->testResult;
+        default:
+            return {};
+        }
     }
 
-    // The result column carries a colour band so latency reads at a glance. The
-    // current-server row already colours every cell, so it is left alone.
-    if (role == Qt::ForegroundRole && index.column() == TestResultColumn && !isDefault) {
+    // The result column carries a colour band so latency reads at a glance.
+    // It is answered before the current-server row colour below: that row is
+    // marked by its accent bar, bold text, and background, and none of those
+    // may paint over a slow or failed result on the current node.
+    if (role == Qt::ForegroundRole && index.column() == TestResultColumn) {
         switch (ServerTableResultStyle::classify(item->testResult)) {
         case ServerTableResultStyle::Severity::Fast:
             return QBrush(QColor(AppTheme::successColor()));
@@ -204,6 +222,10 @@ QVariant ServerTableModel::data(const QModelIndex& index, int role) const
         default:
             return {};
         }
+    }
+
+    if (role == Qt::ForegroundRole && isDefault) {
+        return QBrush(QColor(AppTheme::successColor()));
     }
 
     if (role == IsCurrentServerRole) {
@@ -220,7 +242,11 @@ QVariant ServerTableModel::headerData(int section, Qt::Orientation orientation, 
     }
 
     if (role == Qt::TextAlignmentRole) {
-        return static_cast<int>(Qt::AlignCenter);
+        // The header follows its cells: the fixed-width result column is
+        // right-aligned so the numbers line up under the heading's edge.
+        return section == TestResultColumn
+            ? static_cast<int>(Qt::AlignRight | Qt::AlignVCenter)
+            : static_cast<int>(Qt::AlignCenter);
     }
 
     if (role == Qt::FontRole) {

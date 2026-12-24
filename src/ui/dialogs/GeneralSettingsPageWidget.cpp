@@ -1,10 +1,15 @@
 #include "ui/dialogs/GeneralSettingsPageWidget.h"
 
 #include <QCheckBox>
+#include <QColor>
 #include <QComboBox>
 #include <QFormLayout>
+#include <QFont>
+#include <QLabel>
 #include <QLineEdit>
+#include <QPalette>
 #include <QSpinBox>
+#include <QUrl>
 
 #include "common/LocalPortOption.h"
 #include "ui/theme/AppTheme.h"
@@ -23,8 +28,68 @@ QStringList defaultFingerprintOptions()
         QStringLiteral("360"),
         QStringLiteral("qq"),
         QStringLiteral("random"),
-        QStringLiteral("randomized"),
-        QString()};
+        QStringLiteral("randomized")};
+}
+
+QLabel* makeSectionTitle(QWidget* parent, const QString& text, const QString& objectName)
+{
+    auto* label = new QLabel(text, parent);
+    label->setObjectName(objectName);
+    AppTheme::applyCompactFont(label);
+    QFont titleFont = label->font();
+    titleFont.setBold(true);
+    label->setFont(titleFont);
+    return label;
+}
+
+// Always-visible small print under a risky option. A tooltip alone is not a
+// warning: it only appears for a user who already suspects there is one.
+QLabel* makeWarningNote(QWidget* parent, const QString& text, const QString& objectName)
+{
+    auto* label = new QLabel(text, parent);
+    label->setObjectName(objectName);
+    label->setWordWrap(true);
+    AppTheme::applyCompactFont(label);
+    QPalette palette = label->palette();
+    palette.setColor(QPalette::WindowText, QColor(AppTheme::warningColor()));
+    label->setPalette(palette);
+    return label;
+}
+
+QLabel* makeMutedNote(QWidget* parent, const QString& text, const QString& objectName)
+{
+    auto* label = new QLabel(text, parent);
+    label->setObjectName(objectName);
+    label->setWordWrap(true);
+    AppTheme::applyCompactFont(label);
+    QPalette palette = label->palette();
+    palette.setColor(QPalette::WindowText, QColor(AppTheme::mutedTextColor()));
+    label->setPalette(palette);
+    return label;
+}
+
+void markInvalid(QWidget* widget, bool invalid)
+{
+    if (widget == nullptr) {
+        return;
+    }
+    widget->setStyleSheet(invalid
+        ? QStringLiteral("%1 { border: 1px solid %2; border-radius: 4px; }")
+              .arg(QString::fromLatin1(widget->metaObject()->className()), AppTheme::errorColor())
+        : QString());
+}
+
+bool isValidHttpUrl(const QString& text)
+{
+    if (text.contains(QChar(' '))) {
+        return false;
+    }
+    const QUrl url(text);
+    const QString scheme = url.scheme().toLower();
+    return url.isValid()
+        && (scheme == QStringLiteral("http") || scheme == QStringLiteral("https"))
+        && !url.host().trimmed().isEmpty()
+        && (url.port() == -1 || (url.port() >= 1 && url.port() <= 65535));
 }
 
 } // namespace
@@ -45,9 +110,21 @@ void GeneralSettingsPageWidget::setConfig(const Config& config)
     routeOnlyCheck_->setChecked(config.routeOnly);
     localPortSpin_->setValue(effectiveLocalPort(config.localPort));
     defaultAllowInsecureCheck_->setChecked(config.dns().defaultAllowInsecure);
-    defaultFingerprintCombo_->setCurrentText(config.dns().defaultFingerprint);
+    {
+        const QString fingerprint = config.dns().defaultFingerprint.trimmed();
+        int fingerprintIndex = defaultFingerprintCombo_->findData(fingerprint);
+        if (fingerprintIndex < 0) {
+            // A value saved by another version is kept as its own entry instead
+            // of being silently replaced by the first item in the list.
+            defaultFingerprintCombo_->addItem(fingerprint, fingerprint);
+            fingerprintIndex = defaultFingerprintCombo_->count() - 1;
+        }
+        defaultFingerprintCombo_->setCurrentIndex(fingerprintIndex);
+    }
     speedPingTestUrlEdit_->setText(config.defaults().speedPingTestUrl);
     skipOutboundCheck_->setChecked(config.skipOutboundCheck);
+    terminalProxyCheck_->setChecked(config.ui().terminalProxyEnabled);
+    showRealtimeTrafficCheck_->setChecked(config.ui().showRealtimeTraffic);
 
     const QString normalizedLanguage = config.ui().languageCode.trimmed();
     const int languageIndex = languageCombo_->findData(normalizedLanguage);
@@ -71,9 +148,11 @@ void GeneralSettingsPageWidget::applyToConfig(Config& config) const
     config.routeOnly = routeOnlyCheck_->isChecked();
     config.localPort = localPortSpin_->value();
     config.dns().defaultAllowInsecure = defaultAllowInsecureCheck_->isChecked();
-    config.dns().defaultFingerprint = defaultFingerprintCombo_->currentText().trimmed();
+    config.dns().defaultFingerprint = defaultFingerprintCombo_->currentData().toString().trimmed();
     config.defaults().speedPingTestUrl = speedPingTestUrlEdit_->text().trimmed();
     config.skipOutboundCheck = skipOutboundCheck_->isChecked();
+    config.ui().terminalProxyEnabled = terminalProxyCheck_->isChecked();
+    config.ui().showRealtimeTraffic = showRealtimeTrafficCheck_->isChecked();
     config.ui().languageCode = languageCombo_->currentData().toString().trimmed();
     const QString selectedTheme = themeCombo_->currentData().toString();
     config.ui().themeName = AppTheme::isSystemThemeName(selectedTheme)
@@ -81,17 +160,53 @@ void GeneralSettingsPageWidget::applyToConfig(Config& config) const
         : AppTheme::normalizeThemeName(selectedTheme);
 }
 
+bool GeneralSettingsPageWidget::validate(QString* errorMessage)
+{
+    const QString speedUrl = speedPingTestUrlEdit_->text().trimmed();
+    const bool speedUrlValid = speedUrl.isEmpty() || isValidHttpUrl(speedUrl);
+    markInvalid(speedPingTestUrlEdit_, !speedUrlValid);
+    if (!speedUrlValid) {
+        if (errorMessage != nullptr) {
+            *errorMessage = tr(
+                "Speed test URL must be an http:// or https:// address with a host, "
+                "or empty to use the built-in default.");
+        }
+        speedPingTestUrlEdit_->setFocus();
+        speedPingTestUrlEdit_->selectAll();
+        return false;
+    }
+    return true;
+}
+
 void GeneralSettingsPageWidget::setupUi()
 {
     auto* generalLayout = new QFormLayout(this);
+    // At the dialog's narrow minimum a long label moves above its field
+    // instead of squeezing the field or forcing horizontal scrolling.
+    generalLayout->setRowWrapPolicy(QFormLayout::WrapLongRows);
 
     showMainOnStartupCheck_ = new QCheckBox(tr("Show the main window after startup"), this);
-    autoRunCheck_ = new QCheckBox(tr("Enable auto run"), this);
+    autoRunCheck_ = new QCheckBox(tr("Start SongBird automatically when I sign in"), this);
     allowLanConnectionCheck_ = new QCheckBox(tr("Allow LAN connections"), this);
     sniffingEnabledCheck_ = new QCheckBox(tr("Enable traffic sniffing"), this);
     sniffingEnabledCheck_->setObjectName(QStringLiteral("settingsSniffingEnabledCheck"));
-    routeOnlyCheck_ = new QCheckBox(tr("Route only when sniffing"), this);
+    routeOnlyCheck_ = new QCheckBox(tr("Use the sniffed domain only to choose the route"), this);
     routeOnlyCheck_->setObjectName(QStringLiteral("settingsRouteOnlyCheck"));
+
+    terminalProxyCheck_ = new QCheckBox(
+        tr("Set terminal proxy environment variables while proxying"), this);
+    terminalProxyCheck_->setObjectName(QStringLiteral("settingsTerminalProxyCheck"));
+    terminalProxyCheck_->setToolTip(tr(
+        "Writes HTTP_PROXY, HTTPS_PROXY and ALL_PROXY so curl, git and similar tools use the proxy. "
+        "Only terminals opened afterwards see the change; your previous values are restored on exit."));
+
+    showRealtimeTrafficCheck_ = new QCheckBox(
+        tr("Show realtime traffic in the status bar"), this);
+    showRealtimeTrafficCheck_->setObjectName(QStringLiteral("settingsShowRealtimeTrafficCheck"));
+    showRealtimeTrafficCheck_->setToolTip(tr(
+        "Reads live up/down rates and the connection count from the core's local control API. "
+        "That API is only enabled in the generated core config while this is on, on a loopback "
+        "port with a random secret. Xray has no equivalent API, so nothing is shown for it."));
 
     skipOutboundCheck_ = new QCheckBox(tr("Skip the outbound check on startup"), this);
     skipOutboundCheck_->setObjectName(QStringLiteral("settingsSkipOutboundCheck"));
@@ -107,11 +222,24 @@ void GeneralSettingsPageWidget::setupUi()
 
     defaultFingerprintCombo_ = new QComboBox(this);
     defaultFingerprintCombo_->setObjectName(QStringLiteral("settingsDefaultFingerprintCombo"));
-    defaultFingerprintCombo_->setEditable(true);
-    defaultFingerprintCombo_->addItems(defaultFingerprintOptions());
+    // Not editable: a typed value outside this list reaches the core verbatim
+    // and is rejected there, long after this dialog has closed.
+    defaultFingerprintCombo_->setEditable(false);
+    defaultFingerprintCombo_->addItem(
+        tr("(empty - use each node's own fingerprint)"), QString());
+    for (const QString& option : defaultFingerprintOptions()) {
+        defaultFingerprintCombo_->addItem(option, option);
+    }
+    defaultFingerprintCombo_->setToolTip(tr(
+        "Browser TLS fingerprint presented by default when a node does not specify one."));
 
     speedPingTestUrlEdit_ = new QLineEdit(this);
     speedPingTestUrlEdit_->setObjectName(QStringLiteral("settingsSpeedPingTestUrlEdit"));
+    speedPingTestUrlEdit_->setPlaceholderText(
+        tr("Leave empty to use the built-in default"));
+    connect(speedPingTestUrlEdit_, &QLineEdit::textChanged, this, [this]() {
+        markInvalid(speedPingTestUrlEdit_, false);
+    });
 
     languageCombo_ = new QComboBox(this);
     languageCombo_->setObjectName(QStringLiteral("settingsLanguageCombo"));
@@ -132,6 +260,8 @@ void GeneralSettingsPageWidget::setupUi()
         sniffingEnabledCheck_,
         routeOnlyCheck_,
         skipOutboundCheck_,
+        terminalProxyCheck_,
+        showRealtimeTrafficCheck_,
         localPortSpin_,
         defaultAllowInsecureCheck_,
         defaultFingerprintCombo_,
@@ -139,16 +269,49 @@ void GeneralSettingsPageWidget::setupUi()
         languageCombo_,
         themeCombo_});
 
+    const auto addSpanning = [generalLayout](QWidget* widget) {
+        generalLayout->setWidget(generalLayout->rowCount(), QFormLayout::SpanningRole, widget);
+    };
+    addSpanning(makeSectionTitle(this, tr("Basic"), QStringLiteral("settingsGeneralBasicTitle")));
     generalLayout->addRow(tr("Local Port"), localPortSpin_);
     generalLayout->addRow(tr("Language"), languageCombo_);
     generalLayout->addRow(tr("Theme"), themeCombo_);
-    generalLayout->setWidget(generalLayout->rowCount(), QFormLayout::SpanningRole, showMainOnStartupCheck_);
-    generalLayout->setWidget(generalLayout->rowCount(), QFormLayout::SpanningRole, autoRunCheck_);
-    generalLayout->setWidget(generalLayout->rowCount(), QFormLayout::SpanningRole, allowLanConnectionCheck_);
-    generalLayout->setWidget(generalLayout->rowCount(), QFormLayout::SpanningRole, sniffingEnabledCheck_);
-    generalLayout->setWidget(generalLayout->rowCount(), QFormLayout::SpanningRole, routeOnlyCheck_);
-    generalLayout->setWidget(generalLayout->rowCount(), QFormLayout::SpanningRole, defaultAllowInsecureCheck_);
-    generalLayout->setWidget(generalLayout->rowCount(), QFormLayout::SpanningRole, skipOutboundCheck_);
+    addSpanning(makeSectionTitle(this, tr("Startup"), QStringLiteral("settingsGeneralStartupTitle")));
+    addSpanning(showMainOnStartupCheck_);
+    addSpanning(autoRunCheck_);
+    addSpanning(makeSectionTitle(
+        this, tr("Traffic and Security"), QStringLiteral("settingsGeneralSecurityTitle")));
+    addSpanning(allowLanConnectionCheck_);
+    addSpanning(makeWarningNote(
+        this,
+        tr("Other devices on your local network can then use this proxy. Only enable it on "
+           "networks you trust: anyone who can reach the local port can send traffic through "
+           "your node."),
+        QStringLiteral("settingsAllowLanWarning")));
+    addSpanning(sniffingEnabledCheck_);
+    addSpanning(routeOnlyCheck_);
+    routeOnlyDisabledReason_ = makeMutedNote(
+        this,
+        tr("Requires traffic sniffing above."),
+        QStringLiteral("settingsRouteOnlyDisabledReason"));
+    addSpanning(routeOnlyDisabledReason_);
+    addSpanning(defaultAllowInsecureCheck_);
+    addSpanning(makeWarningNote(
+        this,
+        tr("Skips certificate verification for nodes that do not specify it. A network "
+           "attacker could then impersonate the server (man-in-the-middle) and read or "
+           "alter the traffic."),
+        QStringLiteral("settingsAllowInsecureWarning")));
+    addSpanning(makeSectionTitle(this, tr("Advanced"), QStringLiteral("settingsGeneralAdvancedTitle")));
+    addSpanning(skipOutboundCheck_);
+    addSpanning(terminalProxyCheck_);
+    addSpanning(makeWarningNote(
+        this,
+        tr("New terminals, and programs they start, will route through the proxy while it "
+           "is running. Terminals that are already open are unaffected, and your previous "
+           "values are restored when the proxy stops."),
+        QStringLiteral("settingsTerminalProxyWarning")));
+    addSpanning(showRealtimeTrafficCheck_);
     generalLayout->addRow(tr("Default Fingerprint"), defaultFingerprintCombo_);
     generalLayout->addRow(tr("Speed test URL"), speedPingTestUrlEdit_);
 
@@ -162,5 +325,8 @@ void GeneralSettingsPageWidget::updateFieldState()
     const bool sniffingEnabled = sniffingEnabledCheck_ != nullptr && sniffingEnabledCheck_->isChecked();
     if (routeOnlyCheck_ != nullptr) {
         routeOnlyCheck_->setEnabled(sniffingEnabled);
+    }
+    if (routeOnlyDisabledReason_ != nullptr) {
+        routeOnlyDisabledReason_->setVisible(!sniffingEnabled);
     }
 }

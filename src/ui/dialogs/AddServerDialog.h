@@ -11,6 +11,7 @@ class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
+class QShowEvent;
 class QSpinBox;
 class QWidget;
 
@@ -23,7 +24,11 @@ public:
     void setServer(const VmessItem& server);
     VmessItem server() const;
 
+protected:
+    void showEvent(QShowEvent* event) override;
+
 private:
+    void clampToAvailableGeometry();
     void updateFieldState();
     void refillSecurityOptions(ConfigType type);
     void refillCoreOptions(ConfigType type, CoreType preferredCore);

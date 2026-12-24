@@ -6,6 +6,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QLabel;
 class QLineEdit;
 class QSpinBox;
 
@@ -18,6 +19,8 @@ public:
 
     void setConfig(const Config& config);
     void applyToConfig(Config& config) const;
+    // Marks every invalid field and focuses the first one. False blocks OK.
+    bool validate(QString* errorMessage);
 
 private:
     void setupUi();
@@ -38,4 +41,9 @@ private:
     QLineEdit* speedPingTestUrlEdit_ = nullptr;
     // The advanced escape hatch past the startup outbound gate. See RootConfigState.
     QCheckBox* skipOutboundCheck_ = nullptr;
+    QCheckBox* terminalProxyCheck_ = nullptr;
+    // Live traffic readout from the core's local control API; see
+    // UiConfigState::showRealtimeTraffic.
+    QCheckBox* showRealtimeTrafficCheck_ = nullptr;
+    QLabel* routeOnlyDisabledReason_ = nullptr;
 };

@@ -3,6 +3,7 @@
 #include <QAbstractItemModel>
 #include <QApplication>
 #include <QEvent>
+#include <QHeaderView>
 #include <QIcon>
 #include <QMouseEvent>
 #include <QPainter>
@@ -25,6 +26,26 @@ constexpr auto kServerTableStyleProperty = "serverTableStyle";
 constexpr auto kServerTableHoveredRowProperty = "serverTableHoveredRow";
 constexpr auto kServerTableHoverTrackerName = "serverTableHoverTracker";
 constexpr auto kServerTableStyleDelegateName = "serverTableStyleDelegate";
+
+// Row height follows the current font metrics (the same fontMetrics + 8
+// formula the workspace uses at construction). Recomputed on every theme
+// application and on FontChange, so a font or DPI-driven metrics change
+// after construction does not leave rows clipped or over-tall. Logical
+// pixels: Qt scales them by the screen's devicePixelRatio when painting.
+void updateRowHeight(QTableView* tableView)
+{
+    if (tableView == nullptr || tableView->verticalHeader() == nullptr) {
+        return;
+    }
+    const int rowHeight = tableView->fontMetrics().height() + 8;
+    QHeaderView* header = tableView->verticalHeader();
+    if (header->defaultSectionSize() != rowHeight) {
+        header->setDefaultSectionSize(rowHeight);
+    }
+    if (header->minimumSectionSize() != rowHeight) {
+        header->setMinimumSectionSize(rowHeight);
+    }
+}
 
 class ServerTableStyleDelegate final : public QStyledItemDelegate {
 public:
@@ -78,15 +99,27 @@ public:
         styledOption.palette.setColor(QPalette::Base, baseColor);
         styledOption.palette.setColor(QPalette::AlternateBase, alternateBaseColor);
         const QVariant foregroundData = index.data(Qt::ForegroundRole);
-        if (currentServer) {
-            const QColor successColor(color(palette.success));
-            styledOption.palette.setColor(QPalette::Text, successColor);
-            styledOption.palette.setColor(QPalette::WindowText, successColor);
-            styledOption.palette.setColor(QPalette::HighlightedText, successColor);
-        } else if (!foregroundData.isValid()) {
-            styledOption.palette.setColor(QPalette::Text, themeTextColor);
-            styledOption.palette.setColor(QPalette::WindowText, themeTextColor);
-            styledOption.palette.setColor(QPalette::HighlightedText, themeTextColor);
+        if (foregroundData.isValid()) {
+            // The model's own colour wins, including on the current-server
+            // row: its result cell keeps the latency band (a slow current
+            // node reads red) instead of being repainted row-green. The row
+            // is still unmistakable from the accent bar, bold text, and
+            // background below.
+            const QColor foregroundColor = qvariant_cast<QBrush>(foregroundData).color();
+            styledOption.palette.setColor(QPalette::Text, foregroundColor);
+            styledOption.palette.setColor(QPalette::WindowText, foregroundColor);
+            styledOption.palette.setColor(QPalette::HighlightedText, foregroundColor);
+        } else {
+            // No model colour: the current row's other cells take the success
+            // colour, but an uncoloured result (empty, or a bandwidth figure
+            // with no latency band) stays in the theme text colour.
+            constexpr int resultColumn = 4;
+            const QColor cellTextColor = currentServer && index.column() != resultColumn
+                ? QColor(color(palette.success))
+                : themeTextColor;
+            styledOption.palette.setColor(QPalette::Text, cellTextColor);
+            styledOption.palette.setColor(QPalette::WindowText, cellTextColor);
+            styledOption.palette.setColor(QPalette::HighlightedText, cellTextColor);
         }
         styledOption.palette.setColor(QPalette::Highlight, selectedBackgroundColor);
 
@@ -117,6 +150,14 @@ public:
         }
         painter->setPen(QPen(selected ? selectedDividerColor : (currentServer ? currentDividerColor : (hovered ? hoveredDividerColor : rowDividerColor))));
         painter->drawLine(option.rect.bottomLeft(), option.rect.bottomRight());
+        if (currentServerMarkerCell) {
+            // The current node's marker is a bar down the row's left edge, so
+            // it survives selection (which repaints the background) and does
+            // not depend on the row's text colour.
+            painter->fillRect(
+                QRect(option.rect.left(), option.rect.top(), 3, option.rect.height()),
+                QColor(color(palette.accent)));
+        }
         painter->restore();
     }
 };
@@ -128,18 +169,27 @@ public:
         , tableView_(tableView)
     {
         setObjectName(QString::fromLatin1(kServerTableHoverTrackerName));
-        if (tableView_ != nullptr && tableView_->viewport() != nullptr) {
-            tableView_->viewport()->installEventFilter(this);
+        if (tableView_ != nullptr) {
+            tableView_->installEventFilter(this);
+            if (tableView_->viewport() != nullptr) {
+                tableView_->viewport()->installEventFilter(this);
+            }
         }
     }
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override
     {
-        if (tableView_ == nullptr
-            || tableView_->viewport() == nullptr
-            || watched != tableView_->viewport()
-            || event == nullptr) {
+        if (tableView_ == nullptr || event == nullptr) {
+            return QObject::eventFilter(watched, event);
+        }
+        if (watched == tableView_) {
+            if (event->type() == QEvent::FontChange) {
+                updateRowHeight(tableView_);
+            }
+            return QObject::eventFilter(watched, event);
+        }
+        if (tableView_->viewport() == nullptr || watched != tableView_->viewport()) {
             return QObject::eventFilter(watched, event);
         }
 
@@ -223,6 +273,7 @@ void ServerTableTheme::apply(QTableView* tableView)
     }
 
     AppTheme::refreshStyle(tableView);
+    updateRowHeight(tableView);
 
     QPalette palette = tableView->palette();
     palette.setColor(QPalette::Base, QColor(color(theme.surface)));

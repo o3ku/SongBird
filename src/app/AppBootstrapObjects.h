@@ -46,6 +46,8 @@ class TunModeCoordinator;
 class TunRuntimeService;
 class IAutoRunService;
 class ISystemProxyService;
+class ITerminalProxyService;
+class CoreControlApiClient;
 class IThemePreferenceService;
 
 struct AppBootstrapObjects {
@@ -126,4 +128,9 @@ struct AppBootstrapObjects {
     // AppBootstrap lambdas, so it must be destroyed before them -- see the ordering note at the
     // top of this struct.
     std::unique_ptr<AutoSwitchCoordinator> autoSwitchCoordinator;
+    // Appended after autoSwitchCoordinator: borrows nothing, only
+    // AppBootstrap calls it.
+    std::unique_ptr<ITerminalProxyService> terminalProxyService;
+    // Appended last: QObject owned here, only AppBootstrap connects to it.
+    std::unique_ptr<CoreControlApiClient> coreControlApiClient;
 };

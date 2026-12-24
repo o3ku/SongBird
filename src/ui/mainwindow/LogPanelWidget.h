@@ -7,6 +7,7 @@
 #include "common/LogSeverity.h"
 
 class QAction;
+class QLabel;
 class QLineEdit;
 class QListView;
 class QMenu;
@@ -26,6 +27,10 @@ public:
     void appendLog(const QString& message, LogSeverity severity = LogSeverity::Info);
     void setCompactMode(bool compact);
 
+    // Re-reads the theme colour cached in the count label's palette.
+    // Called by AppTheme::polishThemedWidgets() on every theme application.
+    Q_INVOKABLE void refreshThemeAssets();
+
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
@@ -35,6 +40,7 @@ private:
     void toggleCollapsed();
     bool shouldStickLogViewToBottom(bool filterActive) const;
     void updateLogContextActions();
+    void updateLogCountLabel();
     void showLogContextMenu(const QPoint& position);
     void copySelectedLogLines();
     void copyAllLogLines();
@@ -46,6 +52,9 @@ private:
     QWidget* logHeaderRow_ = nullptr;
     QListView* logView_ = nullptr;
     QLineEdit* logFilterEdit_ = nullptr;
+    QLabel* logCountLabel_ = nullptr;
+    QToolButton* logCopyAllButton_ = nullptr;
+    QToolButton* logClearButton_ = nullptr;
     QToolButton* logStickToBottomButton_ = nullptr;
     QMenu* logContextMenu_ = nullptr;
     QAction* selectAllLogAction_ = nullptr;

@@ -5,7 +5,8 @@
 
 #include <QDir>
 #include <QRegularExpression>
-#include <QStandardPaths>
+
+#include "common/AppPaths.h"
 
 namespace {
 
@@ -83,7 +84,7 @@ LogFileWriter::LogFileWriter(
 
 QString LogFileWriter::defaultDirectory()
 {
-    const QString base = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    const QString base = AppPaths::localDataDirectory();
     if (base.trimmed().isEmpty()) {
         return {};
     }

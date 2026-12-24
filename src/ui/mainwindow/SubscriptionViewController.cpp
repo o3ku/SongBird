@@ -97,6 +97,20 @@ void SubscriptionViewController::rebuildSubscriptionTabs(const QString& previous
             context_.subscriptionTabBar->removeTab(index);
         }
 
+        // Node counts ride the tab label, as they already do in location
+        // mode: "Name (12)" answers "did that update bring anything back"
+        // without opening the tab.
+        QHash<QString, int> countBySubscriptionId;
+        int ungroupedCount = 0;
+        for (const VmessItem& server : servers_) {
+            const QString subId = server.subId.trimmed();
+            if (subId.isEmpty()) {
+                ++ungroupedCount;
+            } else {
+                ++countBySubscriptionId[subId];
+            }
+        }
+
         QSet<QString> addedSubscriptionIds;
         for (const SubItem& item : subscriptions_) {
             if (!item.enabled) {
@@ -112,12 +126,15 @@ void SubscriptionViewController::rebuildSubscriptionTabs(const QString& previous
             // Appended, not inserted at 0: the persisted subscription order is the tab order, and
             // rebuilding it backwards is what a saved order could never survive.
             const int index = context_.subscriptionTabBar->addTab(
-                SubscriptionViewSupport::subscriptionDisplayName(item));
+                QStringLiteral("%1 (%2)")
+                    .arg(SubscriptionViewSupport::subscriptionDisplayName(item))
+                    .arg(countBySubscriptionId.value(subscriptionId, 0)));
             context_.subscriptionTabBar->setTabData(index, QStringLiteral("sub:%1").arg(subscriptionId));
         }
 
         // Ungrouped is not a subscription and has no place in the order, so it stays pinned last.
-        const int ungroupedIndex = context_.subscriptionTabBar->addTab(QObject::tr("Ungrouped"));
+        const int ungroupedIndex = context_.subscriptionTabBar->addTab(
+            QObject::tr("Ungrouped (%1)").arg(ungroupedCount));
         context_.subscriptionTabBar->setTabData(ungroupedIndex, QStringLiteral("ungrouped"));
 
         int restoreIndex = -1;
@@ -133,6 +150,7 @@ void SubscriptionViewController::rebuildSubscriptionTabs(const QString& previous
         }
         rebuildingTabs_ = false;
     }
+    applyTabIndicators();
 }
 
 namespace {
@@ -261,6 +279,7 @@ void SubscriptionViewController::rebuildLocationTabs(const QString& previousTabK
         }
         rebuildingTabs_ = false;
     }
+    applyTabIndicators();
 }
 
 void SubscriptionViewController::applyLocationFilter()
@@ -324,6 +343,62 @@ void SubscriptionViewController::applyTabToolTips(
                 nowMs,
                 networkError));
     }
+}
+
+void SubscriptionViewController::setActiveServerId(const QString& indexId)
+{
+    activeServerId_ = indexId.trimmed();
+    applyTabIndicators();
+}
+
+void SubscriptionViewController::setFailedSubscriptionIds(const QSet<QString>& subscriptionIds)
+{
+    failedSubscriptionIds_ = subscriptionIds;
+    applyTabIndicators();
+}
+
+void SubscriptionViewController::applyTabIndicators()
+{
+    auto* locationBar = qobject_cast<LocationTabBar*>(context_.subscriptionTabBar);
+    if (locationBar == nullptr) {
+        return;
+    }
+
+    // The effective node's tab: its subscription in subscription mode, its
+    // resolved location item in location mode. An unknown or deleted node
+    // simply leaves every tab unmarked.
+    int activeTabIndex = -1;
+    if (!activeServerId_.isEmpty()) {
+        for (const VmessItem& server : servers_) {
+            if (server.indexId.trimmed() != activeServerId_) {
+                continue;
+            }
+            const QString activeTabKey = groupByLocation_
+                ? SubscriptionViewSupport::tabKeyFromLocationId(
+                      LocationCatalog::resolvedLocationId(server))
+                : (server.subId.trimmed().isEmpty()
+                       ? QStringLiteral("ungrouped")
+                       : SubscriptionViewSupport::tabKeyFromSelectionId(server.subId.trimmed()));
+            for (int index = 0; index < context_.subscriptionTabBar->count(); ++index) {
+                if (context_.subscriptionTabBar->tabData(index).toString() == activeTabKey) {
+                    activeTabIndex = index;
+                    break;
+                }
+            }
+            break;
+        }
+    }
+    locationBar->setActiveTabIndex(activeTabIndex);
+
+    QSet<int> failedTabIndexes;
+    if (!groupByLocation_) {
+        for (int index = 0; index < context_.subscriptionTabBar->count(); ++index) {
+            if (failedSubscriptionIds_.contains(subscriptionIdAtTab(index))) {
+                failedTabIndexes.insert(index);
+            }
+        }
+    }
+    locationBar->setFailedTabIndexes(failedTabIndexes);
 }
 
 void SubscriptionViewController::applyFilter(const QString& filterText)

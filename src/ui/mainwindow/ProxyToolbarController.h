@@ -14,6 +14,9 @@ public:
     struct Snapshot {
         ProxyUiState uiState = ProxyUiState::Idle;
         bool tunEnabled = false;
+        // The startup checklist ended in failure: START becomes RETRY even
+        // though the session state itself is back to Idle.
+        bool startupFailed = false;
         QList<CoreType> existingCoreTypes;
         QList<CoreTypeItem> coreTypeItems;
     };

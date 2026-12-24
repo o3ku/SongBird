@@ -10,6 +10,10 @@ namespace GitHubReleaseParsing {
 struct ReleaseAsset {
     QString name;
     QUrl downloadUrl;
+    // Bare lowercase SHA-256 hex from the asset's `digest` field, or empty
+    // when the release publishes none. See DownloadIntegrity.
+    QString sha256Digest;
+    qint64 sizeBytes = 0;
 };
 
 struct Release {

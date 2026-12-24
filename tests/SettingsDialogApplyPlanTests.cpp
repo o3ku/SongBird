@@ -17,6 +17,8 @@ private slots:
     void treatsALoneSpeedTestUrlEditAsAChange();
     void ignoresWhitespaceOnlySpeedTestUrlEdits();
     void treatsALoneProxyServerDnsEditAsAChange();
+    void treatsALoneShowRealtimeTrafficToggleAsARuntimeChange();
+    void treatsALoneTerminalProxyToggleAsDirtyWithoutRuntimeChange();
     void treatsAnUnsetLocalPortAsTheDefaultItStandsFor();
     void treatsARealLocalPortEditAsAProxyAndRuntimeChange();
     void treatsAnOutOfRangeLocalPortAsUnset();
@@ -247,6 +249,44 @@ void SettingsDialogApplyPlanTests::treatsALoneProxyServerDnsEditAsAChange()
     // (the value is baked into the generated sing-box DNS config).
     QVERIFY(plan.dirty);
     QVERIFY(plan.runtimeSettingsChanged);
+}
+
+void SettingsDialogApplyPlanTests::treatsALoneShowRealtimeTrafficToggleAsARuntimeChange()
+{
+    // The control API section only exists in the generated core config
+    // while this is on, so a lone toggle must persist (dirty) and must
+    // restart a running core (runtimeSettingsChanged) in both directions:
+    // turning it off has to close the loopback listener again.
+    for (const bool previousValue : {false, true}) {
+        Config previous;
+        previous.ui().showRealtimeTraffic = previousValue;
+
+        Config updated = previous;
+        updated.ui().showRealtimeTraffic = !previousValue;
+
+        const SettingsDialogApplyPlan plan =
+            evaluateSettingsDialogApplyPlan(previous, updated, true, true, true);
+
+        QVERIFY(plan.dirty);
+        QVERIFY(plan.runtimeSettingsChanged);
+    }
+}
+
+void SettingsDialogApplyPlanTests::treatsALoneTerminalProxyToggleAsDirtyWithoutRuntimeChange()
+{
+    // The terminal variables are applied and restored by the app layer,
+    // not baked into the core config, so a lone toggle persists without
+    // restarting a running core.
+    Config previous;
+
+    Config updated = previous;
+    updated.ui().terminalProxyEnabled = true;
+
+    const SettingsDialogApplyPlan plan =
+        evaluateSettingsDialogApplyPlan(previous, updated, true, true, true);
+
+    QVERIFY(plan.dirty);
+    QVERIFY(!plan.runtimeSettingsChanged);
 }
 
 QTEST_MAIN(SettingsDialogApplyPlanTests)

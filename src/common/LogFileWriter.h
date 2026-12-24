@@ -68,11 +68,11 @@ public:
     LogFileWriter(
         QString directory,
         QString filePrefix,
-        int keepFiles = 3,
+        int keepFiles = 7,
         qint64 maxFileBytes = 4 * 1024 * 1024,
         Clock clock = {});
 
-    // `<QStandardPaths::AppDataLocation>/logs` -- beside `shutdown-hang.log`'s
+    // `<AppPaths::localDataDirectory()>/logs` -- beside `shutdown-hang.log`'s
     // directory, not in it, so retention's listing only ever sees log files. Empty
     // when the platform cannot name an application data directory, which leaves
     // the writer disabled rather than writing somewhere arbitrary.

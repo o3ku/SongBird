@@ -1,5 +1,10 @@
 #include <QtTest>
 
+#include <QDir>
+#include <QFileInfo>
+#include <QTemporaryDir>
+
+#include "common/DownloadIntegrity.h"
 #include "services/AppUpdateService.h"
 
 namespace {
@@ -34,6 +39,9 @@ private slots:
     void checkFindsStableReleaseNewerThanTheInstalledPrerelease();
     void checkFindsNextPrereleaseForTheInstalledPrerelease();
     void assetSelectionFollowsTheTargetPlatform();
+    void checkCarriesAssetDigestAndSize();
+    void downloadRejectsPackageThatFailsDigestVerification();
+    void downloadAcceptsPackageThatMatchesDigest();
 };
 
 void AppUpdateServiceTests::checkFindsNewerStableRelease()
@@ -203,6 +211,77 @@ void AppUpdateServiceTests::assetSelectionFollowsTheTargetPlatform()
     QVERIFY(noAssetResult.updateAvailable);
     QVERIFY(noAssetResult.assetName.isEmpty());
     QVERIFY(!noAssetResult.assetDownloadUrl.isValid());
+}
+
+void AppUpdateServiceTests::checkCarriesAssetDigestAndSize()
+{
+    const QString hex = QStringLiteral(
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    const QByteArray payload = QStringLiteral(
+        "[{\"tag_name\":\"v2.5.0\",\"draft\":false,\"prerelease\":false,\"assets\":["
+        "{\"name\":\"songbird.exe\","
+        "\"browser_download_url\":\"https://github.com/o3ku/SongBird/releases/download/v2.5.0/songbird.exe\","
+        "\"digest\":\"sha256:%1\",\"size\":4242}]}]").arg(hex).toUtf8();
+    AppUpdateService service([&payload](const QUrl&, QByteArray* content) {
+        *content = payload;
+        return OperationResult::ok();
+    });
+
+    AppUpdateCheckResult result;
+    QVERIFY(service.checkForUpdate(QStringLiteral("2.4.5"), false, windowsPlatform(), &result).success);
+    QCOMPARE(result.assetSha256Digest, hex);
+    QCOMPARE(result.assetSizeBytes, qint64(4242));
+    QVERIFY(!result.metadataFromMirror);
+}
+
+void AppUpdateServiceTests::downloadRejectsPackageThatFailsDigestVerification()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    int attempts = 0;
+    AppUpdateService service([&attempts](const QUrl&, QByteArray* content) {
+        ++attempts;
+        *content = QByteArrayLiteral("tampered package");
+        return OperationResult::ok();
+    });
+
+    const QByteArray genuine = QByteArrayLiteral("genuine package");
+    QString savedPath;
+    const OperationResult op = service.downloadUpdate(
+        QUrl(QStringLiteral("https://github.com/o3ku/SongBird/releases/download/v2.5.0/songbird.exe")),
+        QStringLiteral("songbird.exe"),
+        directory.path(),
+        &savedPath,
+        DownloadIntegrity::sha256Hex(genuine),
+        genuine.size());
+
+    QVERIFY(!op.success);
+    QVERIFY(op.message.contains(QStringLiteral("SHA-256")));
+    QVERIFY(attempts > 1);
+    QVERIFY(!QFileInfo::exists(QDir(directory.path()).filePath(QStringLiteral("songbird.exe"))));
+}
+
+void AppUpdateServiceTests::downloadAcceptsPackageThatMatchesDigest()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QByteArray genuine = QByteArrayLiteral("genuine package");
+    AppUpdateService service([&genuine](const QUrl&, QByteArray* content) {
+        *content = genuine;
+        return OperationResult::ok();
+    });
+
+    QString savedPath;
+    const OperationResult op = service.downloadUpdate(
+        QUrl(QStringLiteral("https://github.com/o3ku/SongBird/releases/download/v2.5.0/songbird.exe")),
+        QStringLiteral("songbird.exe"),
+        directory.path(),
+        &savedPath,
+        DownloadIntegrity::sha256Hex(genuine),
+        genuine.size());
+
+    QVERIFY2(op.success, qPrintable(op.message));
+    QVERIFY(QFileInfo::exists(savedPath));
 }
 
 QTEST_MAIN(AppUpdateServiceTests)

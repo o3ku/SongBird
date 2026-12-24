@@ -45,6 +45,7 @@
 
 #include "appcore/LocationCatalog.h"
 #include <QDesktopServices>
+#include <QFile>
 #include <QFileInfo>
 #include <QDir>
 #include <QGuiApplication>
@@ -79,7 +80,15 @@
 #include "domain/models/Config.h"
 #include "domain/models/RoutingProfiles.h"
 #include "platform/IAutoRunService.h"
+#include "common/DataSizeFormatter.h"
+#include "common/GeneratedRuntimeConfigCleanup.h"
+#include "common/LocalInboundPorts.h"
+#include "common/LoopbackControlEndpoint.h"
+#include "runtime/GroupPlan.h"
+#include "services/CoreControlApiClient.h"
 #include "platform/ISystemProxyService.h"
+#include "platform/ITerminalProxyService.h"
+#include "platform/TerminalProxyPolicy.h"
 #include "platform/IThemePreferenceService.h"
 #if defined(Q_OS_WIN)
 #include "platform/windows/WindowsThemePreferenceService.h"
@@ -176,7 +185,9 @@ ProxySession::StartRequest makeProxySessionStartRequest(
     const QList<CoreType>& existingCoreTypes,
     bool skipTunCleanup,
     bool showOverlay,
-    bool warnOnFailure)
+    bool warnOnFailure,
+    const std::optional<GroupPlan>& groupPlan = std::nullopt,
+    const std::optional<LoopbackControlEndpoint::Endpoint>& controlEndpoint = std::nullopt)
 {
     ProxySession::StartRequest request;
     request.config = config;
@@ -184,6 +195,8 @@ ProxySession::StartRequest makeProxySessionStartRequest(
     request.skipTunCleanup = skipTunCleanup;
     request.showOverlay = showOverlay;
     request.warnOnFailure = warnOnFailure;
+    request.groupPlan = groupPlan;
+    request.controlEndpoint = controlEndpoint;
     return request;
 }
 
@@ -217,6 +230,7 @@ AppBootstrap::~AppBootstrap()
     if (objects_->proxySession != nullptr && (objects_->proxySession->isCoreRunning() || objects_->proxySession->isTransitioning())) {
         objects_->proxySession->stop(true);
     }
+    flushCoreLogSummaries();
 }
 
 bool AppBootstrap::run()
@@ -279,6 +293,20 @@ void AppBootstrap::logStartupBanner()
         logFilePath);
     for (const QString& line : lines) {
         appendResult(OperationResult::ok(line));
+    }
+
+    // A configuration file outside the executable directory (working
+    // directory songbird.json or --config) is legitimate, but it is also
+    // how "my settings disappeared" happens when a shortcut's start-in
+    // directory changes. Say so where the path is already printed.
+    if (QFileInfo(configPath_).dir().absolutePath().compare(
+            AppPaths::applicationDirectory(), Qt::CaseInsensitive) != 0) {
+        appendResult(
+            OperationResult::ok(QCoreApplication::translate(
+                "AppBootstrap",
+                "Using a configuration file outside the application directory: %1")
+                .arg(QDir::toNativeSeparators(configPath_))),
+            LogSeverity::Warning);
     }
 
     // Said out loud rather than left silent. From inside the panel a log file that
@@ -588,6 +616,11 @@ bool AppBootstrap::reloadConfig()
         return false;
     }
 
+    const QString loadWarning = objects_->repository->lastLoadWarning().trimmed();
+    if (!loadWarning.isEmpty()) {
+        appendResult(OperationResult::ok(loadWarning), LogSeverity::Warning);
+    }
+
     config_ = loadedConfig;
     syncWindow();
     if (!uiStateRestored_ && objects_->mainWindow != nullptr) {
@@ -598,6 +631,8 @@ bool AppBootstrap::reloadConfig()
     appendResult(OperationResult::ok(
         QCoreApplication::translate("AppBootstrap", "Configuration reloaded from disk.")));
     appendStartupResourceCheckResults();
+    cleanupTerminalProxyLeftover();
+    applyTerminalProxyPreference();
     if (uiReady_ && isCoreRunning()) {
         restartCoreIfRunning(
             QCoreApplication::translate("AppBootstrap", "Reloading core after reloading configuration."),
@@ -701,6 +736,77 @@ void AppBootstrap::appendStartupResourceCheckResults()
     for (const QString& line : lines) {
         appendResult(OperationResult::ok(line));
     }
+
+    warnIfLanWithoutPassword();
+
+    // Probe writability once: config/state/backups follow the config
+    // directory, core downloads/geo data/updates follow the executable
+    // directory. Generated configs and runtime state live under
+    // AppData Local, so an unwritable executable directory no longer
+    // blocks proxying itself. In a read-only install (e.g. Program
+    // Files) every save fails later with errors that never name the
+    // cause, so say it up front. No automatic migration: where data
+    // lives is the user's choice.
+    if (!directoryWritableChecked_) {
+        directoryWritableChecked_ = true;
+        const auto directoryWritable = [](const QString& directory) {
+            if (directory.trimmed().isEmpty()) {
+                return true;
+            }
+            const QString probePath = QDir(directory).filePath(
+                QStringLiteral(".songbird-write-probe"));
+            QFile probe(probePath);
+            if (!probe.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                return false;
+            }
+            probe.close();
+            QFile::remove(probePath);
+            return true;
+        };
+        const QString configDirectory = QFileInfo(configPath_).dir().absolutePath();
+        if (!directoryWritable(configDirectory)) {
+            appendResult(OperationResult::ok(QCoreApplication::translate(
+                "AppBootstrap",
+                "The configuration directory is not writable: %1. Settings, "
+                "subscription updates and backups cannot be saved. Move "
+                "SongBird to a writable folder or run it with sufficient "
+                "permissions.").arg(QDir::toNativeSeparators(configDirectory))),
+                LogSeverity::Warning);
+        }
+        const QString applicationDirectory = AppPaths::applicationDirectory();
+        if (applicationDirectory.compare(configDirectory, Qt::CaseInsensitive) != 0
+            && !directoryWritable(applicationDirectory)) {
+            appendResult(OperationResult::ok(QCoreApplication::translate(
+                "AppBootstrap",
+                "The application directory is not writable: %1. Core "
+                "downloads, geo data and updates cannot be written "
+                "there.").arg(QDir::toNativeSeparators(applicationDirectory))),
+                LogSeverity::Warning);
+        }
+    }
+}
+
+void AppBootstrap::warnIfLanWithoutPassword()
+{
+    // LAN listeners without inbound credentials are an open proxy for the
+    // whole local network. Warn once per enablement; never block, the user
+    // may be on a trusted network and accept it. The flag resets when the
+    // condition clears, so re-enabling LAN (or clearing the credentials
+    // again) while running warns again.
+    const bool lanWithoutPassword = config_.allowLanConnection
+        && (config_.inboundUser.trimmed().isEmpty()
+            || config_.inboundPassword.trimmed().isEmpty());
+    if (lanWithoutPassword && !lanProxyWarningShown_) {
+        lanProxyWarningShown_ = true;
+        appendResult(OperationResult::ok(QCoreApplication::translate(
+            "AppBootstrap",
+            "LAN connections are allowed but no inbound user/password is set: "
+            "anyone on the local network can use this proxy. Set an inbound "
+            "user and password in settings to require authentication.")),
+            LogSeverity::Warning);
+    } else if (!lanWithoutPassword) {
+        lanProxyWarningShown_ = false;
+    }
 }
 
 void AppBootstrap::appendResult(const OperationResult& result)
@@ -762,12 +868,15 @@ void AppBootstrap::startManagedProxyCoreInternal(
         return;
     }
 
+    const std::optional<GroupPlan> groupPlan = prepareGroupPlan();
     objects_->proxySession->start(makeProxySessionStartRequest(
         config_,
         existingCoreTypes_,
         skipTunCleanup,
         showStartupOverlay,
-        setCurrentActivationPending_));
+        setCurrentActivationPending_,
+        groupPlan,
+        prepareControlEndpoint(groupPlan.has_value())));
 }
 
 void AppBootstrap::stopCore(bool immediate)
@@ -848,13 +957,16 @@ void AppBootstrap::restartCoreIfRunning(const QString& reason, bool showStartupO
     if (!reason.isEmpty()) {
         appendResult(OperationResult::ok(reason));
     }
+    const std::optional<GroupPlan> groupPlan = prepareGroupPlan();
     objects_->proxySession->restartIfRunning(
         makeProxySessionStartRequest(
             config_,
             existingCoreTypes_,
             false,
             showStartupOverlay,
-            setCurrentActivationPending_));
+            setCurrentActivationPending_,
+            groupPlan,
+            prepareControlEndpoint(groupPlan.has_value())));
 }
 
 bool AppBootstrap::saveSystemProxyMode(SystemProxyMode mode)
@@ -886,10 +998,310 @@ void AppBootstrap::clearProxyStateAfterCoreStopped()
     }
 }
 
+Config AppBootstrap::currentUiSnapshot() const
+{
+    Config snapshot = config_;
+    // Before the saved UI state has been restored into the window, the
+    // widgets still hold their defaults and capturing them would read
+    // "subscription view, no location" over the persisted choice (an
+    // autostart before restore must follow the saved mode). After
+    // restore, the window is the current truth and config_ is the stale
+    // checkpoint copy.
+    if (objects_->mainWindow != nullptr && uiStateRestored_) {
+        objects_->mainWindow->captureUiState(snapshot);
+    }
+    return snapshot;
+}
+
+QString AppBootstrap::currentSelectedLocationId() const
+{
+    return currentUiSnapshot().ui().mainSelectedLocationId;
+}
+
+bool AppBootstrap::groupModeEnabled(const Config& uiSnapshot) const
+{
+    // mainGroupByLocation and the selected location come from the
+    // snapshot of what is on screen; autoSwitchInGroup is persisted the
+    // moment its menu item toggles, so the snapshot's copy (taken from
+    // config_) is already current.
+    return uiSnapshot.ui().mainGroupByLocation && uiSnapshot.ui().autoSwitchInGroup;
+}
+
+std::optional<GroupPlan> AppBootstrap::prepareGroupPlan()
+{
+    groupPlanActive_ = false;
+    pendingGroupNodeCount_ = 0;
+    controlApiGroupName_.clear();
+    const Config uiSnapshot = currentUiSnapshot();
+    if (!groupModeEnabled(uiSnapshot)) {
+        return std::nullopt;
+    }
+    const VmessItem* current = findServerById(config_.currentIndexId);
+    if (current == nullptr || current->configType == ConfigType::Custom) {
+        // No current node to guarantee in the subset, or a Custom config
+        // that would ignore the plan entirely: fixed-node mode.
+        return std::nullopt;
+    }
+    const QString selectedLocationId = uiSnapshot.ui().mainSelectedLocationId.trimmed();
+    const QString locationId = !selectedLocationId.isEmpty()
+        ? selectedLocationId
+        : LocationCatalog::resolvedLocationId(*current);
+    if (locationId.isEmpty()) {
+        return std::nullopt;
+    }
+    QList<VmessItem> groupNodes;
+    bool currentInGroup = false;
+    for (const VmessItem& server : config_.collection().servers) {
+        if (LocationCatalog::resolvedLocationId(server) == locationId) {
+            groupNodes.append(server);
+            currentInGroup = currentInGroup
+                || server.indexId.trimmed() == current->indexId.trimmed();
+        }
+    }
+    if (!currentInGroup) {
+        // Browsing another location's tab: the subset still has to
+        // contain the current node (buildGroupPlan guarantees it a slot),
+        // so it joins the candidate list explicitly.
+        groupNodes.append(*current);
+    }
+    GroupPlan plan = buildGroupPlan(
+        groupNodes, config_.defaults().speedPingTestUrl, {}, current->indexId);
+    if (!plan.isValid()) {
+        return std::nullopt;
+    }
+    // Prepared, not active: groupPlanActive_ is set from the rendered
+    // outcome once the session writes the config, and the log line waits
+    // for activation to confirm the group really rendered.
+    controlApiGroupName_ = plan.resolvedGroupName();
+    pendingGroupNodeCount_ = plan.nodes.size();
+    return plan;
+}
+
+void AppBootstrap::syncGroupPlanActiveFromSession()
+{
+    groupPlanActive_ = groupPlanActuallyActive();
+    if (groupPlanActive_ && pendingGroupNodeCount_ > 0) {
+        appendResult(OperationResult::ok(QCoreApplication::translate(
+            "AppBootstrap", "Location group mode: core selects among %1 nodes.")
+            .arg(pendingGroupNodeCount_)));
+        pendingGroupNodeCount_ = 0;
+    }
+}
+
+bool AppBootstrap::groupPlanActuallyActive() const
+{
+    return objects_->proxySession != nullptr
+        && objects_->proxySession->groupPlanRendered();
+}
+
+std::optional<LoopbackControlEndpoint::Endpoint> AppBootstrap::prepareControlEndpoint(bool groupPrepared)
+{
+    if (!groupPrepared && !config_.ui().showRealtimeTraffic) {
+        return std::nullopt;
+    }
+    // Xray has no Clash-compatible control API and a Custom config is
+    // copied verbatim: neither can embed an endpoint, so none is
+    // generated for them. (The writer strips it again as a second line
+    // of defence, and polling keys off the rendered outcome.)
+    const std::optional<VmessItem> activeServer = resolveActiveServerSnapshot();
+    if (activeServer.has_value()
+        && (activeServer->configType == ConfigType::Custom
+            || resolveLaunchCoreType(*activeServer) == CoreType::Xray)) {
+        return std::nullopt;
+    }
+    LoopbackControlEndpoint::Endpoint endpoint = LoopbackControlEndpoint::generate(
+        {LocalInboundPorts::httpPort(config_), effectiveLocalPort(config_.localPort),
+         LocalInboundPorts::locationProbePort(config_)});
+    if (!endpoint.isValid()) {
+        return std::nullopt;
+    }
+    return endpoint;
+}
+
+QString AppBootstrap::groupModeStatusText() const
+{
+    // The session's rendered outcome, not the prepared plan: a fallback
+    // to the fixed node shows no group status at all.
+    if (!groupPlanActuallyActive()) {
+        return {};
+    }
+    if (coreSelectedNodeId_.isEmpty()) {
+        return QCoreApplication::translate("AppBootstrap", "Group: %1").arg(controlApiGroupName_);
+    }
+    const VmessItem* node = findServerById(coreSelectedNodeId_);
+    const QString name = node != nullptr && !node->remarks.trimmed().isEmpty()
+        ? node->remarks.trimmed() : coreSelectedNodeId_;
+    return QCoreApplication::translate("AppBootstrap", "Group node: %1").arg(name);
+}
+
+void AppBootstrap::startControlApiPolling()
+{
+    syncGroupPlanActiveFromSession();
+    if (objects_->coreControlApiClient == nullptr
+        || objects_->proxySession == nullptr) {
+        return;
+    }
+    // Only poll an endpoint the written config actually embedded, at the
+    // address the session currently holds (a crash restart regenerates
+    // it). A group that fell back to the fixed node is not polled: the
+    // group name goes in only when the group really rendered, so fixed
+    // mode with realtime traffic polls traffic alone.
+    const std::optional<LoopbackControlEndpoint::Endpoint> rendered =
+        objects_->proxySession->renderedControlEndpoint();
+    if (!rendered.has_value()) {
+        stopControlApiPolling();
+        return;
+    }
+    CoreControlApiClient::Endpoint endpoint;
+    endpoint.baseUrl = rendered->baseUrl();
+    endpoint.secret = rendered->secret;
+    endpoint.proxyGroup = groupPlanActive_ ? controlApiGroupName_ : QString();
+    endpoint.pollIntervalMs = 1000;
+    objects_->coreControlApiClient->start(endpoint);
+}
+
+void AppBootstrap::stopControlApiPolling()
+{
+    if (objects_->coreControlApiClient != nullptr) {
+        objects_->coreControlApiClient->stop();
+    }
+    coreSelectedNodeId_.clear();
+    if (objects_->mainWindow != nullptr) {
+        objects_->mainWindow->setRealtimeTrafficText(QString());
+        objects_->mainWindow->setCoreSelectedNodeText(QString());
+    }
+}
+
 void AppBootstrap::cleanupRuntimeForExit(bool windowsShutdown)
 {
+    stopControlApiPolling();
+    restoreTerminalProxy();
     if (objects_->systemProxyCoordinator != nullptr) {
         objects_->systemProxyCoordinator->cleanupRuntimeForExit(windowsShutdown);
+    }
+    // Generated configs carry node credentials (a whole group in group
+    // mode); they are regenerated on every start, so remove them on exit
+    // (and on stop, via the stopped/failed handlers).
+    removeGeneratedRuntimeConfigs();
+}
+
+void AppBootstrap::removeGeneratedRuntimeConfigs()
+{
+    // A custom server's source file is user data even when it sits at a
+    // generated-looking path; preserve every custom source so cleanup
+    // only removes scratch this app generated.
+    QStringList preservedPaths;
+    for (const VmessItem& item : config_.collection().servers) {
+        if (item.configType == ConfigType::Custom) {
+            preservedPaths.append(resolveCustomConfigPath(item.address));
+        }
+    }
+    GeneratedRuntimeConfigCleanup::removeGeneratedConfigs(preservedPaths);
+}
+
+void AppBootstrap::applyTerminalProxyPreference()
+{
+    if (objects_->terminalProxyService == nullptr) {
+        return;
+    }
+    if (!config_.ui().terminalProxyEnabled) {
+        restoreTerminalProxy();
+        return;
+    }
+    if (objects_->proxySession == nullptr || !objects_->proxySession->isActive()) {
+        return;
+    }
+    if (!config_.terminalProxySnapshot().valid) {
+        config_.terminalProxySnapshot() = objects_->terminalProxyService->capture();
+        if (config_.terminalProxySnapshot().valid && objects_->serverService != nullptr) {
+            // Persisted immediately: a killed process must still be able to
+            // put the user's own variables back on the next launch.
+            objects_->serverService->save(config_);
+        }
+    }
+    const int httpPort = LocalInboundPorts::httpPort(config_);
+    const QString noProxy = config_.terminalProxySnapshot().noProxy.has_value()
+        ? QString() : TerminalProxyPolicy::defaultNoProxy();
+    if (objects_->terminalProxyService->enable(
+            TerminalProxyPolicy::proxyUrl(httpPort), noProxy)) {
+        terminalProxyApplied_ = true;
+        appendResult(OperationResult::ok(QCoreApplication::translate(
+            "AppBootstrap",
+            "Terminal proxy environment variables set for newly opened terminals.")));
+    } else {
+        appendResult(OperationResult::fail(QCoreApplication::translate(
+            "AppBootstrap", "Failed to set terminal proxy environment variables.")),
+            LogSeverity::Warning);
+    }
+}
+
+bool AppBootstrap::restoreTerminalProxy()
+{
+    if (objects_->terminalProxyService == nullptr || !terminalProxyApplied_) {
+        return true;
+    }
+    bool cleared = false;
+    if (TerminalProxyPolicy::shouldRestoreOnShutdown(
+            config_.terminalProxySnapshot())) {
+        cleared = objects_->terminalProxyService->restore(config_.terminalProxySnapshot());
+    } else {
+        // No snapshot to put back, or the snapshot itself is our own value:
+        // removing our variables is the whole undo.
+        cleared = objects_->terminalProxyService->disable();
+    }
+    if (!cleared) {
+        // Keep the snapshot (and the applied flag) so a later stop, exit or
+        // next launch can retry putting the user's own variables back.
+        // Clearing it here, or falling back to disable() after a failed
+        // restore, would delete the user's values with no record left to
+        // restore from. Persist as-is: the snapshot may only exist in
+        // memory if its capture-time save failed.
+        if (objects_->serverService != nullptr) {
+            objects_->serverService->save(config_);
+        }
+        appendResult(OperationResult::fail(QCoreApplication::translate(
+            "AppBootstrap",
+            "Failed to restore terminal proxy environment variables; "
+            "will retry on next start.")),
+            LogSeverity::Warning);
+        return false;
+    }
+    terminalProxyApplied_ = false;
+    config_.terminalProxySnapshot() = TerminalProxySnapshot{};
+    if (objects_->serverService != nullptr) {
+        objects_->serverService->save(config_);
+    }
+    return true;
+}
+
+void AppBootstrap::cleanupTerminalProxyLeftover()
+{
+    if (terminalProxyLeftoverChecked_ || objects_->terminalProxyService == nullptr) {
+        return;
+    }
+    terminalProxyLeftoverChecked_ = true;
+    // Recognise our value at any port, not just the configured one: the
+    // port may have been changed since the session that left it behind.
+    const TerminalProxySnapshot current = objects_->terminalProxyService->capture();
+    const bool leftover = current.valid
+        && ((current.httpProxy.has_value()
+                && TerminalProxyPolicy::isOurValue(*current.httpProxy))
+            || (current.httpsProxy.has_value()
+                && TerminalProxyPolicy::isOurValue(*current.httpsProxy))
+            || (current.allProxy.has_value()
+                && TerminalProxyPolicy::isOurValue(*current.allProxy)));
+    if (!leftover) {
+        return;
+    }
+    // A previous session died while proxying. Restore the persisted
+    // snapshot when there is one; otherwise just remove our values so new
+    // terminals are not pointed at a dead port. A failed restore keeps
+    // the snapshot and reports itself; only claim removal on success.
+    terminalProxyApplied_ = true;
+    if (restoreTerminalProxy()) {
+        appendResult(OperationResult::ok(QCoreApplication::translate(
+            "AppBootstrap", "Removed terminal proxy variables left by a previous session.")),
+            LogSeverity::Warning);
     }
 }
 
@@ -1057,9 +1469,23 @@ void AppBootstrap::openSettingsDialog(int initialTab)
 
 void AppBootstrap::applySettingsDialogResult(const Config& updatedConfig)
 {
-    if (objects_->settingsApplyCoordinator != nullptr) {
-        objects_->settingsApplyCoordinator->apply(updatedConfig);
+    if (objects_->settingsApplyCoordinator == nullptr) {
+        return;
     }
+    const bool terminalProxyWasEnabled = config_.ui().terminalProxyEnabled;
+    objects_->settingsApplyCoordinator->apply(updatedConfig);
+    // A terminal-proxy toggle takes effect now, not at the next
+    // activation: enabling while a session is active sets the variables,
+    // disabling restores the user's values immediately. Comparing the
+    // post-save config also covers a failed save, which reverts config_
+    // and so reports no change. A simultaneous core restart re-applies
+    // on activation with the new port.
+    if (config_.ui().terminalProxyEnabled != terminalProxyWasEnabled) {
+        applyTerminalProxyPreference();
+    }
+    // Same for the LAN warning: enabling LAN (or clearing the inbound
+    // credentials) in settings warns at save time.
+    warnIfLanWithoutPassword();
 }
 
 void AppBootstrap::openAboutDialog()

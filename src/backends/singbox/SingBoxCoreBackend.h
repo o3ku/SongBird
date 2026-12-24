@@ -16,6 +16,15 @@ public:
     QString extractVersionFromOutput(const QString& output) const override;
     OperationResult validateServer(const VmessItem& server) const override;
     QJsonObject buildClientRoot(const Config& config, const VmessItem& server) const override;
+    QJsonObject buildClientRoot(
+        const Config& config,
+        const VmessItem& server,
+        const std::optional<GroupPlan>& groupPlan) const override;
+    QJsonObject buildClientRoot(
+        const Config& config,
+        const VmessItem& server,
+        const std::optional<GroupPlan>& groupPlan,
+        const std::optional<LoopbackControlEndpoint::Endpoint>& controlEndpoint) const override;
     QJsonObject buildAuxiliaryTunClientRoot(const Config& config, AuxiliaryTunRouting routing) const override;
     QUrl releasesApiUrl() const override;
     CoreUpdateAssetPolicy updateAssetPolicy(CoreAssetPlatform platform) const override;
@@ -26,5 +35,9 @@ private:
     static QJsonObject buildLog(const Config& config, bool writeLogFile);
     static QJsonObject buildExperimental(const Config& config);
     static QJsonArray buildInbounds(const Config& config);
-    static QJsonArray buildOutbounds(const Config& config, const VmessItem& server);
+    QJsonArray buildOutbounds(
+        const Config& config,
+        const VmessItem& server,
+        const std::optional<GroupPlan>& groupPlan) const;
+    static void rewriteProxyReferences(QJsonObject& root, const QString& groupName);
 };

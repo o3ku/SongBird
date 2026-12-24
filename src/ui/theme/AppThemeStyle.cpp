@@ -6,6 +6,8 @@
 #include <QIODevice>
 #include <QPalette>
 
+#include "ui/theme/AppTheme.h"
+
 namespace {
 
 using namespace AppThemeInternal;
@@ -15,6 +17,24 @@ void replaceToken(QString& styleSheet, const char* tokenName, const char* value)
     styleSheet.replace(
         QStringLiteral("@%1@").arg(QString::fromLatin1(tokenName)),
         QString::fromLatin1(value));
+}
+
+// Font sizes in the sheet are design sizes at the 9pt anchor; scale them by
+// the same system-font ratio applyCompactFont() uses so a larger OS text
+// size grows the whole sheet proportionally instead of the hard-coded 9pt
+// pinning it. The server-table and status-bar rules keep their literal
+// sizes for now and are not tokenised here.
+void applyFontSizeTokens(QString& styleSheet)
+{
+    const qreal scale = AppTheme::compactFontPointSizeF() / 9.0;
+    const auto scaled = [scale](qreal designSize) {
+        return QString::number(designSize * scale, 'f', 2);
+    };
+    styleSheet.replace(QStringLiteral("@fontSize@"), scaled(9.0));
+    styleSheet.replace(QStringLiteral("@fontSizeSmall@"), scaled(8.0));
+    styleSheet.replace(QStringLiteral("@fontSizeLarge@"), scaled(10.0));
+    styleSheet.replace(QStringLiteral("@fontSizeTitle@"), scaled(12.0));
+    styleSheet.replace(QStringLiteral("@fontSizeAboutTitle@"), scaled(22.0));
 }
 
 void applyThemeTokens(QString& styleSheet, const ThemePalette& palette)
@@ -114,6 +134,7 @@ QString loadThemeStyleSheet(QStringView themeName)
     if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
         QString styleSheet = QString::fromUtf8(file.readAll());
         applyThemeTokens(styleSheet, palette);
+        applyFontSizeTokens(styleSheet);
         return styleSheet;
     }
 

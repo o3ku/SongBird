@@ -43,6 +43,7 @@ public:
 
 private:
     void applySorting(int logicalIndex, Qt::SortOrder order);
+    void clearSorting();
     void toggleSorting(int logicalIndex);
     QStringList buildReorderedServerIds(const QList<int>& movedRows, int targetRow) const;
 

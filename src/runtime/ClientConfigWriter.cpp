@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
@@ -32,6 +33,57 @@ bool isValidJsonObjectText(const QString& value)
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(value.toUtf8(), &parseError);
     return parseError.error == QJsonParseError::NoError && document.isObject();
+}
+
+// Whether `root` really carries the plan's group, in whichever spelling
+// the selected backend uses: a sing-box urltest outbound, a mihomo
+// url-test proxy-group, or an xray balancer, each under the plan's group
+// name. A fixed-mode root contains none of these under that name (mihomo's
+// fixed group is a `select`, sing-box's fixed outbound is the node
+// itself), so this reads the rendered truth rather than the request.
+bool rootRendersGroup(const QJsonObject& root, const QString& groupName)
+{
+    for (const QJsonValue& value : root.value(QStringLiteral("outbounds")).toArray()) {
+        const QJsonObject outbound = value.toObject();
+        if (outbound.value(QStringLiteral("type")).toString() == QStringLiteral("urltest")
+            && outbound.value(QStringLiteral("tag")).toString() == groupName) {
+            return true;
+        }
+    }
+    for (const QJsonValue& value : root.value(QStringLiteral("proxy-groups")).toArray()) {
+        const QJsonObject group = value.toObject();
+        if (group.value(QStringLiteral("type")).toString() == QStringLiteral("url-test")
+            && group.value(QStringLiteral("name")).toString() == groupName) {
+            return true;
+        }
+    }
+    const QJsonArray balancers = root.value(QStringLiteral("routing")).toObject()
+                                     .value(QStringLiteral("balancers")).toArray();
+    for (const QJsonValue& value : balancers) {
+        if (value.toObject().value(QStringLiteral("tag")).toString() == groupName) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether `root` really embeds `endpoint`, in sing-box's clash_api or
+// mihomo's external-controller spelling, secret included. Matching both
+// halves keeps a root that merely mentions the port (or a stale secret)
+// from reading as a pollable endpoint.
+bool rootRendersControlEndpoint(
+    const QJsonObject& root,
+    const LoopbackControlEndpoint::Endpoint& endpoint)
+{
+    const QString address = QStringLiteral("127.0.0.1:%1").arg(endpoint.port);
+    const QJsonObject clashApi = root.value(QStringLiteral("experimental")).toObject()
+                                     .value(QStringLiteral("clash_api")).toObject();
+    if (clashApi.value(QStringLiteral("external_controller")).toString() == address
+        && clashApi.value(QStringLiteral("secret")).toString() == endpoint.secret) {
+        return true;
+    }
+    return root.value(QStringLiteral("external-controller")).toString() == address
+        && root.value(QStringLiteral("secret")).toString() == endpoint.secret;
 }
 
 } // namespace
@@ -80,17 +132,27 @@ QList<CoreType> ClientConfigWriter::effectiveExistingCoreTypes() const
 OperationResult ClientConfigWriter::writeClientConfig(
     const Config& config,
     const VmessItem& server,
-    const QString& filePath) const
+    const QString& filePath,
+    const std::optional<GroupPlan>& groupPlan,
+    const std::optional<LoopbackControlEndpoint::Endpoint>& controlEndpoint,
+    RenderOutcome* outcome) const
 {
-    return writeClientConfigs(config, server, filePath, nullptr);
+    return writeClientConfigs(
+        config, server, filePath, nullptr, groupPlan, controlEndpoint, outcome);
 }
 
 OperationResult ClientConfigWriter::writeClientConfigs(
     const Config& config,
     const VmessItem& server,
     const QString& filePath,
-    QStringList* auxiliaryPaths) const
+    QStringList* auxiliaryPaths,
+    const std::optional<GroupPlan>& groupPlan,
+    const std::optional<LoopbackControlEndpoint::Endpoint>& controlEndpoint,
+    RenderOutcome* outcome) const
 {
+    if (outcome != nullptr) {
+        *outcome = {};
+    }
     if (server.address.trimmed().isEmpty()) {
         return OperationResult::fail(QCoreApplication::translate("ClientConfigWriter", "Cannot generate config for an empty server address."));
     }
@@ -105,6 +167,9 @@ OperationResult ClientConfigWriter::writeClientConfigs(
     }
 
     if (server.configType == ConfigType::Custom) {
+        // Copied verbatim: neither the group plan nor the control
+        // endpoint is rendered, whatever the caller asked for. The
+        // outcome reset above already says so.
         return writeCustomConfig(server, filePath);
     }
 
@@ -113,7 +178,7 @@ OperationResult ClientConfigWriter::writeClientConfigs(
         return OperationResult::fail(QCoreApplication::translate("ClientConfigWriter", "Failed to create runtime config directory."));
     }
 
-    const GeneratedConfigSet generated = generateClientConfigs(config, server);
+    const GeneratedConfigSet generated = generateClientConfigs(config, server, groupPlan, controlEndpoint);
     if (!generated.result.success) {
         return generated.result;
     }
@@ -145,6 +210,9 @@ OperationResult ClientConfigWriter::writeClientConfigs(
         }
     }
 
+    if (outcome != nullptr) {
+        *outcome = generated.outcome;
+    }
     return primaryWriteResult;
 }
 
@@ -177,17 +245,26 @@ OperationResult ClientConfigWriter::writeCustomConfig(const VmessItem& server, c
 
 ClientConfigWriter::GeneratedConfigSet ClientConfigWriter::generateClientConfigs(
     const Config& config,
-    const VmessItem& server) const
+    const VmessItem& server,
+    const std::optional<GroupPlan>& groupPlan,
+    const std::optional<LoopbackControlEndpoint::Endpoint>& controlEndpoint) const
 {
     GeneratedConfigSet generated;
     generated.primary.fileName = QStringLiteral("config.generated.json");
-    generated.primary.root = buildRoot(config, server);
+    generated.primary.root = buildRoot(
+        config, server, groupPlan, controlEndpoint, &generated.outcome);
+    if (server.configType == ConfigType::Custom) {
+        // The write path copies the custom file verbatim and never runs
+        // this root, so nothing here counts as rendered for a Custom node.
+        generated.outcome = {};
+    }
     if (!generated.primary.root.isEmpty() && runtimeCoreType_ == CoreType::Xray
         && resolveSelectedCoreType(config, server, effectiveExistingCoreTypes()) == CoreType::Xray) {
         generated.result = XrayTlsCompatibility::adaptConfig(
             generated.primary.root, runtimeCoreVersion_, QDateTime::currentDateTimeUtc());
         if (!generated.result.success) {
             generated.primary.root = {};
+            generated.outcome = {};
             return generated;
         }
     }
@@ -277,11 +354,57 @@ OperationResult ClientConfigWriter::writeGeneratedConfig(const GeneratedConfig& 
     return OperationResult::ok(QCoreApplication::translate("ClientConfigWriter", "Runtime config generated: %1").arg(QDir::toNativeSeparators(filePath)));
 }
 
-QJsonObject ClientConfigWriter::buildRoot(const Config& config, const VmessItem& server) const
+QJsonObject ClientConfigWriter::buildRoot(
+    const Config& config,
+    const VmessItem& server,
+    const std::optional<GroupPlan>& groupPlan,
+    const std::optional<LoopbackControlEndpoint::Endpoint>& controlEndpoint,
+    RenderOutcome* outcome) const
 {
+    if (outcome != nullptr) {
+        *outcome = {};
+    }
     const CoreType effectiveCore = resolveSelectedCoreType(config, server, effectiveExistingCoreTypes());
     const ICoreBackend* backend = coreBackend(effectiveCore);
-    return backend != nullptr ? backend->buildClientRoot(config, server) : QJsonObject{};
+    if (backend == nullptr) {
+        return {};
+    }
+    // An invalid plan never reaches a backend: fixed mode is the one place
+    // that decides what "no group" renders as. The same holds for an
+    // invalid endpoint: it reads as "no control API", so the no-endpoint
+    // rendering below stays byte-for-byte what it was.
+    const std::optional<GroupPlan> effectiveGroupPlan =
+        groupPlan.has_value() && groupPlan->isValid() ? groupPlan : std::nullopt;
+    // Render without the endpoint first: whether the group survived the
+    // backend's own member filtering is only known from the rendered
+    // root, and that answer decides both the reported outcome and
+    // whether the endpoint is worth embedding at all.
+    QJsonObject root = effectiveGroupPlan.has_value()
+        ? backend->buildClientRoot(config, server, effectiveGroupPlan)
+        : backend->buildClientRoot(config, server);
+    const bool groupRendered = effectiveGroupPlan.has_value() && !root.isEmpty()
+        && rootRendersGroup(root, effectiveGroupPlan->resolvedGroupName());
+    if (outcome != nullptr) {
+        outcome->groupRendered = groupRendered;
+    }
+    // The endpoint is embedded only when something will poll it -- a
+    // rendered group, or realtime traffic in fixed mode. Embedding it
+    // otherwise would expose a control API nobody reads and let a lost
+    // port race fail a core start for a display feature. Xray has no
+    // Clash-compatible API to embed it in, so it never carries one.
+    const bool endpointWarranted = controlEndpoint.has_value()
+        && controlEndpoint->isValid() && !root.isEmpty()
+        && effectiveCore != CoreType::Xray
+        && (groupRendered || config.ui().showRealtimeTraffic);
+    if (!endpointWarranted) {
+        return root;
+    }
+    root = backend->buildClientRoot(config, server, effectiveGroupPlan, controlEndpoint);
+    if (outcome != nullptr) {
+        outcome->controlEndpointRendered = !root.isEmpty()
+            && rootRendersControlEndpoint(root, *controlEndpoint);
+    }
+    return root;
 }
 
 QString ClientConfigWriter::resolveCustomConfigPath(const QString& address) const

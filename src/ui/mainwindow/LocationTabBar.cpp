@@ -33,6 +33,54 @@ void LocationTabBar::clearLocationFlags()
     update();
 }
 
+void LocationTabBar::setActiveTabIndex(int index)
+{
+    if (activeTabIndex_ == index) {
+        return;
+    }
+    activeTabIndex_ = index;
+    update();
+}
+
+void LocationTabBar::setFailedTabIndexes(const QSet<int>& indexes)
+{
+    if (failedTabIndexes_ == indexes) {
+        return;
+    }
+    failedTabIndexes_ = indexes;
+    update();
+}
+
+void LocationTabBar::paintStatusDots(QPainter& painter)
+{
+    // Colours come from the theme palette through AppTheme, never literals
+    // here: the palette file is the one place colours are defined.
+    constexpr int kDotDiameter = 6;
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setPen(Qt::NoPen);
+    for (int index = 0; index < count(); ++index) {
+        const bool failed = failedTabIndexes_.contains(index);
+        const bool active = index == activeTabIndex_;
+        if (!failed && !active) {
+            continue;
+        }
+        const QRect rect = tabRect(index);
+        if (!rect.isValid()) {
+            continue;
+        }
+        // A failure outranks the active mark when both land on one tab:
+        // the user action it asks for is the urgent one.
+        painter.setBrush(QColor(failed ? AppTheme::errorColor() : AppTheme::successColor()));
+        painter.drawEllipse(QRect(
+            rect.right() - kDotDiameter - 2,
+            rect.top() + 2,
+            kDotDiameter,
+            kDotDiameter));
+    }
+    painter.restore();
+}
+
 void LocationTabBar::mousePressEvent(QMouseEvent* event)
 {
     // The pin's bookkeeping half: remember that this press belongs to the last tab, so the move
@@ -67,8 +115,13 @@ void LocationTabBar::paintEvent(QPaintEvent* event)
     Q_UNUSED(event)
 
     if (flags_.isEmpty()) {
-        // Plain subscription mode: nothing here knows better than the base class.
+        // Plain subscription mode: the base class paints the tabs, and only
+        // the status dots are overlaid on top of its result.
         QTabBar::paintEvent(event);
+        if (activeTabIndex_ >= 0 || !failedTabIndexes_.isEmpty()) {
+            QPainter painter(this);
+            paintStatusDots(painter);
+        }
         return;
     }
 
@@ -97,7 +150,15 @@ void LocationTabBar::paintEvent(QPaintEvent* event)
         constexpr int kFlagLabelSpacing = 2;  // the spec's 2px
 
         const QFontMetrics metrics(option.fontMetrics);
-        const int labelWidth = metrics.horizontalAdvance(label);
+        // A tab narrower than its label (many groups at the usual ~800px)
+        // elides with an ellipsis instead of painting over its neighbours;
+        // the full name and count stay in the tab tooltip.
+        constexpr int kTabHorizontalPadding = 16;
+        const int availableLabelWidth = qMax(
+            0, option.rect.width() - kTabHorizontalPadding - kFlagSize - kFlagLabelSpacing);
+        const QString displayLabel =
+            metrics.elidedText(label, Qt::ElideRight, availableLabelWidth);
+        const int labelWidth = metrics.horizontalAdvance(displayLabel);
         const int unitWidth = kFlagSize + kFlagLabelSpacing + labelWidth;
         const int unitLeft = option.rect.left() + (option.rect.width() - unitWidth) / 2;
         const int unitTop = option.rect.top() + (option.rect.height() - metrics.height()) / 2;
@@ -130,6 +191,8 @@ void LocationTabBar::paintEvent(QPaintEvent* event)
                   option.rect.right() - (unitLeft + kFlagSize + kFlagLabelSpacing) + 1,
                   metrics.height()),
             Qt::AlignLeft | Qt::AlignVCenter,
-            label);
+            displayLabel);
     }
+
+    paintStatusDots(painter);
 }

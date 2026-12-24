@@ -2,15 +2,18 @@
 
 #include <QString>
 
-#include "common/UrlProbeLatency.h"
+#include "ui/models/ServerTableResultMetric.h"
 
 // Maps a server table test-result string onto a colour band so the "Result"
 // column can show latency at a glance instead of as bare text.
 //
-// The classification is deliberately pure and I/O free: it parses the same
-// "<n> ms" form the speed-test services emit (see UrlProbeLatency) and falls
-// back to a failure band for anything else, so the table stays honest about a
-// result it cannot interpret ("Timeout", "Blocked", a raw error string).
+// The classification is deliberately pure and I/O free: it reads the shared
+// result parser (ServerTableResultMetric, the same one the sort order uses)
+// and falls back to a failure band for a result that parser cannot interpret
+// ("Timeout", "Blocked", a raw error string), so the table stays honest about
+// it. A bandwidth result ("12.3 MB/s") is a successful test with no latency
+// band to grade it against, so it gets no colour rather than the failure red
+// it used to fall into.
 namespace ServerTableResultStyle {
 
 enum class Severity {
@@ -28,20 +31,21 @@ inline constexpr double kSlowLatencyMs = 800.0;
 
 inline Severity classify(const QString& testResult)
 {
-    const QString trimmed = testResult.trimmed();
-    if (trimmed.isEmpty()) {
+    const ServerTableResultMetric::Metric metric = ServerTableResultMetric::parse(testResult);
+    switch (metric.kind) {
+    case ServerTableResultMetric::Kind::None:
+    case ServerTableResultMetric::Kind::Speed:
         return Severity::None;
-    }
-
-    double latencyMs = 0.0;
-    if (!UrlProbeLatency::tryParseLatencyMs(trimmed, latencyMs)) {
+    case ServerTableResultMetric::Kind::Failure:
         return Severity::Failure;
+    case ServerTableResultMetric::Kind::Latency:
+        break;
     }
 
-    if (latencyMs < kFastLatencyMs) {
+    if (metric.value < kFastLatencyMs) {
         return Severity::Fast;
     }
-    if (latencyMs < kSlowLatencyMs) {
+    if (metric.value < kSlowLatencyMs) {
         return Severity::Medium;
     }
 

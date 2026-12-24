@@ -157,6 +157,46 @@ QJsonObject MihomoCoreBackend::buildClientRoot(const Config& config, const Vmess
     return MihomoConfigFragments::buildClientRoot(config, server);
 }
 
+QJsonObject MihomoCoreBackend::buildClientRoot(
+    const Config& config,
+    const VmessItem& server,
+    const std::optional<GroupPlan>& groupPlan) const
+{
+    if (!groupPlan.has_value() || !groupPlan->isValid()) {
+        return buildClientRoot(config, server);
+    }
+    // A plan is core-agnostic, so drop the nodes this core cannot render
+    // before the fragments see them; what is left decides group vs fixed.
+    GroupPlan usablePlan = groupPlan.value();
+    usablePlan.nodes.clear();
+    for (const VmessItem& node : groupPlan->nodes) {
+        if (validateServer(node).success) {
+            usablePlan.nodes.append(node);
+        }
+    }
+    if (!usablePlan.isValid()) {
+        return buildClientRoot(config, server);
+    }
+    return MihomoConfigFragments::buildClientRoot(config, server, usablePlan);
+}
+
+QJsonObject MihomoCoreBackend::buildClientRoot(
+    const Config& config,
+    const VmessItem& server,
+    const std::optional<GroupPlan>& groupPlan,
+    const std::optional<LoopbackControlEndpoint::Endpoint>& controlEndpoint) const
+{
+    QJsonObject root = buildClientRoot(config, server, groupPlan);
+    if (root.isEmpty() || !controlEndpoint.has_value() || !controlEndpoint->isValid()) {
+        return root;
+    }
+    root.insert(
+        QStringLiteral("external-controller"),
+        QStringLiteral("127.0.0.1:%1").arg(controlEndpoint->port));
+    root.insert(QStringLiteral("secret"), controlEndpoint->secret);
+    return root;
+}
+
 QUrl MihomoCoreBackend::releasesApiUrl() const
 {
     return githubReleasesApiUrl(mihomoRepositoryPath(), 20);

@@ -200,14 +200,18 @@ void AppUpdateCheckCoordinator::downloadAppUpdate(const AppUpdateCheckResult& up
                 updateResult.assetDownloadUrl,
                 assetName,
                 updateDirectory,
-                &savedPath);
+                &savedPath,
+                updateResult.assetSha256Digest,
+                updateResult.assetSizeBytes);
         } else {
             AppUpdateService service;
             result = service.downloadUpdate(
                 updateResult.assetDownloadUrl,
                 assetName,
                 updateDirectory,
-                &savedPath);
+                &savedPath,
+                updateResult.assetSha256Digest,
+                updateResult.assetSizeBytes);
         }
 
         QObject* target = uiContext.isNull()

@@ -24,6 +24,10 @@ public:
     virtual bool save(const Config& config) = 0;
 
     virtual QString lastLoadError() const = 0;
+
+    // Non-fatal load problems the user should still hear about (for example a
+    // corrupt state file that was set aside). Empty when the load was clean.
+    virtual QString lastLoadWarning() const { return {}; }
     virtual QString lastSaveError() const = 0;
 
     // Turns a save() that returned false into a reportable failure. `context`

@@ -18,6 +18,7 @@
 // know which one the build selected.
 #include "platform/IAutoRunService.h"
 #include "platform/ISystemProxyService.h"
+#include "platform/ITerminalProxyService.h"
 #include "platform/IThemePreferenceService.h"
 #include "appcore/IUserFeedback.h"
 #include "appcore/OutboundLivenessProbeService.h"
@@ -41,6 +42,7 @@
 #include "runtime/QtCoreProcessHost.h"
 #include "services/AppUpdateService.h"
 #include "services/ConfigBackupService.h"
+#include "services/CoreControlApiClient.h"
 #include "services/GeoResourceUpdateService.h"
 #include "services/RoutingService.h"
 #include "services/ServerService.h"

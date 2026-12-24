@@ -7,10 +7,11 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
-#include <QStandardPaths>
 #include <QTextStream>
 #include <QThread>
 #include <QStringList>
+
+#include "common/AppPaths.h"
 
 namespace {
 
@@ -26,7 +27,7 @@ QString describeThread(const QThread* thread)
 
 QString defaultShutdownRecordPath()
 {
-    const QString base = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    const QString base = AppPaths::localDataDirectory();
     if (base.trimmed().isEmpty()) {
         return {};
     }

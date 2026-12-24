@@ -14,8 +14,10 @@
 #include <atomic>
 #include <thread>
 
+#include "common/DownloadIntegrity.h"
 #include "runtime/core/CoreBackendRegistry.h"
 #include "runtime/core/CoreCatalog.h"
+#include "services/CoreUpdatePackageDownload.h"
 #include "runtime/core/ICoreBackend.h"
 #include "services/CoreUpdateOperations.h"
 #include "services/CoreUpdatePackageInstallation.h"
@@ -145,6 +147,7 @@ private slots:
     void assetNamesFollowTheTargetPlatform();
     void extractionCommandsFollowTheTargetPlatform();
     void helperProcessReportsAFailedLaunch();
+    void packageDownloadRejectsBytesThatFailDigestVerification();
 };
 
 void CoreUpdateServiceTests::backendMetadataMatchesCatalog()
@@ -692,6 +695,40 @@ void CoreUpdateServiceTests::helperProcessReportsAFailedLaunch()
 
     QVERIFY(outcome.status == CoreUpdateOperations::HelperProcessOutcome::Status::StartFailed);
     QVERIFY(!outcome.errorText.isEmpty());
+}
+
+void CoreUpdateServiceTests::packageDownloadRejectsBytesThatFailDigestVerification()
+{
+    const QByteArray genuine = QByteArrayLiteral("genuine core archive");
+    CoreUpdateReleaseMetadata::GitHubReleaseAsset asset;
+    asset.name = QStringLiteral("core.zip");
+    asset.downloadUrl = QUrl(QStringLiteral(
+        "https://github.com/example/core/releases/download/v1.0.0/core.zip"));
+    asset.sha256Digest = DownloadIntegrity::sha256Hex(genuine);
+    asset.sizeBytes = genuine.size();
+
+    int attempts = 0;
+    const auto tamperedHandler = [&attempts](const QUrl&, QByteArray* content) {
+        ++attempts;
+        *content = QByteArrayLiteral("tampered core archive");
+        return OperationResult::ok();
+    };
+    const CoreUpdatePackageDownload::PackageDownloadResult rejected =
+        CoreUpdatePackageDownload::downloadPackage(
+            QStringLiteral("Core"), asset, tamperedHandler, {}, {});
+    QVERIFY(rejected.hasError);
+    QVERIFY(rejected.error.message.contains(QStringLiteral("SHA-256")));
+    QVERIFY(attempts > 1);
+
+    const auto genuineHandler = [&genuine](const QUrl&, QByteArray* content) {
+        *content = genuine;
+        return OperationResult::ok();
+    };
+    const CoreUpdatePackageDownload::PackageDownloadResult accepted =
+        CoreUpdatePackageDownload::downloadPackage(
+            QStringLiteral("Core"), asset, genuineHandler, {}, {});
+    QVERIFY(!accepted.hasError);
+    QCOMPARE(accepted.packageBytes, genuine);
 }
 
 QTEST_MAIN(CoreUpdateServiceTests)

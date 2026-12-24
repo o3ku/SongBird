@@ -195,7 +195,8 @@ OperationResult CoreUpdateService::update(
             downloadHandler_,
             cancelCheck,
             progressHandler,
-            options.downloadProgress);
+            options.downloadProgress,
+            release.metadataFromMirror);
     if (downloadResult.hasError) {
         return downloadResult.error;
     }

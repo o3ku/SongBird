@@ -16,6 +16,15 @@ public:
     QString extractVersionFromOutput(const QString& output) const override;
     OperationResult validateServer(const VmessItem& server) const override;
     QJsonObject buildClientRoot(const Config& config, const VmessItem& server) const override;
+    QJsonObject buildClientRoot(
+        const Config& config,
+        const VmessItem& server,
+        const std::optional<GroupPlan>& groupPlan) const override;
+    QJsonObject buildClientRoot(
+        const Config& config,
+        const VmessItem& server,
+        const std::optional<GroupPlan>& groupPlan,
+        const std::optional<LoopbackControlEndpoint::Endpoint>& controlEndpoint) const override;
     QUrl releasesApiUrl() const override;
     CoreUpdateAssetPolicy updateAssetPolicy(CoreAssetPlatform platform) const override;
     int scoreReleaseAssetName(const QString& assetName, CoreAssetPlatform platform) const override;

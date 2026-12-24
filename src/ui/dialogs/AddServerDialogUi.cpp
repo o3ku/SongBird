@@ -7,19 +7,23 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSpinBox>
 #include <QUuid>
 #include <QVBoxLayout>
+#include <QWidget>
 
 void AddServerDialog::setupUi()
 {
     setWindowTitle(tr("Add Server"));
     resize(460, 560);
+    setMinimumSize(340, 300);
 
     typeCombo_ = new QComboBox(this);
     typeCombo_->setObjectName(QStringLiteral("typeCombo"));
@@ -225,7 +229,10 @@ void AddServerDialog::setupUi()
     buttonBox_ = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     DialogUtils::localizeStandardDialogButtonBox(buttonBox_);
 
-    auto* formLayout = new QFormLayout();
+    auto* formWidget = new QWidget(this);
+    auto* formLayout = new QFormLayout(formWidget);
+    formLayout->setContentsMargins(0, 0, 0, 0);
+    formLayout->setRowWrapPolicy(QFormLayout::WrapLongRows);
     formLayout->addRow(tr("Type"), typeCombo_);
     formLayout->addRow(tr("Core"), coreCombo_);
     formLayout->addRow(tr("Remarks"), remarksEdit_);
@@ -261,8 +268,17 @@ void AddServerDialog::setupUi()
     formLayout->addRow(wireguardGroup_);
     formLayout->addRow(naiveGroup_);
 
+    // The form is taller than a small display (and grows with the system
+    // font), so it scrolls vertically and the button box stays reachable;
+    // without the scroll area the layout minimum would defeat the screen
+    // clamp.
+    auto* scrollArea = new QScrollArea(this);
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setFrameShape(QFrame::NoFrame);
+    scrollArea->setWidget(formWidget);
+
     auto* rootLayout = new QVBoxLayout(this);
-    rootLayout->addLayout(formLayout);
+    rootLayout->addWidget(scrollArea);
     rootLayout->addWidget(buttonBox_);
 
     connect(typeCombo_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {

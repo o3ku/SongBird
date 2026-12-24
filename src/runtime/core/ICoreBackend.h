@@ -6,9 +6,13 @@
 #include <QStringList>
 #include <QUrl>
 
+#include <optional>
+
+#include "common/LoopbackControlEndpoint.h"
 #include "common/OperationResult.h"
 #include "domain/models/Config.h"
 #include "domain/models/VmessItem.h"
+#include "runtime/GroupPlan.h"
 #include "runtime/core/CoreAssetPlatform.h"
 #include "runtime/core/CoreDescriptor.h"
 
@@ -51,6 +55,36 @@ public:
     virtual QString extractVersionFromOutput(const QString& output) const = 0;
     virtual OperationResult validateServer(const VmessItem& server) const = 0;
     virtual QJsonObject buildClientRoot(const Config& config, const VmessItem& server) const = 0;
+    // Group mode: render every node in the plan and let the core pick between
+    // them, instead of pinning `server`. `server` stays the fixed-mode node
+    // (and the fallback when the plan is absent, too small, or renders fewer
+    // than two usable outbounds for this core). The default keeps the fixed
+    // rendering, so a backend without group support degrades instead of
+    // failing; the three real backends override it.
+    virtual QJsonObject buildClientRoot(
+        const Config& config,
+        const VmessItem& server,
+        const std::optional<GroupPlan>& groupPlan) const
+    {
+        Q_UNUSED(groupPlan)
+        return buildClientRoot(config, server);
+    }
+    // Control-endpoint mode: the same root as the three-argument form, plus
+    // the core's local control API (sing-box clash_api, mihomo
+    // external-controller) bound to the loopback endpoint. The default
+    // ignores the endpoint and falls back to the three-argument form, so a
+    // core without such an API (xray) renders exactly what it rendered
+    // without one; sing-box and mihomo override it. An absent or invalid
+    // endpoint must also render exactly the three-argument root.
+    virtual QJsonObject buildClientRoot(
+        const Config& config,
+        const VmessItem& server,
+        const std::optional<GroupPlan>& groupPlan,
+        const std::optional<LoopbackControlEndpoint::Endpoint>& controlEndpoint) const
+    {
+        Q_UNUSED(controlEndpoint)
+        return buildClientRoot(config, server, groupPlan);
+    }
     // Root for an auxiliary core process whose only job is to create a TUN device.
     // Returns an empty object when the core cannot back a TUN device.
     virtual QJsonObject buildAuxiliaryTunClientRoot(const Config& config, AuxiliaryTunRouting routing) const

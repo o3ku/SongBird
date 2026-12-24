@@ -34,6 +34,8 @@ QVariant LogListModel::data(const QModelIndex& index, int role) const
         return entry.text;
     case LineCountRole:
         return entry.visualLineCount;
+    case SeverityRole:
+        return static_cast<int>(entry.severity);
     default:
         return {};
     }
@@ -60,7 +62,7 @@ void LogListModel::setWrapConfiguration(const QFont& font, int textWidth)
     emit dataChanged(topLeft, bottomRight, {LineCountRole});
 }
 
-void LogListModel::appendLine(const QString& line)
+void LogListModel::appendLine(const QString& line, LogSeverity severity)
 {
     if (entries_.size() >= kMaxLogLines) {
         const int removeCount = qMin(
@@ -75,6 +77,7 @@ void LogListModel::appendLine(const QString& line)
     }
 
     LogEntry entry;
+    entry.severity = severity;
     entry.text = normalizeLine(line);
     entry.visualLineCount = computeVisualLineCount(entry.text);
 

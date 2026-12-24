@@ -1,6 +1,8 @@
 #include "appcore/CoreProcessCleanupService.h"
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
 #include <QSet>
 #include <QString>
 
@@ -14,6 +16,7 @@
 #include <vector>
 #endif
 
+#include "common/AppPaths.h"
 #include "common/CorePidFile.h"
 #include "common/LocalInboundPorts.h"
 
@@ -119,6 +122,37 @@ QSet<DWORD> tcpListeningPidsForPorts(const QSet<quint16>& ports)
     return pids;
 }
 
+// A same-named core belonging to another client (v2rayN, Clash Verge, ...)
+// listening on our configured port must not be killed: the name whitelist
+// alone cannot tell it apart from our own orphan. Only processes whose
+// executable lives under the application or configuration directory --
+// where core updates install -- are ours to terminate. When the path
+// cannot be read (elevated process), skip: missing an orphan leaves a port
+// conflict the user can see, killing another app's core does not.
+bool isManagedCorePath(HANDLE processHandle)
+{
+    wchar_t pathBuffer[32768];
+    DWORD pathLength = static_cast<DWORD>(sizeof(pathBuffer) / sizeof(pathBuffer[0]));
+    if (!QueryFullProcessImageNameW(processHandle, 0, pathBuffer, &pathLength)
+        || pathLength == 0) {
+        return false;
+    }
+    const QString executablePath = QDir::cleanPath(
+        QString::fromWCharArray(pathBuffer, static_cast<int>(pathLength)));
+    QStringList managedDirectories{AppPaths::applicationDirectory()};
+    const QString configPath = AppPaths::resolvedConfigPath();
+    if (!configPath.trimmed().isEmpty()) {
+        managedDirectories.append(QFileInfo(configPath).dir().absolutePath());
+    }
+    for (const QString& directory : managedDirectories) {
+        const QString prefix = QDir::cleanPath(directory) + QLatin1Char('/');
+        if (executablePath.startsWith(prefix, Qt::CaseInsensitive)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QStringList terminateCorePids(const QSet<qint64>& pids)
 {
     QStringList terminatedProcesses;
@@ -139,7 +173,7 @@ QStringList terminateCorePids(const QSet<qint64>& pids)
             continue;
         }
 
-        if (TerminateProcess(processHandle, 1)) {
+        if (isManagedCorePath(processHandle) && TerminateProcess(processHandle, 1)) {
             WaitForSingleObject(processHandle, 1500);
             terminatedProcesses.append(QStringLiteral("%1(%2)").arg(processName).arg(pidValue));
         }

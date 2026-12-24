@@ -38,6 +38,12 @@ const QList<ShortcutRow>& shortcutRows()
         {QT_TRANSLATE_NOOP("ShortcutsCheatSheetDialog", "Ctrl+F"),
          QT_TRANSLATE_NOOP("ShortcutsCheatSheetDialog", "Focus the server filter"),
          {QKeySequence(QKeySequence::Find)}},
+        {QT_TRANSLATE_NOOP("ShortcutsCheatSheetDialog", "Alt+S"),
+         QT_TRANSLATE_NOOP("ShortcutsCheatSheetDialog", "Start, stop or retry the proxy"),
+         {QKeySequence(Qt::ALT | Qt::Key_S)}},
+        {QT_TRANSLATE_NOOP("ShortcutsCheatSheetDialog", "Alt+A"),
+         QT_TRANSLATE_NOOP("ShortcutsCheatSheetDialog", "Toggle auto-switch in group"),
+         {QKeySequence(Qt::ALT | Qt::Key_A)}},
         {QT_TRANSLATE_NOOP("ShortcutsCheatSheetDialog", "Alt+T"),
          QT_TRANSLATE_NOOP("ShortcutsCheatSheetDialog", "Speed test the selected servers"),
          {QKeySequence(Qt::ALT | Qt::Key_T)}},
@@ -135,6 +141,13 @@ void ShortcutsCheatSheetDialog::setupUi()
     table_->verticalHeader()->setVisible(false);
     table_->horizontalHeader()->setSectionResizeMode(kShortcutColumn, QHeaderView::ResizeToContents);
     table_->horizontalHeader()->setSectionResizeMode(kDescriptionColumn, QHeaderView::Stretch);
+    // The description column stretches and wraps (rows size to the
+    // wrapped text), so a narrow dialog or a longer translation never
+    // needs a horizontal scrollbar; elision is only the last resort.
+    table_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    table_->setTextElideMode(Qt::ElideRight);
+    table_->setWordWrap(true);
+    table_->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table_->setSelectionMode(QAbstractItemView::NoSelection);
     table_->setFocusPolicy(Qt::NoFocus);

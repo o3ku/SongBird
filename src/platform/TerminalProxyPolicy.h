@@ -28,15 +28,19 @@ QString defaultNoProxy();
 
 // Decides whether a captured snapshot should be restored on shutdown.
 //
-// Restoring an *invalid* snapshot is a no-op, and restoring one that points at our own port would
-// put back a dead endpoint -- the same reasoning as the system-proxy snapshot, so the two stay
-// consistent.
-bool shouldRestoreOnShutdown(const TerminalProxySnapshot& snapshot, int httpPort);
+// Restoring an *invalid* snapshot is a no-op, and restoring one that points at our own value
+// (any loopback port, see isOurValue) would put back a dead endpoint -- the same reasoning as
+// the system-proxy snapshot, so the two stay consistent.
+bool shouldRestoreOnShutdown(const TerminalProxySnapshot& snapshot);
 
 // Decides whether a value already present in the environment is ours.
 //
-// Used on startup: if HTTP_PROXY already equals what this app would write for `httpPort`, a previous
-// session died without restoring, and the value is ours to clean up rather than the user's to keep.
-bool isOurValue(const QString& value, int httpPort);
+// Any port counts, not just the currently configured one: the local port is a setting the user
+// can change between sessions, so a leftover written under the old port must still be recognised
+// after the change -- keying recognition on the current port would strand exactly the dead
+// endpoint the startup cleanup exists to remove. The shape is otherwise the exact one proxyUrl()
+// writes (http scheme, 127.0.0.1, no user info, path or query), so a user's own proxy at some
+// other host or with credentials is never claimed.
+bool isOurValue(const QString& value);
 
 } // namespace TerminalProxyPolicy

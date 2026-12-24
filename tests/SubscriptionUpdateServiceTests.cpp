@@ -192,6 +192,9 @@ private slots:
     void rawBackupIsOverwrittenOnSecondUpdate();
     void rawBackupNotWrittenWhenNotModified();
     void orphanedRawBackupsArePruned();
+    void collapsedServerCountKeepsPreviousServers();
+    void duplicateServersAreDedupedOnImport();
+    void serverCountIsCappedOnImport();
 };
 
 // ---- helpers shared across slots ----------------------------------------
@@ -749,6 +752,59 @@ void SubscriptionUpdateServiceTests::orphanedRawBackupsArePruned()
         QStringList{QStringLiteral("*.raw")}, QDir::Files | QDir::NoDotAndDotDot);
     QCOMPARE(afterRename.size(), 1);
     QVERIFY(afterRename.first().startsWith(QStringLiteral("renamed_")));
+}
+
+void SubscriptionUpdateServiceTests::collapsedServerCountKeepsPreviousServers()
+{
+    Harness h;
+    for (int i = 0; i < 20; ++i) {
+        VmessItem existing;
+        existing.indexId = QStringLiteral("existing-%1").arg(i);
+        existing.subId = h.subId;
+        existing.configType = ConfigType::VMess;
+        h.repo.config_.collection().servers.append(existing);
+    }
+
+    // One placeholder node back from an expired/truncated subscription:
+    // 1 is under a fifth of 20, so the update must refuse to replace.
+    h.server.setNextResponse(makeHttpResponse(200, kVmessPayload));
+    const OperationResult result = h.update();
+
+    QVERIFY(!result.success);
+    QVERIFY(result.message.contains(QStringLiteral("keeping the previous servers")));
+    int count = 0;
+    for (const VmessItem& server : h.repo.config_.collection().servers) {
+        if (server.subId == h.subId) {
+            ++count;
+        }
+    }
+    QCOMPARE(count, 20);
+}
+
+void SubscriptionUpdateServiceTests::duplicateServersAreDedupedOnImport()
+{
+    Harness h;
+    const QString line = QString::fromUtf8(kVmessPayload);
+    const QString text = line + QLatin1Char('\n') + line + QLatin1Char('\n') + line;
+    const OperationResult result = h.updateService.importFromText(h.repo.config_, text);
+    QVERIFY2(result.success, qPrintable(result.message));
+    QCOMPARE(h.repo.config_.collection().servers.size(), 1);
+    QVERIFY(result.message.contains(QStringLiteral("duplicate")));
+}
+
+void SubscriptionUpdateServiceTests::serverCountIsCappedOnImport()
+{
+    Harness h;
+    QStringList lines;
+    lines.reserve(10005);
+    for (int i = 0; i < 10005; ++i) {
+        lines.append(QStringLiteral("trojan://pass@host%1.example.com:443#node%1").arg(i));
+    }
+    const OperationResult result =
+        h.updateService.importFromText(h.repo.config_, lines.join(QLatin1Char('\n')));
+    QVERIFY2(result.success, qPrintable(result.message));
+    QCOMPARE(h.repo.config_.collection().servers.size(), 10000);
+    QVERIFY(result.message.contains(QStringLiteral("limit")));
 }
 
 QTEST_MAIN(SubscriptionUpdateServiceTests)

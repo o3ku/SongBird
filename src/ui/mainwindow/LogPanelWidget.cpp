@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QEvent>
+#include <QFontDatabase>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QItemSelectionModel>
@@ -14,6 +15,7 @@
 #include <QListView>
 #include <QMenu>
 #include <QMetaObject>
+#include <QPalette>
 #include <QPoint>
 #include <QRegularExpression>
 #include <QSizePolicy>
@@ -59,7 +61,37 @@ LogPanelWidget::LogPanelWidget(QWidget* parent)
     AppTheme::applyCompactFont(logTitleLabel);
     logTitleLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     logHeaderLayout->addWidget(logTitleLabel);
+
+    // How much log there is, and how much of it the filter is showing. With
+    // a filter active the panel otherwise gives no hint whether it matched
+    // three lines or three hundred, or whether clearing it would reveal
+    // anything at all.
+    logCountLabel_ = new QLabel(logHeaderRow_);
+    logCountLabel_->setObjectName(QStringLiteral("logCountLabel"));
+    AppTheme::applyCompactFont(logCountLabel_);
+    logCountLabel_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    refreshThemeAssets();
+    logHeaderLayout->addWidget(logCountLabel_);
     logHeaderLayout->addStretch(1);
+
+    // Copy-all and clear as visible header buttons, not only context-menu
+    // entries: they are the two actions a user reaches for when filing a
+    // bug report, and a right-click menu is where actions go to be missed.
+    logCopyAllButton_ = new QToolButton(logHeaderRow_);
+    logCopyAllButton_->setObjectName(QStringLiteral("logCopyAllButton"));
+    AppTheme::applyCompactFont(logCopyAllButton_);
+    logCopyAllButton_->setText(tr("Copy All"));
+    logCopyAllButton_->setToolTip(tr("Copy All"));
+    logCopyAllButton_->setAutoRaise(true);
+    logHeaderLayout->addWidget(logCopyAllButton_);
+
+    logClearButton_ = new QToolButton(logHeaderRow_);
+    logClearButton_->setObjectName(QStringLiteral("logClearButton"));
+    AppTheme::applyCompactFont(logClearButton_);
+    logClearButton_->setText(tr("Clear"));
+    logClearButton_->setToolTip(tr("Clear"));
+    logClearButton_->setAutoRaise(true);
+    logHeaderLayout->addWidget(logClearButton_);
 
     logStickToBottomButton_ = new QToolButton(logHeaderRow_);
     logStickToBottomButton_->setObjectName(QStringLiteral("logStickToBottomButton"));
@@ -93,11 +125,28 @@ LogPanelWidget::LogPanelWidget(QWidget* parent)
     logView_->setProperty("sectionBody", true);
     logView_->setMinimumHeight(0);
     logView_->setContextMenuPolicy(Qt::CustomContextMenu);
-    logView_->setWordWrap(false);
+    // Long lines wrap onto the next visual line (the delegate already
+    // lays text out wrapped and reports the wrapped height); a
+    // horizontal scrollbar would hide the tail of exactly the lines
+    // that carry the failure detail. Adjust makes row heights follow
+    // the viewport width when the window is resized.
+    logView_->setWordWrap(true);
+    logView_->setResizeMode(QListView::Adjust);
     logView_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     logView_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    logView_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    logView_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    // The scrollbar is how the user tells there is more log above and where
+    // in it they are; hiding it while stick-to-bottom was on (the default)
+    // made the panel look like it held only the visible lines.
+    logView_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    // Monospace: log lines are timestamped, marker-columned text with
+    // aligned fields from the cores, and a proportional font destroys that
+    // alignment. The size follows the view's current font.
+    QFont logFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    if (logView_->font().pointSizeF() > 0) {
+        logFont.setPointSizeF(logView_->font().pointSizeF());
+    }
+    logView_->setFont(logFont);
+    logView_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     logView_->setMouseTracking(true);
     logView_->setModel(logFilterModel_);
     logItemDelegate_->setView(logView_);
@@ -124,10 +173,6 @@ LogPanelWidget::LogPanelWidget(QWidget* parent)
     });
     connect(logStickToBottomButton_, &QToolButton::toggled, this, [this](bool checked) {
         logStickToBottomEnabled_ = checked;
-        if (logView_ != nullptr) {
-            logView_->setVerticalScrollBarPolicy(
-                checked ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
-        }
         if (checked && logView_ != nullptr) {
             logView_->scrollToBottom();
         }
@@ -152,6 +197,26 @@ LogPanelWidget::LogPanelWidget(QWidget* parent)
             logModel_->clear();
         }
         applyLogFilter();
+    });
+    connect(logCopyAllButton_, &QToolButton::clicked, this, [this]() {
+        copyAllLogLines();
+    });
+    connect(logClearButton_, &QToolButton::clicked, this, [this]() {
+        if (logModel_ != nullptr) {
+            logModel_->clear();
+        }
+        applyLogFilter();
+    });
+    // The count and the header buttons follow the model, including the
+    // trim that drops old lines at the retention cap.
+    connect(logModel_, &QAbstractItemModel::rowsInserted, this, [this]() {
+        updateLogContextActions();
+    });
+    connect(logModel_, &QAbstractItemModel::rowsRemoved, this, [this]() {
+        updateLogContextActions();
+    });
+    connect(logModel_, &QAbstractItemModel::modelReset, this, [this]() {
+        updateLogContextActions();
     });
 
     updateLogContextActions();
@@ -191,7 +256,7 @@ void LogPanelWidget::appendLog(const QString& message, LogSeverity severity)
         logScrollTimer_->start();
     }
 
-    logModel_->appendLine(line);
+    logModel_->appendLine(line, severity);
 }
 
 void LogPanelWidget::setCompactMode(bool compact)
@@ -203,6 +268,9 @@ void LogPanelWidget::setCompactMode(bool compact)
     compactMode_ = compact;
     if (logFilterEdit_ != nullptr) {
         logFilterEdit_->setVisible(!compactMode_);
+    }
+    if (logCountLabel_ != nullptr) {
+        logCountLabel_->setVisible(!compactMode_);
     }
 }
 
@@ -343,6 +411,39 @@ void LogPanelWidget::updateLogContextActions()
     if (clearLogAction_ != nullptr) {
         clearLogAction_->setEnabled(logModel_ != nullptr && logModel_->rowCount() > 0);
     }
+    if (logCopyAllButton_ != nullptr) {
+        logCopyAllButton_->setEnabled(visibleRows > 0);
+    }
+    if (logClearButton_ != nullptr) {
+        logClearButton_->setEnabled(logModel_ != nullptr && logModel_->rowCount() > 0);
+    }
+
+    updateLogCountLabel();
+}
+
+void LogPanelWidget::updateLogCountLabel()
+{
+    if (logCountLabel_ == nullptr) {
+        return;
+    }
+
+    const int totalRows = logModel_ == nullptr ? 0 : logModel_->rowCount();
+    const int visibleRows = logFilterModel_ == nullptr ? 0 : logFilterModel_->rowCount();
+    const bool filterActive = logFilterEdit_ != nullptr && !logFilterEdit_->text().trimmed().isEmpty();
+    logCountLabel_->setText(filterActive
+            ? tr("%1 of %2 lines").arg(visibleRows).arg(totalRows)
+            : tr("%n line(s)", nullptr, totalRows));
+}
+
+void LogPanelWidget::refreshThemeAssets()
+{
+    if (logCountLabel_ == nullptr) {
+        return;
+    }
+
+    QPalette countPalette = logCountLabel_->palette();
+    countPalette.setColor(QPalette::WindowText, QColor(AppTheme::mutedTextColor()));
+    logCountLabel_->setPalette(countPalette);
 }
 
 void LogPanelWidget::showLogContextMenu(const QPoint& position)

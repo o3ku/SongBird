@@ -5,8 +5,13 @@
 #include <algorithm>
 
 #include <QAction>
+#include <QBrush>
 #include <QCheckBox>
+#include <QColor>
 #include <QHash>
+#include <QFont>
+#include <QLabel>
+#include <QPalette>
 #include <QHeaderView>
 #include <QHBoxLayout>
 #include <QItemSelectionModel>
@@ -93,6 +98,20 @@ QComboBox* createUserAgentCombo(QWidget* parent, const QString& storedValue)
     return combo;
 }
 
+bool isValidSubscriptionUrl(const QString& value)
+{
+    const QString trimmed = value.trimmed();
+    if (trimmed.isEmpty() || trimmed.contains(QChar(' '))) {
+        return false;
+    }
+    const QUrl url(trimmed);
+    const QString scheme = url.scheme().toLower();
+    return url.isValid()
+        && (scheme == QStringLiteral("http") || scheme == QStringLiteral("https"))
+        && !url.host().trimmed().isEmpty()
+        && (url.port() == -1 || (url.port() >= 1 && url.port() <= 65535));
+}
+
 QString subscriptionDomainFromUrl(const QString& value)
 {
     const QString trimmed = value.trimmed();
@@ -114,6 +133,31 @@ SubscriptionSettingsPageWidget::SubscriptionSettingsPageWidget(QWidget* parent)
     : QWidget(parent)
 {
     auto* layout = new QVBoxLayout(this);
+
+    auto* subscriptionsTitle = new QLabel(tr("Subscriptions"), this);
+    subscriptionsTitle->setObjectName(QStringLiteral("settingsSubscriptionsTitle"));
+    AppTheme::applyCompactFont(subscriptionsTitle);
+    {
+        QFont titleFont = subscriptionsTitle->font();
+        titleFont.setBold(true);
+        subscriptionsTitle->setFont(titleFont);
+    }
+    layout->addWidget(subscriptionsTitle);
+
+    auto* subscriptionsNote = new QLabel(
+        tr("Edits on this page are saved when you click OK. \"Update Selected\" also "
+           "runs only after OK, using the saved list. Leave User Agent blank for the "
+           "default, or type a custom value in a blank cell."),
+        this);
+    subscriptionsNote->setObjectName(QStringLiteral("settingsSubscriptionsNote"));
+    subscriptionsNote->setWordWrap(true);
+    AppTheme::applyCompactFont(subscriptionsNote);
+    {
+        QPalette notePalette = subscriptionsNote->palette();
+        notePalette.setColor(QPalette::WindowText, QColor(AppTheme::mutedTextColor()));
+        subscriptionsNote->setPalette(notePalette);
+    }
+    layout->addWidget(subscriptionsNote);
 
     table_ = new QTableWidget(this);
     table_->setColumnCount(5);
@@ -158,6 +202,9 @@ SubscriptionSettingsPageWidget::SubscriptionSettingsPageWidget(QWidget* parent)
         "background path as a manual update (conditional requests, serial batches)."));
     const auto syncAutoUpdateRow = [this]() {
         autoUpdateIntervalSpin_->setEnabled(autoUpdateCheck_->isChecked());
+        autoUpdateIntervalSpin_->setToolTip(autoUpdateCheck_->isChecked()
+            ? QString()
+            : tr("Turn on auto-update first."));
     };
     connect(autoUpdateCheck_, &QCheckBox::toggled, this, syncAutoUpdateRow);
     syncAutoUpdateRow();
@@ -169,8 +216,14 @@ SubscriptionSettingsPageWidget::SubscriptionSettingsPageWidget(QWidget* parent)
     layout->addLayout(autoUpdateLayout);
 
     addButton_ = new QPushButton(tr("Add"), this);
+    addButton_->setObjectName(QStringLiteral("settingsSubscriptionAddButton"));
     removeButton_ = new QPushButton(tr("Remove"), this);
+    removeButton_->setObjectName(QStringLiteral("settingsSubscriptionRemoveButton"));
     updateButton_ = new QPushButton(tr("Update Selected"), this);
+    updateButton_->setObjectName(QStringLiteral("settingsSubscriptionUpdateButton"));
+    updateButton_->setToolTip(tr(
+        "Marks the selected subscriptions to refresh after you click OK. "
+        "Nothing is downloaded while this dialog is open."));
     AppTheme::applyCompactFont({addButton_, removeButton_, updateButton_});
 
     auto* buttonLayout = new QHBoxLayout();
@@ -213,6 +266,12 @@ SubscriptionSettingsPageWidget::SubscriptionSettingsPageWidget(QWidget* parent)
     connect(updateButton_, &QPushButton::clicked, this, &SubscriptionSettingsPageWidget::updateRequested);
     connect(table_->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this]() {
         updateActionState();
+    });
+    connect(table_, &QTableWidget::itemChanged, this, [](QTableWidgetItem* item) {
+        if (item != nullptr && item->column() == kUrlColumn) {
+            item->setForeground(QBrush());
+            item->setToolTip(QString());
+        }
     });
 
     // Order actions are shared by the right-click menu and, through their shortcuts, the table
@@ -298,6 +357,45 @@ QList<SubItem> SubscriptionSettingsPageWidget::subscriptions() const
     }
 
     return items;
+}
+
+bool SubscriptionSettingsPageWidget::validate(QString* errorMessage)
+{
+    // An invalid URL used to be dropped silently by subscriptions(), so a
+    // typo deleted the subscription on OK. Block instead, and point at the
+    // row: the user can fix it or remove the row deliberately.
+    int firstInvalidRow = -1;
+    const int rowCount = table_ == nullptr ? 0 : table_->rowCount();
+    // Marking a cell emits itemChanged, which would clear the mark again and
+    // count as a user edit for dirty tracking.
+    const QSignalBlocker blocker(table_);
+    for (int row = 0; row < rowCount; ++row) {
+        QTableWidgetItem* urlItem = table_->item(row, kUrlColumn);
+        if (urlItem == nullptr) {
+            continue;
+        }
+        const bool valid = isValidSubscriptionUrl(urlItem->text());
+        urlItem->setForeground(valid ? QBrush() : QBrush(QColor(AppTheme::errorColor())));
+        urlItem->setToolTip(valid
+            ? QString()
+            : tr("Enter a full http:// or https:// subscription URL, or remove this row."));
+        if (!valid && firstInvalidRow < 0) {
+            firstInvalidRow = row;
+        }
+    }
+    if (firstInvalidRow >= 0) {
+        if (errorMessage != nullptr) {
+            *errorMessage = tr(
+                "Subscription row %1 does not have a valid URL. Enter a full http:// or "
+                "https:// address, or remove the row. It will not be saved as it is.")
+                                .arg(firstInvalidRow + 1);
+        }
+        table_->setCurrentCell(firstInvalidRow, kUrlColumn);
+        table_->scrollToItem(table_->item(firstInvalidRow, kUrlColumn));
+        table_->setFocus();
+        return false;
+    }
+    return true;
 }
 
 QList<int> SubscriptionSettingsPageWidget::selectedRows() const
@@ -416,6 +514,8 @@ void SubscriptionSettingsPageWidget::refreshLastUpdatedColumn()
     // number in the table that goes stale on its own.
     const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
     const int rowCount = table_->rowCount();
+    // Rewriting the relative-time cells is not a user edit.
+    const QSignalBlocker blocker(table_);
     for (int row = 0; row < rowCount; ++row) {
         QString id;
         if (QTableWidgetItem* remarksItem = table_->item(row, kRemarksColumn)) {
@@ -694,9 +794,19 @@ void SubscriptionSettingsPageWidget::updateActionState()
     const bool hasSelection = !selectedRows().isEmpty();
     if (removeButton_ != nullptr) {
         removeButton_->setEnabled(hasSelection);
+        removeButton_->setToolTip(hasSelection
+            ? QString()
+            : tr("Select a subscription first."));
     }
     if (updateButton_ != nullptr) {
         updateButton_->setEnabled(hasSelection);
+        if (!hasSelection) {
+            updateButton_->setToolTip(tr("Select a subscription first."));
+        } else {
+            updateButton_->setToolTip(tr(
+                "Marks the selected subscriptions to refresh after you click OK. "
+                "Nothing is downloaded while this dialog is open."));
+        }
     }
 
     // The order actions are reachable as shortcuts as well as through the menu, so the edge cases

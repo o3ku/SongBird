@@ -28,7 +28,11 @@
 // reachable if the caller can choose a path that needs escaping.
 QString macLaunchAgentLabel();
 QString macLaunchAgentPath();
-QString macLaunchAgentContents(const QString& programPath);
+// `configPath`, when non-empty, is pinned with an explicit --config:
+// launchd starts the agent with an arbitrary working directory, so a
+// working-directory or --config setup would otherwise silently land on the
+// executable-directory config at every login.
+QString macLaunchAgentContents(const QString& programPath, const QString& configPath = {});
 
 class MacAutoRunService : public IAutoRunService {
 public:

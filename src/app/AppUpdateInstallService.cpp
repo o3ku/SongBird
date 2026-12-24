@@ -1,5 +1,6 @@
 #include "app/AppUpdateInstallService.h"
 
+#include "common/AppPaths.h"
 #include "common/AppPlatform.h"
 
 #include <QCoreApplication>
@@ -44,9 +45,17 @@ bool AppUpdateInstallService::launchUpdateScript(const QString& newExecutablePat
     stream << "  [string]$CurrentExe,\n";
     stream << "  [string]$NewExe,\n";
     stream << "  [string]$BackupExe,\n";
-    stream << "  [string]$LogPath\n";
+    stream << "  [string]$LogPath,\n";
+    stream << "  [string]$ConfigPath\n";
     stream << ")\n";
     stream << "$ErrorActionPreference = 'Stop'\n";
+    // Pin the resolved configuration file: the script relaunches from the
+    // executable directory, so without --config a working-directory or
+    // --config setup would silently switch configuration after updating.
+    stream << "function Start-SongBird {\n";
+    stream << "  if ($ConfigPath) { Start-Process -FilePath $CurrentExe -ArgumentList @('--config', ('\"' + $ConfigPath + '\"')) -WorkingDirectory (Split-Path -Parent $CurrentExe) }\n";
+    stream << "  else { Start-Process -FilePath $CurrentExe -WorkingDirectory (Split-Path -Parent $CurrentExe) }\n";
+    stream << "}\n";
     stream << "function Write-UpdateLog([string]$Message) {\n";
     stream << "  try { Add-Content -LiteralPath $LogPath -Value ((Get-Date -Format o) + ' ' + $Message) -Encoding UTF8 } catch {}\n";
     stream << "}\n";
@@ -64,10 +73,10 @@ bool AppUpdateInstallService::launchUpdateScript(const QString& newExecutablePat
     stream << "    throw\n";
     stream << "  }\n";
     stream << "  Write-UpdateLog 'Starting updated SongBird.'\n";
-    stream << "  Start-Process -FilePath $CurrentExe -WorkingDirectory (Split-Path -Parent $CurrentExe)\n";
+    stream << "  Start-SongBird\n";
     stream << "} catch {\n";
     stream << "  Write-UpdateLog ('Update failed: ' + $_.Exception.Message)\n";
-    stream << "  if (Test-Path -LiteralPath $CurrentExe) { Start-Process -FilePath $CurrentExe -WorkingDirectory (Split-Path -Parent $CurrentExe) }\n";
+    stream << "  if (Test-Path -LiteralPath $CurrentExe) { Start-SongBird }\n";
     stream << "}\n";
     scriptFile.close();
 
@@ -86,7 +95,9 @@ bool AppUpdateInstallService::launchUpdateScript(const QString& newExecutablePat
         QStringLiteral("-BackupExe"),
         backupExecutablePath,
         QStringLiteral("-LogPath"),
-        logPath
+        logPath,
+        QStringLiteral("-ConfigPath"),
+        AppPaths::resolvedConfigPath()
     };
 
     if (isWindowsPlatform() && !isProcessElevated() && !QFileInfo(currentExecutablePath).isWritable()) {

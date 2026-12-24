@@ -7,6 +7,8 @@
 #include <QScreen>
 #include <QSplitter>
 
+#include "ui/mainwindow/ServerTableColumnLayoutPolicy.h"
+
 namespace {
 
 constexpr int ManualServerColumnWidthsMarker = 1;
@@ -17,12 +19,19 @@ namespace WindowLayoutStateSupport {
 
 QList<int> defaultServerColumnWidths()
 {
+    // Preferred widths, sized for the normal 800px window. These are seeds
+    // for the responsive fit (ServerTableColumnLayoutPolicy), which shares
+    // spare width out and clamps overflow to the viewport; at 800px with
+    // the share panel closed the fit leaves Alias about 366px. The address
+    // gives up the width it used to hoard (320px) because its full text is
+    // one hover away in the cell tooltip, while the alias is what the user
+    // scans.
     return {
         44,
-        90,
+        84,
         220,
-        320,
-        84
+        210,
+        96
     };
 }
 
@@ -64,7 +73,12 @@ void restoreServerColumnWidths(QHeaderView* header, const QMap<QString, int>& wi
     for (int index = 0; index < keys.size() && index < header->count(); ++index) {
         const auto it = effectiveWidths.constFind(keys.at(index));
         if (it != effectiveWidths.constEnd() && it.value() > 0) {
-            header->resizeSection(index, it.value());
+            // Clamped per column (Result capped, the rest bounded) before
+            // the workspace fit clamps the total to the viewport, so a
+            // width saved on a wide display cannot restore absurd here.
+            header->resizeSection(
+                index,
+                ServerTableColumnLayoutPolicy::clampPreferredWidth(index, it.value()));
         }
     }
 }
@@ -82,6 +96,24 @@ QMap<QString, int> captureServerColumnWidths(const QHeaderView* header)
             continue;
         }
         widths.insert(keys.at(index), header->sectionSize(index));
+    }
+    widths.insert(manualServerColumnWidthsKey(), ManualServerColumnWidthsMarker);
+
+    return widths;
+}
+
+QMap<QString, int> captureServerColumnWidths(const QList<int>& preferredWidths)
+{
+    QMap<QString, int> widths;
+    const QStringList keys = serverColumnKeys();
+    for (int index = 0; index < keys.size() && index < preferredWidths.size(); ++index) {
+        if (index == ServerResultColumn) {
+            continue;
+        }
+        widths.insert(
+            keys.at(index),
+            ServerTableColumnLayoutPolicy::clampPreferredWidth(
+                index, preferredWidths.at(index)));
     }
     widths.insert(manualServerColumnWidthsKey(), ManualServerColumnWidthsMarker);
 
@@ -141,7 +173,7 @@ void applySplitPercent(QSplitter* splitter, int percent, int fallback)
     splitter->setSizes({firstSize, secondSize});
 }
 
-QPoint clampWindowPosition(const QPoint& topLeft, const QSize& size)
+QRect targetWorkingArea(const QPoint& topLeft, const QSize& size)
 {
     QList<QRect> workingAreas;
     const auto screens = QGuiApplication::screens();
@@ -165,6 +197,22 @@ QPoint clampWindowPosition(const QPoint& topLeft, const QSize& size)
         }
     }
 
+    return targetArea;
+}
+
+QSize clampWindowSize(const QPoint& topLeft, const QSize& size)
+{
+    const QRect targetArea = targetWorkingArea(topLeft, size);
+    if (!targetArea.isValid()) {
+        return size;
+    }
+    return QSize(qMin(size.width(), targetArea.width()),
+                 qMin(size.height(), targetArea.height()));
+}
+
+QPoint clampWindowPosition(const QPoint& topLeft, const QSize& size)
+{
+    const QRect targetArea = targetWorkingArea(topLeft, size);
     if (!targetArea.isValid()) {
         return topLeft;
     }

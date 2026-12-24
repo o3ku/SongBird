@@ -1,21 +1,8 @@
 #pragma once
 
-#include <optional>
-
 #include <QString>
 
-// The four environment variables this app manages, with `std::optional` so "the variable was
-// absent" is distinguishable from "the variable was present and empty". That distinction is load
-// bearing for the same reason it is in SystemProxySnapshot: an empty-but-present variable is a real
-// state a user can create, and restoring it must not delete the value.
-struct TerminalProxySnapshot {
-    std::optional<QString> httpProxy;
-    std::optional<QString> httpsProxy;
-    std::optional<QString> allProxy;
-    std::optional<QString> noProxy;
-
-    bool valid = false;
-};
+#include "common/TerminalProxySnapshot.h"
 
 // The terminal/process proxy environment variables, reduced to the operations its callers use.
 //

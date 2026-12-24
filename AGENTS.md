@@ -35,7 +35,7 @@ A shared `appcore/` class must not grow a seam that exists for one host only. Th
 
 ## Configuration Persistence
 
-`JsonConfigRepository`; primary config at runtime (e.g. `songbird.json`), state beside it as `<base>.state.json`. Primary data via `JsonConfigSerialization`; state-only data (UI state, `serverStates[].testResult`) via `JsonConfigStateSerialization`. No legacy names like `guiNConfig.json`.
+`JsonConfigRepository`; primary config at runtime (e.g. `songbird.json`), user state beside it as `<base>.state.json` (UI state, favorites, location assignments), runtime state under `AppData\Local\SongBird\runtime` (proxy snapshots, `serverStates[].testResult`, generated configs, core.pid, core cache) -- deleting the runtime directory must not affect normal use. Primary data via `JsonConfigSerialization`; state via `JsonConfigStateSerialization` (legacy combined state files are read merged and split on save). Generated configs are deleted on stop and on exit (custom server source files at generated-looking paths are preserved). No legacy names like `guiNConfig.json`.
 
 ## Testing Guidelines
 
@@ -44,16 +44,14 @@ Qt Test via CTest; add/update tests in `tests/` for changes in `runtime/`, `serv
 ## SongBird Runtime Rules
 
 - Proxy activation is the `AppBootstrap::RuntimePhase` state machine (`EnvironmentCleanup → … → ApplySystemProxy → Proxying|Stopped`); keep checklist wording aligned with phases.
-- An inconclusive node probe is never fed to `RoutingScorePolicy::recordResult()`.
-- Node selection goes through `RoutingScorePolicy::shouldSwitch()` (EWMA + breaker + 25% margin + 10 min hold) — never raw rank comparison, no inline cooldowns; active node = `activeServerIdFor(config, activeServerId_)`. Failed health checks are recorded as failures *before* asking whether to move.
+- Node selection: fixed-node mode pins one node; location-group mode (location view + auto-switch preference) delegates selection to the core via `runtime/GroupPlan.h` (top-10 speed-tested subset, UDP-incapable filtered; sing-box urltest / mihomo url-test / xray balancer) and the app only observes through the loopback control API (random port + secret, never persisted). App-side `AutoSwitchGroupLogic` warm probing and health warnings are suppressed in group mode. SongBird stays shell/control plane: prefer core features over app-side reimplementation.
 - Outbound: `OutboundLivenessProbeService` is the only gate; `OutboundLocationProbeService` is display-only and never feeds `computeProxyUiState()`.
 - Runtime UI flows from `RuntimeStateSnapshot`; toolbar state through `ProxyToolbarController` only.
 - Background work (subscription updates, speed tests, imports) respects `BackgroundTaskCoordinator` during activation.
 - Subscription chain invariants (pinned by tests): parser order (share URLs → sip008 → sing-box → Clash → base64), JSON-parsable Clash documents read as JSON, fresh `QJsonObject` per YAML node, quote-aware `splitKeyValue()`/`stripComment()`, `skippedTypes` union across passes, parse failure ≠ download failure (`failStreak`), conditional requests + ≤3 retries with interruption checks inside the loop, batches ordered not parallel (`SubscriptionUpdateOrder`; `updateInternal()` stays serial).
 - `NodeFingerprint::compute()` (coarse, dedup/export) and `SubscriptionService::serverReuseKey()` (fine, test-result carry) are distinct — never merge.
 - Export is three layers: stateless `services/ExportService`, `MainWindow` via injected providers (`ui/` never includes `ExportService`), `AppBootstrap` resolving ids. New format = provider + action, never teach the window `VmessItem`.
-- Terminal proxy (`ITerminalProxyService`) is implemented and tested but **deliberately not wired** — wiring needs config field + checkbox + plan decision + member + apply/restore calls + startup leftover check, not the checkbox alone.
-- `HealthStripPolicy` (24 hour cells, worst-in-hour, strict 24-cell decode) is persisted but not displayed yet — deliberate.
+- Terminal proxy (`ITerminalProxyService`) is opt-in (`ui.terminalProxyEnabled`, General settings): applied on session activation and immediately on toggle, restored on stop/exit (a failed restore keeps the snapshot for retry), snapshot persisted in the state file like the system-proxy snapshot, and a startup leftover check removes values a dead session left behind at any loopback port. Only newly opened terminals see the variables.
 - One version declaration: `project(SongBird VERSION x.y.z)`; never hardcode elsewhere (`tests/` exempt).
 - Cores run in a Windows Job Object (handle never closed); PID file + `CoreProcessCleanupService` remain fallback.
 - Shutdown is bounded (`BackgroundThreadTracker` + `ThreadShutdown.h`); stuck worker → `abandonProcessAfterStuckThread()`, never unwind.

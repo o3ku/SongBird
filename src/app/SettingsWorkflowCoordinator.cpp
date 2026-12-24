@@ -2,6 +2,10 @@
 
 #include <utility>
 
+#include <QMetaObject>
+#include <QThread>
+
+#include "common/BackgroundThreadLaunch.h"
 #include "ui/dialogs/SettingsDialog.h"
 
 SettingsWorkflowCoordinator::SettingsWorkflowCoordinator(Dependencies dependencies, QObject* parent)
@@ -109,7 +113,25 @@ void SettingsWorkflowCoordinator::handleCoreDownload(CoreType requestedCoreType,
 
             if (result.success && deps_.existingCoreTypes && deps_.detectCoreVersion) {
                 dialogGuard->setExistingCoreTypes(deps_.existingCoreTypes());
-                dialogGuard->setCoreVersion(requestedCoreType, deps_.detectCoreVersion(requestedCoreType));
+                // Probing the version runs the core binary; keep it off the
+                // GUI thread like the dialog-open probes.
+                const auto detectCoreVersion = deps_.detectCoreVersion;
+                const std::weak_ptr<char> lifetimeGuard =
+                    deps_.lifetimeGuard ? deps_.lifetimeGuard() : std::weak_ptr<char>{};
+                QThread* thread = launchBackgroundThread(
+                    [dialogGuard, requestedCoreType, detectCoreVersion, lifetimeGuard]() {
+                        const QString version = detectCoreVersion(requestedCoreType);
+                        if (!dialogGuard.isNull() && !lifetimeGuard.expired()) {
+                            QMetaObject::invokeMethod(dialogGuard.data(),
+                                [dialogGuard, requestedCoreType, version]() {
+                                    if (!dialogGuard.isNull()) {
+                                        dialogGuard->setCoreVersion(requestedCoreType, version);
+                                    }
+                                }, Qt::QueuedConnection);
+                        }
+                    },
+                    deps_.trackBackgroundThread);
+                thread->start();
             }
             dialogGuard->finishCoreUpdate(requestedCoreType, result.success, result.message);
         });

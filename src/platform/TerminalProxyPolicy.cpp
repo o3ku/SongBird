@@ -32,21 +32,21 @@ QString defaultNoProxy()
     return QStringLiteral("localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16");
 }
 
-bool shouldRestoreOnShutdown(const TerminalProxySnapshot& snapshot, int httpPort)
+bool shouldRestoreOnShutdown(const TerminalProxySnapshot& snapshot)
 {
     if (!snapshot.valid) {
         return false;
     }
 
-    // A snapshot pointing at our own port means the session that captured it was already ours (the
-    // crashed-session case). Restoring it would re-apply a dead endpoint, so the caller clears
-    // instead.
-    const QString ours = proxyUrl(httpPort);
-    if (!ours.isEmpty()) {
-        if (snapshot.httpProxy.has_value() && isOurValue(*snapshot.httpProxy, httpPort)) {
-            return false;
-        }
-        if (snapshot.httpsProxy.has_value() && isOurValue(*snapshot.httpsProxy, httpPort)) {
+    // A snapshot pointing at our own value (any port: the port may have been changed since the
+    // session that captured it) means that session was already ours -- the crashed-session case.
+    // Restoring it would re-apply a dead endpoint, so the caller clears instead. All three
+    // variables are checked: enable() writes the same URL to each, so any one of them carrying
+    // our value marks the snapshot as ours.
+    const std::optional<QString>* values[] = {
+        &snapshot.httpProxy, &snapshot.httpsProxy, &snapshot.allProxy};
+    for (const std::optional<QString>* value : values) {
+        if (value->has_value() && isOurValue(**value)) {
             return false;
         }
     }
@@ -54,23 +54,24 @@ bool shouldRestoreOnShutdown(const TerminalProxySnapshot& snapshot, int httpPort
     return true;
 }
 
-bool isOurValue(const QString& value, int httpPort)
+bool isOurValue(const QString& value)
 {
-    const QString expected = proxyUrl(httpPort);
-    if (expected.isEmpty()) {
-        return false;
-    }
     // Compare through QUrl so a trailing slash or a different case in the scheme still matches: the
     // point is to recognise our own value, and a strict string compare would miss the spellings a
-    // user or another tool could have normalised it to.
+    // user or another tool could have normalised it to. The port is deliberately not compared
+    // against the configured one (see the header): any valid port on 127.0.0.1 in the exact shape
+    // proxyUrl() writes is ours to clean up.
     const QUrl actual(value.trimmed());
-    const QUrl wanted(expected);
-    if (!actual.isValid() || !wanted.isValid()) {
-        return value.trimmed().compare(expected, Qt::CaseInsensitive) == 0;
+    if (!actual.isValid()) {
+        return false;
     }
-    return actual.scheme().compare(wanted.scheme(), Qt::CaseInsensitive) == 0
-        && actual.host().compare(wanted.host(), Qt::CaseInsensitive) == 0
-        && actual.port() == wanted.port();
+    return actual.scheme().compare(QStringLiteral("http"), Qt::CaseInsensitive) == 0
+        && actual.host().compare(QString::fromLatin1(kLoopbackHost), Qt::CaseInsensitive) == 0
+        && actual.port() > 0
+        && actual.userInfo().isEmpty()
+        && (actual.path().isEmpty() || actual.path() == QStringLiteral("/"))
+        && !actual.hasQuery()
+        && !actual.hasFragment();
 }
 
 } // namespace TerminalProxyPolicy

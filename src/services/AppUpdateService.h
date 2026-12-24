@@ -17,6 +17,9 @@ struct AppUpdateCheckResult {
     QUrl releaseUrl;
     QString assetName;
     QUrl assetDownloadUrl;
+    QString assetSha256Digest;
+    qint64 assetSizeBytes = 0;
+    bool metadataFromMirror = false;
 };
 
 class AppUpdateService {
@@ -30,11 +33,16 @@ public:
         bool allowPrerelease,
         const CoreAssetPlatform& platform,
         AppUpdateCheckResult* result) const;
+    // `expectedSha256Digest`/`expectedSizeBytes` come from the release
+    // metadata; bytes that do not match are discarded and the next source
+    // is tried. Empty digest means the release publishes none.
     OperationResult downloadUpdate(
         const QUrl& downloadUrl,
         const QString& assetName,
         const QString& targetDirectory,
-        QString* savedPath) const;
+        QString* savedPath,
+        const QString& expectedSha256Digest = {},
+        qint64 expectedSizeBytes = 0) const;
 
 private:
     DownloadHandler downloadHandler_;

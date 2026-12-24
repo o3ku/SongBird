@@ -28,6 +28,7 @@
 #include "appcore/TunRuntimeState.h"
 #include "common/AppPaths.h"
 #include "common/BackgroundThreadLaunch.h"
+#include "common/LocalInboundPorts.h"
 #include "common/SingBoxPaths.h"
 #include "common/ThreadShutdown.h"
 #include "runtime/ClientConfigWriter.h"
@@ -316,6 +317,8 @@ void ProxySession::setDirectConnectivityCheck(DirectConnectivityCheck check)
 void ProxySession::start(const StartRequest& request)
 {
     currentRequest_ = request;
+    groupPlanRendered_ = false;
+    controlEndpointRendered_ = false;
     startInternal(
         request.skipTunCleanup,
         false,
@@ -334,6 +337,8 @@ void ProxySession::restartIfRunning(const StartRequest& request)
     }
 
     currentRequest_ = request;
+    groupPlanRendered_ = false;
+    controlEndpointRendered_ = false;
     postStopAction_ = PostStop::Restart{request.showOverlay};
     stopInternal(false, false);
 }
@@ -410,6 +415,25 @@ bool ProxySession::outboundReachable() const
     return outboundReachable_;
 }
 
+bool ProxySession::groupPlanRendered() const
+{
+    return groupPlanRendered_;
+}
+
+bool ProxySession::controlEndpointRendered() const
+{
+    return controlEndpointRendered_;
+}
+
+std::optional<LoopbackControlEndpoint::Endpoint>
+ProxySession::renderedControlEndpoint() const
+{
+    if (!controlEndpointRendered_) {
+        return std::nullopt;
+    }
+    return currentRequest_.controlEndpoint;
+}
+
 bool ProxySession::isManagedProxyActive() const
 {
     return managedSystemProxyActive_;
@@ -459,7 +483,16 @@ void ProxySession::setPhase(Phase phase)
         // new watch has to earn its warning again from zero rather than inheriting a count.
         setServerWarning(QString());
         healthWatch_->notifyFreshActivation();
-        healthWatch_->arm();
+        // Group mode: the core picks and switches members itself, so a failed
+        // availability probe says nothing about a fixed node and the watch
+        // would only false-alarm. Leave it disarmed (leaving Proxying already
+        // cancelled any previous watch); fixed-node mode arms as before.
+        // The rendered outcome decides, not the request: a plan that fell
+        // back to the fixed node on this core is a fixed node, and its
+        // health is this watch's to report.
+        if (!groupPlanRendered_) {
+            healthWatch_->arm();
+        }
     } else {
         healthWatch_->cancel();
     }
@@ -509,8 +542,15 @@ void ProxySession::startInternal(
     QStringList auxiliaryConfigPaths;
     deps_.configWriter.setExistingCoreTypes(currentRequest_.existingCoreTypes);
     deps_.configWriter.setRuntimeCoreInfo(coreInfo);
+    ClientConfigWriter::RenderOutcome renderOutcome;
     const OperationResult writeResult = deps_.configWriter.writeClientConfigs(
-        currentRequest_.config, server, coreConfigPath, &auxiliaryConfigPaths);
+        currentRequest_.config, server, coreConfigPath, &auxiliaryConfigPaths,
+        currentRequest_.groupPlan, currentRequest_.controlEndpoint, &renderOutcome);
+    // The rendered truth for this attempt, whatever was requested: a
+    // failed write renders nothing, and a fallback renders a fixed node.
+    groupPlanRendered_ = writeResult.success && renderOutcome.groupRendered;
+    controlEndpointRendered_ = writeResult.success
+        && renderOutcome.controlEndpointRendered;
     if (!writeResult.success) {
         setCheckpointStatus(CoreStartupCheckpointStatus::Failed, validateConfigStep, writeResult.message);
         failStartup(writeResult);
@@ -553,15 +593,15 @@ void ProxySession::startInternal(
         runtimeResourcesResult.message);
 
     if (!deps_.environment.skipCoreChecks()) {
-        setCheckpointStatus(CoreStartupCheckpointStatus::Started, validateConfigStep,
-            QFileInfo(coreInfo.program).fileName());
-        const OperationResult preflightResult = validateCoreConfigBeforeStart(coreInfo, coreConfigPath);
-        if (!preflightResult.success) {
-            setCheckpointStatus(CoreStartupCheckpointStatus::Failed, validateConfigStep, preflightResult.message);
-            failStartup(preflightResult);
+        if (preflightActivationId_ != activationId_ || preflightStage_ < 1) {
+            setCheckpointStatus(CoreStartupCheckpointStatus::Started, validateConfigStep,
+                QFileInfo(coreInfo.program).fileName());
+            validateCoreConfigAsync(coreInfo, coreConfigPath, validateConfigStep, 1,
+                skipTunCleanup, showStartupOverlay);
             return;
         }
-        setCheckpointStatus(CoreStartupCheckpointStatus::Passed, validateConfigStep, preflightResult.message);
+        setCheckpointStatus(CoreStartupCheckpointStatus::Passed, validateConfigStep,
+            QCoreApplication::translate("ProxySession", "Core configuration validated."));
     } else {
         setCheckpointStatus(CoreStartupCheckpointStatus::Skipped, validateConfigStep,
             QCoreApplication::translate("ProxySession", "Startup checks are disabled."));
@@ -596,17 +636,13 @@ void ProxySession::startInternal(
         }
         auxiliaryCoreInfo.workingDirectory = QFileInfo(auxiliaryProgram).absolutePath();
 
-        if (!deps_.environment.skipCoreChecks()) {
+        if (!deps_.environment.skipCoreChecks()
+            && (preflightActivationId_ != activationId_ || preflightStage_ < 2)) {
             setCheckpointStatus(CoreStartupCheckpointStatus::Started, startTunRuntimeStep,
                 QCoreApplication::translate("ProxySession", "Validating TUN compatibility relay."));
-            const OperationResult auxiliaryPreflightResult = validateCoreConfigBeforeStart(
-                auxiliaryCoreInfo, auxiliaryConfigPaths.constFirst());
-            if (!auxiliaryPreflightResult.success) {
-                setCheckpointStatus(CoreStartupCheckpointStatus::Failed, startTunRuntimeStep,
-                    auxiliaryPreflightResult.message);
-                failStartup(auxiliaryPreflightResult);
-                return;
-            }
+            validateCoreConfigAsync(auxiliaryCoreInfo, auxiliaryConfigPaths.constFirst(),
+                startTunRuntimeStep, 2, skipTunCleanup, showStartupOverlay);
+            return;
         }
 
         stopAuxiliaryCore();
@@ -1416,14 +1452,35 @@ void ProxySession::stopInternal(bool immediate, bool clearPostStopAction)
     stopAuxiliaryCore(true);
 
     if (cleanupTunSynchronously) {
+        // Exit path: the synchronous removal can wait 32s for the adapter
+        // to disappear, freezing shutdown (and Windows may kill the process
+        // first anyway). Fire it asynchronously; a leftover adapter is
+        // removed by the next launch's pre-start cleanup.
         setTunCleanupState(TunCleanupState::Idle);
-        removeStaleTunAdapter();
+        removeStaleTunAdapterAsync([this](const OperationResult& result) {
+            emit logMessage(result.message);
+        });
     }
     cancelActivation();
     emit statusSyncRequested();
+    if (!deps_.mainCore.isRunning() && clearPostStopAction && !cleanupTunSynchronously) {
+        // Core already dead (e.g. stop pressed during crash-restart delay):
+        // no exit event will arrive to clean TUN or announce stopped.
+        if (shouldCleanupTunAfterCoreStop(
+                deps_.environment.isWindowsPlatform(), coreTunEnabledAtStart_)
+            && tunCleanupState_ == TunCleanupState::Idle) {
+            setTunCleanupState(TunCleanupState::Cleaning);
+            removeStaleTunAdapterAsync([this](const OperationResult& result) {
+                setTunCleanupState(TunCleanupState::Idle);
+                emit logMessage(result.message);
+            });
+        }
+        coreTunEnabledAtStart_ = false;
+        emit stopped();
+    }
 }
 
-void ProxySession::handleCoreExited(int exitCode, int status, bool stopRequested, bool auxiliary)
+void ProxySession::handleCoreExited  (int exitCode, int status, bool stopRequested, bool auxiliary)
 {
     if (!auxiliary) {
         setPhase(Phase::Stopped);
@@ -1546,11 +1603,33 @@ void ProxySession::handleCoreExited(int exitCode, int status, bool stopRequested
     if (restartDecision.action == ProxyCrashRestartPolicy::Action::DisableAfterTunConflict
         || restartDecision.action == ProxyCrashRestartPolicy::Action::DisableRestart) {
         emit logMessage(restartDecision.message);
+        if (auxiliary) {
+            // The main core is still running into a dead TUN relay; ending
+            // the session means stopping it too, or traffic black-holes
+            // behind a Proxying UI.
+            setPhase(Phase::Stopped);
+            cancelActivation();
+            clearAppliedProxyAfterStopped();
+            deps_.mainCore.stop(true);
+        }
+        if (shouldCleanupTunAfterCoreStop(
+                deps_.environment.isWindowsPlatform(), coreTunEnabledAtStart_ || tunEnabledAtCoreExit)
+            && tunCleanupState_ == TunCleanupState::Idle) {
+            setTunCleanupState(TunCleanupState::Cleaning);
+            removeStaleTunAdapterAsync([this](const OperationResult& result) {
+                setTunCleanupState(TunCleanupState::Idle);
+                emit logMessage(result.message);
+            });
+        }
+        coreTunEnabledAtStart_ = false;
         // Forget like a failed startup: the exit above already ran its undo, and nothing will be
         // around to retry a write that failed.
         managedSystemProxyActive_ = false;
         clearProxyStateAfterStopped();
         emit statusSyncRequested();
+        // stopped first so upper layers restore terminal proxy and other
+        // session-scoped state; failed carries the reason.
+        emit stopped();
         emit failed(restartDecision.message);
         return;
     }
@@ -1616,6 +1695,43 @@ void ProxySession::setTunCleanupState(TunCleanupState state)
     tunCleanupState_ = state;
 }
 
+void ProxySession::validateCoreConfigAsync(
+    const CoreInfo& coreInfo,
+    const QString& configPath,
+    const QString& step,
+    int stage,
+    bool skipTunCleanup,
+    bool showStartupOverlay)
+{
+    const QString activationId = activationId_;
+    const quint64 resumeId = ++pendingResumeId_;
+    const std::weak_ptr<char> guard = lifetimeGuard_;
+    QThread* thread = launchBackgroundThread(
+        [this, coreInfo, configPath, step, stage, skipTunCleanup, showStartupOverlay,
+         activationId, resumeId, guard]() {
+            const OperationResult result = validateCoreConfigBeforeStart(coreInfo, configPath);
+            QMetaObject::invokeMethod(this, [this, result, step, stage, skipTunCleanup,
+                showStartupOverlay, activationId, resumeId, guard]() {
+                if (guard.expired() || shuttingDown_.load()
+                    || resumeId != pendingResumeId_
+                    || activationId != activationId_
+                    || phase_ == Phase::Stopping || phase_ == Phase::Stopped) {
+                    return;
+                }
+                if (!result.success) {
+                    setCheckpointStatus(CoreStartupCheckpointStatus::Failed, step, result.message);
+                    failStartup(result);
+                    return;
+                }
+                preflightActivationId_ = activationId;
+                preflightStage_ = stage;
+                startInternal(skipTunCleanup, true, showStartupOverlay);
+            }, Qt::QueuedConnection);
+        },
+        [this](QThread* worker) { trackBackgroundThread(worker); });
+    thread->start();
+}
+
 void ProxySession::removeStaleTunAdapterAsync(const std::function<void(const OperationResult&)>& completion)
 {
     const std::weak_ptr<char> guard = lifetimeGuard_;
@@ -1646,6 +1762,22 @@ void ProxySession::stopAuxiliaryCore(bool immediate)
 
 // --- Crash restart ---
 
+void ProxySession::regenerateControlEndpoint()
+{
+    if (!currentRequest_.controlEndpoint.has_value()) {
+        return;
+    }
+    const Config& config = currentRequest_.config;
+    const LoopbackControlEndpoint::Endpoint fresh = LoopbackControlEndpoint::generate(
+        {LocalInboundPorts::httpPort(config),
+         effectiveLocalPort(config.localPort),
+         LocalInboundPorts::locationProbePort(config),
+         currentRequest_.controlEndpoint->port});
+    if (fresh.isValid()) {
+        currentRequest_.controlEndpoint = fresh;
+    }
+}
+
 void ProxySession::scheduleCoreRestart(const QString& reason, bool auxiliary, int delayMs)
 {
     if (shuttingDown_.load()) {
@@ -1661,6 +1793,13 @@ void ProxySession::scheduleCoreRestart(const QString& reason, bool auxiliary, in
         QObject::connect(slot, &QTimer::timeout, this, [this, auxiliary]() {
             if (shuttingDown_.load()) {
                 return;
+            }
+            if (!auxiliary) {
+                // The control port is probed, not reserved: a squatter
+                // winning the race can be why the core just died, so the
+                // retry gets a fresh endpoint instead of dying on the
+                // same port up to the crash-restart ceiling.
+                regenerateControlEndpoint();
             }
 
             if (!auxiliary && currentRequest_.config.tun().tunModeItem.enableTun) {
@@ -1689,6 +1828,17 @@ void ProxySession::scheduleCoreRestart(const QString& reason, bool auxiliary, in
                 return;
             }
 
+            if (auxiliary) {
+                // The relay died while the main core is still up: startInternal
+                // would be rejected as an overlapping start and TUN would keep
+                // pointing at a dead relay. Restart the whole session through
+                // the post-stop path instead.
+                emit logMessage(QCoreApplication::translate("ProxySession",
+                    "TUN relay core exited; restarting the whole session."));
+                postStopAction_ = PostStop::Restart{false};
+                stopInternal(false, false);
+                return;
+            }
             startInternal(false, false, false);
         });
     }

@@ -226,6 +226,13 @@ void ThreadShutdownTests::defaultRecordPathIsAnAbsoluteLogFile()
     const QString path = defaultShutdownRecordPath();
     QVERIFY(path.endsWith(QStringLiteral("shutdown-hang.log")));
     QVERIFY(QDir::isAbsolutePath(path));
+    // Beside the logs in the local data directory, one SongBird level.
+    const QString cleaned = QDir::cleanPath(path);
+    QVERIFY2(cleaned.endsWith(QStringLiteral("SongBird/shutdown-hang.log")), qPrintable(cleaned));
+    QVERIFY2(!cleaned.contains(QStringLiteral("SongBird/SongBird")), qPrintable(cleaned));
+#ifdef Q_OS_WIN
+    QVERIFY2(cleaned.contains(QStringLiteral("AppData/Local/SongBird/")), qPrintable(cleaned));
+#endif
 }
 
 void ThreadShutdownTests::collectWaitsForACooperativeWorkerWithoutNamingIt()

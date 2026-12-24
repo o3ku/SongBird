@@ -15,6 +15,7 @@
 
 #include <utility>
 
+#include "common/DownloadIntegrity.h"
 #include "common/GitHubMirrorHelper.h"
 #include "common/GitHubUrls.h"
 #include "common/JsonFile.h"
@@ -29,7 +30,7 @@ constexpr int kAppUpdateMetadataTimeoutMs = ServiceTimeouts::kDefaultNetworkTime
 constexpr int kAppUpdateDownloadTimeoutMs = ServiceTimeouts::kLargeDownloadTimeoutMs;
 constexpr int kCancellationPollIntervalMs = ServiceTimeouts::kCancellationPollIntervalMs;
 
-OperationResult downloadBytesWithNetwork(const QUrl& url, QByteArray* content, int timeoutMs)
+OperationResult downloadBytesWithNetwork(const QUrl& url, QByteArray* content, int timeoutMs, qint64 maxBytes)
 {
     if (content == nullptr) {
         return OperationResult::fail(
@@ -47,6 +48,7 @@ OperationResult downloadBytesWithNetwork(const QUrl& url, QByteArray* content, i
 
     bool timedOut = false;
     bool cancelled = false;
+    bool tooLarge = false;
     QEventLoop loop;
     QTimer timeoutTimer;
     QTimer cancellationTimer;
@@ -54,6 +56,10 @@ OperationResult downloadBytesWithNetwork(const QUrl& url, QByteArray* content, i
     cancellationTimer.setInterval(kCancellationPollIntervalMs);
 
     QNetworkReply* reply = manager.get(request);
+    QObject::connect(reply, &QNetworkReply::downloadProgress, reply,
+        [reply, maxBytes, &tooLarge](qint64 received, qint64) {
+            if (maxBytes > 0 && received > maxBytes) { tooLarge = true; reply->abort(); }
+        });
     QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
     QObject::connect(&timeoutTimer, &QTimer::timeout, &loop, [&]() {
         timedOut = true;
@@ -83,6 +89,12 @@ OperationResult downloadBytesWithNetwork(const QUrl& url, QByteArray* content, i
         return OperationResult::cancel(
             QCoreApplication::translate("AppUpdateService", "Update check was canceled."));
     }
+    if (tooLarge) {
+        reply->deleteLater();
+        return OperationResult::fail(QCoreApplication::translate(
+            "AppUpdateService", "Download exceeded the %1 MB size limit and was aborted.")
+            .arg(maxBytes / (1024 * 1024)));
+    }
     if (timedOut) {
         reply->deleteLater();
         return OperationResult::fail(
@@ -101,6 +113,12 @@ OperationResult downloadBytesWithNetwork(const QUrl& url, QByteArray* content, i
 
     *content = reply->readAll();
     reply->deleteLater();
+    if (maxBytes > 0 && content->size() > maxBytes) {
+        content->clear();
+        return OperationResult::fail(QCoreApplication::translate(
+            "AppUpdateService", "Download exceeded the %1 MB size limit and was aborted.")
+            .arg(maxBytes / (1024 * 1024)));
+    }
     if (statusCode >= 400) {
         return OperationResult::fail(
             QCoreApplication::translate("AppUpdateService", "HTTP %1").arg(statusCode));
@@ -137,7 +155,9 @@ OperationResult AppUpdateService::checkForUpdate(
 
     QString lastError;
     AppUpdateRelease release;
-    for (const QUrl& candidateUrl : buildGitHubMirrorCandidateUrls(songbirdReleasesApiUrl())) {
+    // Metadata origin-first: it carries the digest package verification
+    // anchors on. Mirrors remain as fallback and are flagged as such.
+    for (const QUrl& candidateUrl : buildGitHubMetadataCandidateUrls(songbirdReleasesApiUrl())) {
         QThread* const currentThread = QThread::currentThread();
         if (currentThread != nullptr && currentThread->isInterruptionRequested()) {
             return OperationResult::cancel(
@@ -147,7 +167,8 @@ OperationResult AppUpdateService::checkForUpdate(
         QByteArray payload;
         const OperationResult downloadResult = downloadHandler_
             ? downloadHandler_(candidateUrl, &payload)
-            : downloadBytesWithNetwork(candidateUrl, &payload, kAppUpdateMetadataTimeoutMs);
+            : downloadBytesWithNetwork(
+                candidateUrl, &payload, kAppUpdateMetadataTimeoutMs, DownloadLimits::kMetadataBytes);
         if (downloadResult.cancelled) {
             return downloadResult;
         }
@@ -156,8 +177,15 @@ OperationResult AppUpdateService::checkForUpdate(
             continue;
         }
 
+        if (payload.size() > DownloadLimits::kMetadataBytes) {
+            lastError = QCoreApplication::translate(
+                "AppUpdateService", "Download exceeded the %1 MB size limit and was aborted.")
+                .arg(DownloadLimits::kMetadataBytes / (1024 * 1024));
+            continue;
+        }
         QString parseError;
         if (parseLatestAppRelease(payload, allowPrerelease, &release, &parseError)) {
+            result->metadataFromMirror = !isGitHubOriginUrl(candidateUrl);
             lastError.clear();
             break;
         }
@@ -180,6 +208,8 @@ OperationResult AppUpdateService::checkForUpdate(
     if (const AppUpdateReleaseAsset* asset = selectBestAppUpdateAsset(release.assets, platform)) {
         result->assetName = asset->name;
         result->assetDownloadUrl = asset->downloadUrl;
+        result->assetSha256Digest = asset->sha256Digest;
+        result->assetSizeBytes = asset->sizeBytes;
     }
     result->updateAvailable = CoreUpdateVersion::isNewerThan(release.tagName, currentVersion);
 
@@ -198,7 +228,9 @@ OperationResult AppUpdateService::downloadUpdate(
     const QUrl& downloadUrl,
     const QString& assetName,
     const QString& targetDirectory,
-    QString* savedPath) const
+    QString* savedPath,
+    const QString& expectedSha256Digest,
+    qint64 expectedSizeBytes) const
 {
     if (!downloadUrl.isValid()) {
         return OperationResult::fail(
@@ -230,9 +262,26 @@ OperationResult AppUpdateService::downloadUpdate(
         packageBytes.clear();
         const OperationResult downloadResult = downloadHandler_
             ? downloadHandler_(candidateUrl, &packageBytes)
-            : downloadBytesWithNetwork(candidateUrl, &packageBytes, kAppUpdateDownloadTimeoutMs);
+            : downloadBytesWithNetwork(
+                candidateUrl, &packageBytes, kAppUpdateDownloadTimeoutMs, DownloadLimits::kPackageBytes);
         if (downloadResult.cancelled) {
             return downloadResult;
+        }
+        if (downloadResult.success && packageBytes.size() > DownloadLimits::kPackageBytes) {
+            lastError = QCoreApplication::translate(
+                "AppUpdateService", "Download exceeded the %1 MB size limit and was aborted.")
+                .arg(DownloadLimits::kPackageBytes / (1024 * 1024));
+            packageBytes.clear();
+            continue;
+        }
+        if (downloadResult.success && !packageBytes.isEmpty()
+            && !DownloadIntegrity::verifyDownloadedBytes(
+                packageBytes, expectedSha256Digest, expectedSizeBytes)) {
+            lastError = QCoreApplication::translate(
+                "AppUpdateService",
+                "Downloaded package failed SHA-256 verification and was discarded.");
+            packageBytes.clear();
+            continue;
         }
         if (downloadResult.success && !packageBytes.isEmpty()) {
             lastError.clear();

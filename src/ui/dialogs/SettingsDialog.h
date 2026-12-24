@@ -7,10 +7,13 @@
 #include "domain/models/Config.h"
 
 class QCheckBox;
+class QCloseEvent;
 class QDialogButtonBox;
+class QLabel;
 class QStackedLayout;
 class QTabBar;
 class QPushButton;
+class QShowEvent;
 class QWidget;
 class CoreSettingsPageWidget;
 class DnsSettingsPageWidget;
@@ -46,9 +49,29 @@ signals:
     void coreDownloadRequested(int coreTypeValue);
     void coreUpdateCancelRequested(int coreTypeValue);
 
+protected:
+    void showEvent(QShowEvent* event) override;
+    void closeEvent(QCloseEvent* event) override;
+    void reject() override;
+
 private:
     void setupUi();
     int coreSettingsTabIndex() const;
+    // OK gate: first invalid page is shown, marked and focused; false keeps
+    // the dialog open.
+    bool validatePages();
+    void wireDirtyTracking();
+    void markDirty();
+    void updateDirtyPresentation();
+    bool confirmDiscardEdits(const QString& actionText);
+    void clampToAvailableGeometry();
+
+    QLabel* dirtyStatusLabel_ = nullptr;
+    bool dirty_ = false;
+    bool suppressDirty_ = false;
+    // Stack index per page widget, for switching to the page that failed
+    // validation (the stack holds scroll-area wrappers, not the pages).
+    QList<QWidget*> settingsPages_;
 
     Config config_;
     GeneralSettingsPageWidget* generalSettingsPage_ = nullptr;

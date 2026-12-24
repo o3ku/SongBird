@@ -5,7 +5,9 @@
 #include <QFontMetrics>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QColor>
 #include <QLabel>
+#include <QPalette>
 #include <QLineEdit>
 #include <QProgressBar>
 #include <QPushButton>
@@ -25,6 +27,18 @@ void applyBoldSectionTitle(QLabel* label)
     QFont titleFont = label->font();
     titleFont.setBold(true);
     label->setFont(titleFont);
+}
+
+QLabel* makeMutedNote(QWidget* parent, const QString& text, const QString& objectName)
+{
+    auto* label = new QLabel(text, parent);
+    label->setObjectName(objectName);
+    label->setWordWrap(true);
+    AppTheme::applyCompactFont(label);
+    QPalette palette = label->palette();
+    palette.setColor(QPalette::WindowText, QColor(AppTheme::mutedTextColor()));
+    label->setPalette(palette);
+    return label;
 }
 
 } // namespace
@@ -68,7 +82,13 @@ void CoreSettingsPageWidget::setupUi()
 
     mux4SboxProtocolCombo_ = new QComboBox(this);
     mux4SboxProtocolCombo_->setObjectName(QStringLiteral("settingsMux4SboxProtocolCombo"));
-    mux4SboxProtocolCombo_->addItems(CoreSettingsPageSupport::singBoxMuxProtocolOptions());
+    for (const QString& option : CoreSettingsPageSupport::singBoxMuxProtocolOptions()) {
+        if (option.isEmpty()) {
+            mux4SboxProtocolCombo_->addItem(tr("(empty - no multiplexing)"), QString());
+        } else {
+            mux4SboxProtocolCombo_->addItem(option, option);
+        }
+    }
 
     xrayEnableFragmentCheck_ = new QCheckBox(tr("Enable fragmentation for TLS outbounds"), this);
     xrayEnableFragmentCheck_->setObjectName(QStringLiteral("settingsEnableFragmentCheck"));
@@ -76,7 +96,13 @@ void CoreSettingsPageWidget::setupUi()
     xrayDefaultUserAgentCombo_ = new QComboBox(this);
     xrayDefaultUserAgentCombo_->setObjectName(QStringLiteral("settingsDefaultUserAgentCombo"));
     xrayDefaultUserAgentCombo_->setEditable(true);
-    xrayDefaultUserAgentCombo_->addItems(CoreSettingsPageSupport::xrayUserAgentOptions());
+    for (const QString& option : CoreSettingsPageSupport::xrayUserAgentOptions()) {
+        if (option.isEmpty()) {
+            xrayDefaultUserAgentCombo_->addItem(tr("(empty - core default)"), QString());
+        } else {
+            xrayDefaultUserAgentCombo_->addItem(option, option);
+        }
+    }
 
     tunEnableLegacyProtectCheck_ =
         new QCheckBox(tr("Enable legacy protection (pre-socks relay for Xray)"), this);
@@ -87,13 +113,25 @@ void CoreSettingsPageWidget::setupUi()
     // the others. The sing-box ones are below, the Xray ones after them.
     proxyServerDnsEdit_ = new QLineEdit(this);
     proxyServerDnsEdit_->setObjectName(QStringLiteral("settingsProxyServerDnsEdit"));
-    proxyServerDnsEdit_->setPlaceholderText(QStringLiteral("https://1.1.1.1/dns-query"));
+    proxyServerDnsEdit_->setPlaceholderText(
+        tr("Leave empty to use the direct DNS"));
+    connect(proxyServerDnsEdit_, &QLineEdit::textChanged, this, [this]() {
+        proxyServerDnsEdit_->setStyleSheet(QString());
+    });
     proxyServerDnsEdit_->setToolTip(tr("Resolves the proxy server's own hostname. Empty uses the direct DNS."));
     blockBindingQueryCheck_ = new QCheckBox(tr("Block binding query"), this);
     blockBindingQueryCheck_->setObjectName(QStringLiteral("settingsBlockBindingQueryCheck"));
     globalFakeIpCheck_ = new QCheckBox(tr("Global FakeIP"), this);
     globalFakeIpCheck_->setObjectName(QStringLiteral("dnsGlobalFakeIpCheck"));
     globalFakeIpCheck_->setToolTip(tr("Resolve every domain through FakeIP, not only proxied ones. Requires FakeIP on the DNS page."));
+    globalFakeIpDisabledReason_ = makeMutedNote(
+        this,
+        tr("Requires FakeIP on the DNS page."),
+        QStringLiteral("settingsGlobalFakeIpDisabledReason"));
+    legacyProtectDisabledReason_ = makeMutedNote(
+        this,
+        tr("Requires TUN mode on the TUN page."),
+        QStringLiteral("settingsLegacyProtectDisabledReason"));
 
     serveStaleCheck_ = new QCheckBox(tr("Serve stale DNS cache"), this);
     serveStaleCheck_->setObjectName(QStringLiteral("settingsServeStaleCheck"));
@@ -101,7 +139,11 @@ void CoreSettingsPageWidget::setupUi()
     parallelQueryCheck_->setObjectName(QStringLiteral("settingsParallelQueryCheck"));
     directExpectedIpsEdit_ = new QLineEdit(this);
     directExpectedIpsEdit_->setObjectName(QStringLiteral("settingsDirectExpectedIpsEdit"));
-    directExpectedIpsEdit_->setPlaceholderText(tr("Comma-separated IPs"));
+    directExpectedIpsEdit_->setPlaceholderText(
+        tr("Comma-separated IPs, CIDR or geoip: entries; empty = no expectation"));
+    connect(directExpectedIpsEdit_, &QLineEdit::textChanged, this, [this]() {
+        directExpectedIpsEdit_->setStyleSheet(QString());
+    });
 
     AppTheme::applyCompactFont({
         enableCacheFile4SboxCheck_,
@@ -137,6 +179,10 @@ void CoreSettingsPageWidget::setupUi()
     coreProtocolSectionLayout->setContentsMargins(0, 0, 0, 0);
     coreProtocolSectionLayout->setSpacing(4);
     coreProtocolSectionLayout->addWidget(coreTypeTitle);
+    coreProtocolSectionLayout->addWidget(makeMutedNote(
+        this,
+        tr("Which core handles each protocol. Saved when you click OK."),
+        QStringLiteral("coreProtocolSectionNote")));
 
     auto* coreTypeWidget = new QWidget(this);
     auto* coreTypeGrid = new QGridLayout(coreTypeWidget);
@@ -223,6 +269,7 @@ void CoreSettingsPageWidget::setupUi()
         });
 
         row.setAllButton = new QPushButton(tr("Set All"), row.page);
+        row.setAllButton->setObjectName(QStringLiteral("coreSetAllButton_%1").arg(coreKey));
         row.setAllButton->setToolTip(tr("Set all protocols to %1").arg(coreTypeDisplayName(core)));
         AppTheme::applyCompactFont(row.setAllButton);
         row.downloadButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
@@ -291,11 +338,13 @@ void CoreSettingsPageWidget::setupUi()
             row.optionsLayout->addWidget(proxyServerDnsRow);
             row.optionsLayout->addWidget(blockBindingQueryCheck_);
             row.optionsLayout->addWidget(globalFakeIpCheck_);
+            row.optionsLayout->addWidget(globalFakeIpDisabledReason_);
             break;
         }
         case CoreType::Xray:
             row.optionsLayout->addWidget(xrayEnableFragmentCheck_);
             row.optionsLayout->addWidget(tunEnableLegacyProtectCheck_);
+            row.optionsLayout->addWidget(legacyProtectDisabledReason_);
             {
                 auto* userAgentRow = new QWidget(optionsWidget);
                 auto* userAgentLayout = new QHBoxLayout(userAgentRow);
@@ -340,6 +389,11 @@ void CoreSettingsPageWidget::setupUi()
 
     coreProtocolSectionLayout->addWidget(coreTypeWidget);
     coreLayout->addWidget(coreStatusTitle);
+    coreLayout->addWidget(makeMutedNote(
+        this,
+        tr("Install and update start immediately and are not undone by Cancel. "
+           "The other options on this page are saved when you click OK."),
+        QStringLiteral("coreStatusSectionNote")));
     coreLayout->addWidget(coreDetailTabs_, 1);
     coreLayout->addSpacing(8);
     coreLayout->addWidget(coreProtocolSection_);

@@ -1,8 +1,12 @@
 #include "persistence/JsonConfigStateSerialization.h"
 
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
+#include <QMap>
+#include <QStringList>
 
-#include "appcore/HealthStripPolicy.h"
 #include "persistence/JsonConfigUtils.h"
 
 namespace {
@@ -55,6 +59,37 @@ SystemProxySnapshot fromSystemProxySnapshotObject(const QJsonObject& object)
     return snapshot;
 }
 
+QJsonObject toTerminalProxySnapshotObject(const TerminalProxySnapshot& snapshot)
+{
+    QJsonObject object;
+    const auto writeCaptured = [&object](const QString& key, const std::optional<QString>& value) {
+        if (value.has_value()) {
+            object.insert(key, *value);
+        }
+    };
+    writeCaptured(QStringLiteral("httpProxy"), snapshot.httpProxy);
+    writeCaptured(QStringLiteral("httpsProxy"), snapshot.httpsProxy);
+    writeCaptured(QStringLiteral("allProxy"), snapshot.allProxy);
+    writeCaptured(QStringLiteral("noProxy"), snapshot.noProxy);
+    // Marker so an all-absent capture still round-trips as valid.
+    object.insert(QStringLiteral("valid"), true);
+    return object;
+}
+
+TerminalProxySnapshot fromTerminalProxySnapshotObject(const QJsonObject& object)
+{
+    TerminalProxySnapshot snapshot;
+    if (object.isEmpty()) {
+        return snapshot;
+    }
+    snapshot.valid = true;
+    snapshot.httpProxy = readCaptured(object, QStringLiteral("httpProxy"));
+    snapshot.httpsProxy = readCaptured(object, QStringLiteral("httpsProxy"));
+    snapshot.allProxy = readCaptured(object, QStringLiteral("allProxy"));
+    snapshot.noProxy = readCaptured(object, QStringLiteral("noProxy"));
+    return snapshot;
+}
+
 QJsonObject toUiStateObject(const Config& config)
 {
     QJsonObject ui;
@@ -77,6 +112,8 @@ QJsonObject toUiStateObject(const Config& config)
     writeIfNotDefault(ui, QStringLiteral("mainServerQrSplitPercent"), config.ui().mainServerQrSplitPercent, 78);
     writeIfTrue(ui, QStringLiteral("mainQrPreviewVisible"), config.ui().mainQrPreviewVisible);
     writeIfTrue(ui, QStringLiteral("mainProxyEnabled"), config.ui().mainProxyEnabled);
+    writeIfTrue(ui, QStringLiteral("terminalProxyEnabled"), config.ui().terminalProxyEnabled);
+    writeIfTrue(ui, QStringLiteral("showRealtimeTraffic"), config.ui().showRealtimeTraffic);
     writeIfTrue(ui, QStringLiteral("coreSetupPromptShown"), config.ui().coreSetupPromptShown);
 
     QJsonObject mainColumnWidths;
@@ -90,25 +127,17 @@ QJsonObject toUiStateObject(const Config& config)
     return ui;
 }
 
-QJsonArray toServerStateArray(const QList<VmessItem>& servers)
+// Per-server state splits with the rest: the hand-made assignment
+// (locationOverride, favorite) is user data and stays beside the config;
+// the measurement (testResult) is runtime state. favorite is only written
+// when set, so a state file written before this field existed reads back
+// identically to one written by a build that has it.
+QJsonArray toUserServerStateArray(const QList<VmessItem>& servers)
 {
     QJsonArray array;
     for (const VmessItem& server : servers) {
         QJsonObject object;
         writeIfNotEmpty(object, QStringLiteral("indexId"), server.indexId);
-        writeIfNotEmpty(object, QStringLiteral("testResult"), server.testResult);
-        // The health strip is state for the same reason testResult is: it is measured, not
-        // configured, and it belongs next to the other per-server measurement. Written through the
-        // policy's own decoder so a value the policy would reject is never persisted in the first
-        // place -- the encode()/decode() pair is the format, and this is the only writer.
-        const QList<HealthStripPolicy::Cell> cells = HealthStripPolicy::decode(server.healthStrip);
-        if (!cells.isEmpty()) {
-            writeIfNotEmpty(object, QStringLiteral("healthStrip"), HealthStripPolicy::encode(cells));
-        }
-        // Location grouping state sits beside the other per-server state: it is a hand-made
-        // assignment, not configuration, and it must survive a restart without touching the
-        // primary config file. favorite is only written when set, so a state file written before
-        // this field existed reads back identically to one written by a build that has it.
         writeIfNotEmpty(object, QStringLiteral("locationOverride"), server.locationOverride);
         if (server.favorite) {
             object.insert(QStringLiteral("favorite"), true);
@@ -120,15 +149,65 @@ QJsonArray toServerStateArray(const QList<VmessItem>& servers)
     return array;
 }
 
+QJsonArray toRuntimeServerStateArray(const QList<VmessItem>& servers)
+{
+    QJsonArray array;
+    for (const VmessItem& server : servers) {
+        QJsonObject object;
+        writeIfNotEmpty(object, QStringLiteral("indexId"), server.indexId);
+        writeIfNotEmpty(object, QStringLiteral("testResult"), server.testResult);
+        if (object.contains(QStringLiteral("indexId")) && object.size() > 1) {
+            array.append(object);
+        }
+    }
+    return array;
+}
+
+bool isRuntimeStateKey(const QString& key)
+{
+    return key == QStringLiteral("systemProxySnapshot")
+        || key == QStringLiteral("terminalProxySnapshot");
+}
+
+QString configBaseName(const QString& configPath)
+{
+    const QString baseName = QFileInfo(configPath).completeBaseName().trimmed();
+    return baseName.isEmpty() ? QStringLiteral("songbird") : baseName;
+}
+
 } // namespace
 
 namespace JsonConfigStateSerialization {
 
-void read(const QJsonObject& root, Config& config)
+QString userStatePathFor(const QString& configPath)
 {
-    config.systemProxySnapshot() = fromSystemProxySnapshotObject(
-        readObject(root, QStringLiteral("systemProxySnapshot")));
+    return QFileInfo(configPath).dir().filePath(
+        QStringLiteral("%1.state.json").arg(configBaseName(configPath)));
+}
 
+QString runtimeStatePathFor(const QString& configPath, const QString& runtimeDirectory)
+{
+    if (runtimeDirectory.trimmed().isEmpty()) {
+        return {};
+    }
+    // Hash of the absolute config path, so same-named configs in different
+    // directories get different runtime state files. Case-folded on Windows
+    // semantics: the same file reached through a differently-cased path is
+    // still the same config there.
+    QString identity = QDir::cleanPath(QFileInfo(configPath).absoluteFilePath());
+#if defined(Q_OS_WIN)
+    identity = identity.toLower();
+#endif
+    const QString hash = QString::fromLatin1(
+        QCryptographicHash::hash(identity.toUtf8(), QCryptographicHash::Sha256)
+            .toHex()
+            .left(12));
+    return QDir(runtimeDirectory).filePath(
+        QStringLiteral("%1.%2.runtime-state.json").arg(configBaseName(configPath), hash));
+}
+
+void readUserState(const QJsonObject& root, Config& config)
+{
     const QJsonObject ui = readObject(root, QStringLiteral("ui"));
     if (!ui.isEmpty()) {
         config.ui().mainLocationX = readInt(ui, QStringLiteral("mainLocationX"), config.ui().mainLocationX);
@@ -164,6 +243,10 @@ void read(const QJsonObject& root, Config& config)
             readBool(ui, QStringLiteral("mainQrPreviewVisible"), config.ui().mainQrPreviewVisible);
         config.ui().mainProxyEnabled =
             readBool(ui, QStringLiteral("mainProxyEnabled"), config.ui().mainProxyEnabled);
+        config.ui().terminalProxyEnabled =
+            readBool(ui, QStringLiteral("terminalProxyEnabled"), config.ui().terminalProxyEnabled);
+        config.ui().showRealtimeTraffic =
+            readBool(ui, QStringLiteral("showRealtimeTraffic"), config.ui().showRealtimeTraffic);
         config.ui().coreSetupPromptShown =
             readBool(ui, QStringLiteral("coreSetupPromptShown"), config.ui().coreSetupPromptShown);
 
@@ -197,16 +280,6 @@ void read(const QJsonObject& root, Config& config)
                 continue;
             }
 
-            if (object.contains(QStringLiteral("testResult"))) {
-                server.testResult = readString(object, QStringLiteral("testResult"));
-            }
-            if (object.contains(QStringLiteral("healthStrip"))) {
-                // Decoded rather than copied: a malformed strip yields an empty history, and an
-                // empty history renders as untested hours. Showing the wrong history would be worse
-                // than showing none, because the user would trust it.
-                server.healthStrip = HealthStripPolicy::encode(
-                    HealthStripPolicy::decode(readString(object, QStringLiteral("healthStrip"))));
-            }
             if (object.contains(QStringLiteral("locationOverride"))) {
                 // Not validated against the catalog here: persistence is a dumb copy, and the
                 // catalog's own normalize-at-read (LocationCatalog::resolvedLocationId) is what
@@ -219,14 +292,65 @@ void read(const QJsonObject& root, Config& config)
     }
 }
 
-void write(QJsonObject& root, const Config& config)
+void readRuntimeState(const QJsonObject& root, Config& config)
+{
+    // Only keys actually present override: the repository reads the legacy
+    // beside-config document first and the runtime document second, and an
+    // absent key in the newer document must not erase a value the legacy
+    // document still carries before the first split save has run.
+    if (root.contains(QStringLiteral("systemProxySnapshot"))) {
+        config.systemProxySnapshot() = fromSystemProxySnapshotObject(
+            readObject(root, QStringLiteral("systemProxySnapshot")));
+    }
+    if (root.contains(QStringLiteral("terminalProxySnapshot"))) {
+        config.terminalProxySnapshot() = fromTerminalProxySnapshotObject(
+            readObject(root, QStringLiteral("terminalProxySnapshot")));
+    }
+
+    const QJsonArray serverStates = readArray(root, QStringLiteral("serverStates"));
+    for (const QJsonValue& value : serverStates) {
+        if (!value.isObject()) {
+            continue;
+        }
+        const QJsonObject object = value.toObject();
+        if (!object.contains(QStringLiteral("testResult"))) {
+            continue;
+        }
+        const QString indexId = readString(object, QStringLiteral("indexId"));
+        if (indexId.trimmed().isEmpty()) {
+            continue;
+        }
+        for (VmessItem& server : config.collection().servers) {
+            if (server.indexId == indexId) {
+                server.testResult = readString(object, QStringLiteral("testResult"));
+                break;
+            }
+        }
+    }
+}
+
+void read(const QJsonObject& root, Config& config)
+{
+    readUserState(root, config);
+    readRuntimeState(root, config);
+}
+
+void writeUserState(QJsonObject& root, const Config& config)
 {
     root = QJsonObject();
 
     const QJsonObject ui = toUiStateObject(config);
     writeObjectIfNotEmpty(root, QStringLiteral("ui"), ui);
 
-    const QJsonArray serverStates = toServerStateArray(config.collection().servers);
+    const QJsonArray serverStates = toUserServerStateArray(config.collection().servers);
+    writeArrayIfNotEmpty(root, QStringLiteral("serverStates"), serverStates);
+}
+
+void writeRuntimeState(QJsonObject& root, const Config& config)
+{
+    root = QJsonObject();
+
+    const QJsonArray serverStates = toRuntimeServerStateArray(config.collection().servers);
     writeArrayIfNotEmpty(root, QStringLiteral("serverStates"), serverStates);
 
     // Written last, and only when capture() actually ran: an invalid snapshot must leave no key
@@ -236,6 +360,122 @@ void write(QJsonObject& root, const Config& config)
         root.insert(QStringLiteral("systemProxySnapshot"),
                     toSystemProxySnapshotObject(config.systemProxySnapshot()));
     }
+    if (config.terminalProxySnapshot().valid) {
+        root.insert(QStringLiteral("terminalProxySnapshot"),
+                    toTerminalProxySnapshotObject(config.terminalProxySnapshot()));
+    }
+}
+
+void write(QJsonObject& root, const Config& config)
+{
+    QJsonObject userRoot;
+    QJsonObject runtimeRoot;
+    writeUserState(userRoot, config);
+    writeRuntimeState(runtimeRoot, config);
+    root = mergeDocuments(userRoot, runtimeRoot);
+}
+
+void splitDocument(const QJsonObject& root, QJsonObject* userRoot, QJsonObject* runtimeRoot)
+{
+    QJsonObject user;
+    QJsonObject runtime;
+    for (auto it = root.constBegin(); it != root.constEnd(); ++it) {
+        if (isRuntimeStateKey(it.key())) {
+            runtime.insert(it.key(), it.value());
+        } else if (it.key() != QStringLiteral("serverStates")) {
+            user.insert(it.key(), it.value());
+        }
+    }
+
+    QJsonArray userStates;
+    QJsonArray runtimeStates;
+    for (const QJsonValue& value : readArray(root, QStringLiteral("serverStates"))) {
+        if (!value.isObject()) {
+            continue;
+        }
+        const QJsonObject object = value.toObject();
+        QJsonObject userObject;
+        QJsonObject runtimeObject;
+        for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
+            if (it.key() == QStringLiteral("testResult")) {
+                runtimeObject.insert(it.key(), it.value());
+            } else {
+                userObject.insert(it.key(), it.value());
+            }
+        }
+        if (userObject.contains(QStringLiteral("indexId")) && userObject.size() > 1) {
+            userStates.append(userObject);
+        }
+        if (runtimeObject.size() == 1 && userObject.contains(QStringLiteral("indexId"))) {
+            runtimeObject.insert(QStringLiteral("indexId"),
+                                 userObject.value(QStringLiteral("indexId")));
+        }
+        if (runtimeObject.contains(QStringLiteral("indexId")) && runtimeObject.size() > 1) {
+            runtimeStates.append(runtimeObject);
+        }
+    }
+    writeArrayIfNotEmpty(user, QStringLiteral("serverStates"), userStates);
+    writeArrayIfNotEmpty(runtime, QStringLiteral("serverStates"), runtimeStates);
+
+    if (userRoot != nullptr) {
+        *userRoot = user;
+    }
+    if (runtimeRoot != nullptr) {
+        *runtimeRoot = runtime;
+    }
+}
+
+QJsonObject mergeDocuments(const QJsonObject& userRoot, const QJsonObject& runtimeRoot)
+{
+    QJsonObject merged = userRoot;
+    for (auto it = runtimeRoot.constBegin(); it != runtimeRoot.constEnd(); ++it) {
+        if (it.key() == QStringLiteral("serverStates")
+            || it.key() == QStringLiteral("ui")) {
+            continue;
+        }
+        merged.insert(it.key(), it.value());
+    }
+
+    QMap<QString, QJsonObject> statesById;
+    QStringList order;
+    const auto collect = [&statesById, &order](const QJsonArray& states) {
+        for (const QJsonValue& value : states) {
+            if (!value.isObject()) {
+                continue;
+            }
+            const QJsonObject object = value.toObject();
+            const QString indexId = object.value(QStringLiteral("indexId")).toString();
+            if (indexId.trimmed().isEmpty()) {
+                continue;
+            }
+            if (!statesById.contains(indexId)) {
+                order.append(indexId);
+                statesById.insert(indexId, object);
+                continue;
+            }
+            QJsonObject combined = statesById.value(indexId);
+            for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
+                combined.insert(it.key(), it.value());
+            }
+            statesById.insert(indexId, combined);
+        }
+    };
+    collect(readArray(userRoot, QStringLiteral("serverStates")));
+    collect(readArray(runtimeRoot, QStringLiteral("serverStates")));
+
+    QJsonArray states;
+    for (const QString& indexId : order) {
+        const QJsonObject object = statesById.value(indexId);
+        if (object.size() > 1) {
+            states.append(object);
+        }
+    }
+    if (states.isEmpty()) {
+        merged.remove(QStringLiteral("serverStates"));
+    } else {
+        merged.insert(QStringLiteral("serverStates"), states);
+    }
+    return merged;
 }
 
 } // namespace JsonConfigStateSerialization

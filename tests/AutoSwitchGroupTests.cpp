@@ -106,6 +106,7 @@ private slots:
     void pickWarmSwitchTargetPrefersFreshLowestLatency();
     void pickWarmProbeCandidatesRankFreshReachableThenCap();
     void roundRobinAndCeilingArithmetic();
+    void unreachableNodesBackOffExponentially();
 
     // Coordinator
     void failureIsIgnoredWhenPreferenceOff();
@@ -492,6 +493,46 @@ void AutoSwitchGroupTests::warmRoundNeedsAProxyingSession()
     // Not proxying: an activation that immediately failed again must not warm-probe.
     coordinator->noteSessionActivated();
     QCOMPARE(env.probeStartCount, 0);
+}
+
+void AutoSwitchGroupTests::unreachableNodesBackOffExponentially()
+{
+    using namespace AutoSwitchGroupLogic;
+    WarmProbeMap warm;
+    const qint64 now = 1000000000;
+    const QStringList members{QStringLiteral("dead"), QStringLiteral("fresh")};
+
+    harvestProbeResult(warm, QStringLiteral("dead"), QStringLiteral("Timeout"), now);
+    QCOMPARE(warm.value(QStringLiteral("dead")).consecutiveFailures, 1);
+    QCOMPARE(warm.value(QStringLiteral("dead")).nextProbeAtMs,
+        now + kWarmProbeIntervalMs);
+    // Backing off: the slot goes to the unmeasured node instead.
+    QCOMPARE(pickWarmProbeCandidates(members, warm, now + 1000, 1),
+        QStringList{QStringLiteral("fresh")});
+
+    harvestProbeResult(warm, QStringLiteral("dead"), QStringLiteral("Timeout"),
+        now + kWarmProbeIntervalMs);
+    QCOMPARE(warm.value(QStringLiteral("dead")).nextProbeAtMs,
+        now + kWarmProbeIntervalMs + 2 * kWarmProbeIntervalMs);
+
+    // Pruning must not delete the backoff record before it expires.
+    pruneWarmResults(warm, members, now + kWarmResultTtlMs + 1000);
+    QVERIFY(warm.contains(QStringLiteral("dead")));
+
+    // A success clears the backoff.
+    harvestProbeResult(warm, QStringLiteral("dead"), QStringLiteral("50 ms"), now);
+    QCOMPARE(warm.value(QStringLiteral("dead")).consecutiveFailures, 0);
+    QCOMPARE(warm.value(QStringLiteral("dead")).nextProbeAtMs, qint64(0));
+
+    // EWMA smoothing: a spike is damped toward the baseline, and a failure
+    // in between does not reset that baseline.
+    harvestProbeResult(warm, QStringLiteral("dead"), QStringLiteral("250 ms"), now);
+    QCOMPARE(warm.value(QStringLiteral("dead")).latencyMs, 0.35 * 250 + 0.65 * 50);
+    harvestProbeResult(warm, QStringLiteral("dead"), QStringLiteral("Timeout"), now);
+    QVERIFY(warm.value(QStringLiteral("dead")).latencyMs < 0);
+    harvestProbeResult(warm, QStringLiteral("dead"), QStringLiteral("120 ms"), now);
+    QCOMPARE(warm.value(QStringLiteral("dead")).latencyMs,
+        0.35 * 120 + 0.65 * (0.35 * 250 + 0.65 * 50));
 }
 
 QTEST_MAIN(AutoSwitchGroupTests)

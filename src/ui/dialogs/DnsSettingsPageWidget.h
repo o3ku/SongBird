@@ -19,6 +19,7 @@ public:
 
     void setConfig(const Config& config);
     void applyToConfig(Config& config) const;
+    bool validate(QString* errorMessage);
 
 signals:
     // FakeIP is a shared setting, but the sing-box-only "Global FakeIP" lives on the

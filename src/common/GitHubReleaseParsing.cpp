@@ -7,6 +7,8 @@
 
 #include <utility>
 
+#include "common/DownloadIntegrity.h"
+
 namespace GitHubReleaseParsing {
 
 ParseResult parseGitHubReleaseList(const QByteArray& payload)
@@ -57,6 +59,10 @@ ParseResult parseGitHubReleaseList(const QByteArray& payload)
             asset.name = assetObject.value(QStringLiteral("name")).toString().trimmed();
             asset.downloadUrl = QUrl(
                 assetObject.value(QStringLiteral("browser_download_url")).toString().trimmed());
+            asset.sha256Digest = DownloadIntegrity::parseGitHubSha256Digest(
+                assetObject.value(QStringLiteral("digest")).toString());
+            asset.sizeBytes = static_cast<qint64>(
+                assetObject.value(QStringLiteral("size")).toDouble(0));
             if (asset.downloadUrl.isValid()) {
                 release.assets.append(std::move(asset));
             }

@@ -8,6 +8,7 @@ class QComboBox;
 class QDialogButtonBox;
 class QLineEdit;
 class QPushButton;
+class QShowEvent;
 class QSpinBox;
 
 class CustomServerDialog final : public QDialog {
@@ -19,7 +20,11 @@ public:
     void setServer(const VmessItem& server, const QString& resolvedPath);
     VmessItem server() const;
 
+protected:
+    void showEvent(QShowEvent* event) override;
+
 private:
+    void clampToAvailableGeometry();
     void setCoreType(CoreType type);
     void setupUi();
 

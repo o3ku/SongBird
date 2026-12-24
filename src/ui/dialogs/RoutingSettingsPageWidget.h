@@ -27,6 +27,7 @@ public:
     QList<RoutingItem> routingItems() const;
     QList<RoutingRule> routingCustomRules() const;
     QString settingsRoutingRuleTabKey() const;
+    bool validate(QString* errorMessage);
 
 private:
     struct CustomRuleEditors {

@@ -26,9 +26,14 @@ QStringList buildCoreCandidateDirectories(const QString& configPath)
         }
     };
 
-    appendDirectory(QDir::currentPath());
+    // Executable and configuration directories first: they are where core
+    // updates install to. The working directory stays as a last fallback
+    // for portable layouts, but it must not shadow the installed core --
+    // launching from a directory that happens to contain a same-named
+    // executable used to run that binary instead, elevated under TUN.
     appendDirectory(AppPaths::applicationDirectory());
     appendDirectory(QFileInfo(configPath).dir().absolutePath());
+    appendDirectory(QDir::currentPath());
     return directories;
 }
 

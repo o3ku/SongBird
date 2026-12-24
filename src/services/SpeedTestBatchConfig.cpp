@@ -91,14 +91,43 @@ std::optional<std::pair<BatchFlavor, QJsonObject>> extractPrimaryOutbound(const 
         return std::nullopt;
     }
     const QJsonArray outboundsArray = outboundsValue.toArray();
-    if (outboundsArray.isEmpty()) {
+    // Not simply the first outbound: with Xray fragment enabled the
+    // fragment freedom outbound (tag "frag-proxy") is emitted first and
+    // the node second, so taking outbounds[0] probed a direct connection
+    // and reported dead nodes as reachable. Skip the auxiliary outbounds
+    // the generators add around the node and take the first real one.
+    QJsonObject outbound;
+    for (const QJsonValue& value : outboundsArray) {
+        if (!value.isObject()) {
+            continue;
+        }
+        const QJsonObject candidate = value.toObject();
+        const QString tag = candidate.value(QStringLiteral("tag")).toString();
+        const QString protocol = candidate.value(QStringLiteral("protocol")).toString();
+        const QString type = candidate.value(QStringLiteral("type")).toString();
+        if (tag == QStringLiteral("frag-proxy") || tag == QStringLiteral("direct")
+            || tag == QStringLiteral("block") || protocol == QStringLiteral("freedom")
+            || protocol == QStringLiteral("blackhole") || type == QStringLiteral("direct")
+            || type == QStringLiteral("block")) {
+            continue;
+        }
+        outbound = candidate;
+        break;
+    }
+    if (outbound.isEmpty()) {
         return std::nullopt;
     }
-    const QJsonValue firstValue = outboundsArray.first();
-    if (!firstValue.isObject()) {
-        return std::nullopt;
+    // The fragment dialer outbound is not carried into the batch config,
+    // so a dialerProxy pointing at it would make the probe core reject
+    // the config. The batch probe measures the node without fragment;
+    // that is the reachability answer it exists to give.
+    QJsonObject streamSettings = outbound.value(QStringLiteral("streamSettings")).toObject();
+    QJsonObject sockopt = streamSettings.value(QStringLiteral("sockopt")).toObject();
+    if (sockopt.value(QStringLiteral("dialerProxy")).toString() == QStringLiteral("frag-proxy")) {
+        sockopt.remove(QStringLiteral("dialerProxy"));
+        streamSettings.insert(QStringLiteral("sockopt"), sockopt);
+        outbound.insert(QStringLiteral("streamSettings"), streamSettings);
     }
-    const QJsonObject outbound = firstValue.toObject();
     if (outbound.contains(QStringLiteral("type"))) {
         return std::make_pair(BatchFlavor::SingBox, outbound);
     }

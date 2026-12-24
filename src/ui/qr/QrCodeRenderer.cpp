@@ -1,5 +1,7 @@
 #include "ui/qr/QrCodeRenderer.h"
 
+#include <optional>
+
 #include <QColor>
 #include <QGuiApplication>
 #include <QImage>
@@ -14,9 +16,21 @@ QPixmap QrCodeRenderer::render(const QString& text, int size)
         return {};
     }
 
-    const qrcodegen::QrCode qr = qrcodegen::QrCode::encodeText(
-        text.toUtf8().constData(),
-        qrcodegen::QrCode::Ecc::MEDIUM);
+    // encodeText throws qrcodegen::data_too_long past the ECC-MEDIUM capacity
+    // (roughly 2-3 KB). A share link with long parameters reaches that easily,
+    // and this runs on the GUI thread with no handler above it, so an uncaught
+    // throw took the whole process -- core, system proxy and all -- down with
+    // it. A null pixmap is the renderer's existing "cannot show this" answer;
+    // the share panel turns it into its unavailable placeholder.
+    std::optional<qrcodegen::QrCode> encoded;
+    try {
+        encoded = qrcodegen::QrCode::encodeText(
+            text.toUtf8().constData(),
+            qrcodegen::QrCode::Ecc::MEDIUM);
+    } catch (const qrcodegen::data_too_long&) {
+        return {};
+    }
+    const qrcodegen::QrCode& qr = *encoded;
 
     const int qrSize = qr.getSize();
 

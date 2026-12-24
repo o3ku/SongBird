@@ -8,6 +8,8 @@
 #include <QStandardPaths>
 #include <QXmlStreamWriter>
 
+#include "common/AppPaths.h"
+
 namespace {
 
 // launchctl is invoked by absolute path because a login agent is exactly the kind of
@@ -44,7 +46,7 @@ QString macLaunchAgentPath()
                .filePath(QStringLiteral("Library/LaunchAgents/") + macLaunchAgentLabel() + QStringLiteral(".plist"));
 }
 
-QString macLaunchAgentContents(const QString& programPath)
+QString macLaunchAgentContents(const QString& programPath, const QString& configPath)
 {
     // Built through QXmlStreamWriter rather than a hand-written template. Two reasons: the
     // escaping of the program path -- which is user data, and a home directory named `a&b`
@@ -79,6 +81,10 @@ QString macLaunchAgentContents(const QString& programPath)
     writer.writeTextElement(QStringLiteral("key"), QStringLiteral("ProgramArguments"));
     writer.writeStartElement(QStringLiteral("array"));
     writer.writeTextElement(QStringLiteral("string"), programPath);
+    if (!configPath.trimmed().isEmpty()) {
+        writer.writeTextElement(QStringLiteral("string"), QStringLiteral("--config"));
+        writer.writeTextElement(QStringLiteral("string"), configPath);
+    }
     writer.writeEndElement();
 
     writer.writeTextElement(QStringLiteral("key"), QStringLiteral("RunAtLoad"));
@@ -113,7 +119,8 @@ bool MacAutoRunService::setEnabled(bool enabled) const
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
         return false;
     }
-    const QByteArray contents = macLaunchAgentContents(QCoreApplication::applicationFilePath()).toUtf8();
+    const QByteArray contents = macLaunchAgentContents(
+        QCoreApplication::applicationFilePath(), AppPaths::resolvedConfigPath()).toUtf8();
     if (file.write(contents) != contents.size()) {
         return false;
     }

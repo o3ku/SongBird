@@ -14,21 +14,25 @@
 
 #include "platform/windows/WindowsAutoRunService.h"
 #include "platform/windows/WindowsSystemProxyService.h"
+#include "platform/windows/WindowsTerminalProxyService.h"
 #include "platform/windows/WindowsThemePreferenceService.h"
 
 using PlatformAutoRunService = WindowsAutoRunService;
 using PlatformSystemProxyService = WindowsSystemProxyService;
 using PlatformThemePreferenceService = WindowsThemePreferenceService;
+using PlatformTerminalProxyService = WindowsTerminalProxyService;
 
 #elif defined(Q_OS_MACOS)
 
 #include "platform/macos/MacAutoRunService.h"
 #include "platform/macos/MacSystemProxyService.h"
 #include "platform/NullThemePreferenceService.h"
+#include "platform/null/NullTerminalProxyService.h"
 
 using PlatformAutoRunService = MacAutoRunService;
 using PlatformSystemProxyService = MacSystemProxyService;
 using PlatformThemePreferenceService = NullThemePreferenceService;
+using PlatformTerminalProxyService = NullTerminalProxyService;
 
 #else
 
@@ -40,9 +44,11 @@ using PlatformThemePreferenceService = NullThemePreferenceService;
 #include "platform/NullThemePreferenceService.h"
 #include "platform/null/NullAutoRunService.h"
 #include "platform/null/NullSystemProxyService.h"
+#include "platform/null/NullTerminalProxyService.h"
 
 using PlatformAutoRunService = NullAutoRunService;
 using PlatformSystemProxyService = NullSystemProxyService;
 using PlatformThemePreferenceService = NullThemePreferenceService;
+using PlatformTerminalProxyService = NullTerminalProxyService;
 
 #endif

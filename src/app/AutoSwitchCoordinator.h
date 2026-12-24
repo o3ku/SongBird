@@ -62,6 +62,14 @@ public:
         // the pre-coordinator implementation.
         std::function<void(const QString&)> switchToServer;
         std::function<void(const OperationResult&)> appendResult;
+        // True while the running session is in group mode, where the core
+        // selects and switches members itself: warm probing and failover
+        // switching would only duplicate the core's own selection, so both
+        // are suppressed. Optional seam, read at decision time like the
+        // predicates above; unset (the default) means never suppressed, so
+        // hosts and tests that do not wire it keep fixed-node behaviour.
+        // Declared last so existing aggregate initialisation is unchanged.
+        std::function<bool()> groupModeActive;
     };
 
     explicit AutoSwitchCoordinator(Dependencies dependencies, QObject* parent = nullptr);

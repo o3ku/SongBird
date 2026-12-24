@@ -24,6 +24,7 @@ void MainWindowShortcutController::setup()
     setupUpdateShortcuts();
     setupExitShortcut();
     setupSubscriptionTabShortcuts();
+    setupProxyShortcuts();
     setupShortcutsCheatSheetShortcut();
 }
 
@@ -124,4 +125,37 @@ void MainWindowShortcutController::setupShortcutsCheatSheetShortcut()
     // rather than there so it lands on the same window scope as the other shortcuts.
     context_.shortcutsAction->setShortcutContext(Qt::WindowShortcut);
     context_.owner->addAction(context_.shortcutsAction);
+}
+
+void MainWindowShortcutController::setupProxyShortcuts()
+{
+    if (context_.owner == nullptr) {
+        return;
+    }
+
+    // Alt+S mirrors the START/STOP/RETRY button (including its abnormal
+    // retry routing, which lives in the window's toggle handler), Alt+A
+    // flips the resident auto-switch toggle. Both are window scope so they
+    // work wherever focus sits, filter edit included.
+    auto* toggleProxyShortcutAction = new QAction(this);
+    toggleProxyShortcutAction->setObjectName(QStringLiteral("toggleProxyShortcutAction"));
+    toggleProxyShortcutAction->setShortcut(QKeySequence(Qt::ALT | Qt::Key_S));
+    toggleProxyShortcutAction->setShortcutContext(Qt::WindowShortcut);
+    connect(toggleProxyShortcutAction, &QAction::triggered, this, [this]() {
+        if (callbacks_.toggleProxy) {
+            callbacks_.toggleProxy();
+        }
+    });
+    context_.owner->addAction(toggleProxyShortcutAction);
+
+    auto* toggleAutoSwitchShortcutAction = new QAction(this);
+    toggleAutoSwitchShortcutAction->setObjectName(QStringLiteral("toggleAutoSwitchShortcutAction"));
+    toggleAutoSwitchShortcutAction->setShortcut(QKeySequence(Qt::ALT | Qt::Key_A));
+    toggleAutoSwitchShortcutAction->setShortcutContext(Qt::WindowShortcut);
+    connect(toggleAutoSwitchShortcutAction, &QAction::triggered, this, [this]() {
+        if (callbacks_.toggleAutoSwitch) {
+            callbacks_.toggleAutoSwitch();
+        }
+    });
+    context_.owner->addAction(toggleAutoSwitchShortcutAction);
 }

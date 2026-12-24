@@ -67,6 +67,19 @@ public:
     QPushButton* addButton() const;
     QPushButton* clipboardButton() const;
     QPushButton* refreshButton() const;
+    QPushButton* clearFilterButton() const;
+    QPushButton* goToTabButton() const;
+
+    // Whether a tab exists that the go-to-tab button can actually select.
+    // Pushed in by the workspace, which owns the tab bar: in location mode
+    // the bar holds location items and there is no subscription tab to jump
+    // to, so the button is not offered at all.
+    void setGoToTabAvailable(bool available);
+
+    // Re-reads the theme colours this panel caches in a palette (the hint's
+    // muted text). Called by AppTheme::polishThemedWidgets() on every theme
+    // application, like the other widgets that cache themed assets.
+    Q_INVOKABLE void refreshThemeAssets();
 
 signals:
     void importRequested();
@@ -75,6 +88,10 @@ signals:
     // Refresh the selected subscription; emitted with an empty id when the target is
     // the "Ungrouped" tab, which is the window's cue to refresh all of them.
     void refreshSubscriptionRequested(const QString& subscriptionId);
+    // The user's own filter emptied the table; clear it for them.
+    void clearFilterRequested();
+    // The nodes live under another tab; select that tab.
+    void goToTabRequested();
 
 private:
     void setupUi();
@@ -91,6 +108,9 @@ private:
     QPushButton* addButton_ = nullptr;
     QPushButton* clipboardButton_ = nullptr;
     QPushButton* refreshButton_ = nullptr;
+    QPushButton* clearFilterButton_ = nullptr;
+    QPushButton* goToTabButton_ = nullptr;
+    bool goToTabAvailable_ = false;
     std::function<bool()> canStartBackgroundTask_;
     ServerEmptyStatePolicy::State state_ = ServerEmptyStatePolicy::State::FirstRun;
     QString withheldSubscriptionId_;

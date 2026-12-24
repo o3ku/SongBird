@@ -9,6 +9,14 @@
 
 namespace {
 
+// Flow values nest by recursion, and the input is a subscription document
+// from the network: one line of `[[[[...` would otherwise recurse until
+// the stack overflows and takes the process (and, via the job object,
+// the running core) down with it. Real Clash entries nest a handful of
+// levels; past this the value is malformed and fails like any other
+// unparseable flow value.
+constexpr int kMaxFlowDepth = 64;
+
 void skipFlowWhitespace(const QString& text, int* position)
 {
     if (position == nullptr) {
@@ -74,9 +82,9 @@ QString parseFlowQuotedString(const QString& text, int* position, bool* ok)
     return doubleQuoted ? SubscriptionYamlEscape::unescape(body) : body;
 }
 
-QJsonValue parseFlowValue(const QString& text, int* position, bool* ok);
+QJsonValue parseFlowValue(const QString& text, int* position, bool* ok, int depth);
 
-QJsonArray parseFlowArray(const QString& text, int* position, bool* ok)
+QJsonArray parseFlowArray(const QString& text, int* position, bool* ok, int depth)
 {
     QJsonArray array;
     if (ok != nullptr) {
@@ -98,7 +106,7 @@ QJsonArray parseFlowArray(const QString& text, int* position, bool* ok)
         }
 
         bool valueOk = false;
-        const QJsonValue value = parseFlowValue(text, position, &valueOk);
+        const QJsonValue value = parseFlowValue(text, position, &valueOk, depth + 1);
         if (!valueOk) {
             return {};
         }
@@ -125,7 +133,7 @@ QJsonArray parseFlowArray(const QString& text, int* position, bool* ok)
     return {};
 }
 
-QJsonObject parseFlowObject(const QString& text, int* position, bool* ok)
+QJsonObject parseFlowObject(const QString& text, int* position, bool* ok, int depth)
 {
     QJsonObject object;
     if (ok != nullptr) {
@@ -172,7 +180,7 @@ QJsonObject parseFlowObject(const QString& text, int* position, bool* ok)
         skipFlowWhitespace(text, position);
 
         bool valueOk = false;
-        const QJsonValue value = parseFlowValue(text, position, &valueOk);
+        const QJsonValue value = parseFlowValue(text, position, &valueOk, depth + 1);
         if (!valueOk) {
             return {};
         }
@@ -199,12 +207,12 @@ QJsonObject parseFlowObject(const QString& text, int* position, bool* ok)
     return {};
 }
 
-QJsonValue parseFlowValue(const QString& text, int* position, bool* ok)
+QJsonValue parseFlowValue(const QString& text, int* position, bool* ok, int depth)
 {
     if (ok != nullptr) {
         *ok = false;
     }
-    if (position == nullptr) {
+    if (position == nullptr || depth > kMaxFlowDepth) {
         return {};
     }
 
@@ -216,7 +224,7 @@ QJsonValue parseFlowValue(const QString& text, int* position, bool* ok)
     const QChar current = text.at(*position);
     if (current == QChar('{')) {
         bool objectOk = false;
-        const QJsonObject object = parseFlowObject(text, position, &objectOk);
+        const QJsonObject object = parseFlowObject(text, position, &objectOk, depth);
         if (ok != nullptr) {
             *ok = objectOk;
         }
@@ -224,7 +232,7 @@ QJsonValue parseFlowValue(const QString& text, int* position, bool* ok)
     }
     if (current == QChar('[')) {
         bool arrayOk = false;
-        const QJsonArray array = parseFlowArray(text, position, &arrayOk);
+        const QJsonArray array = parseFlowArray(text, position, &arrayOk, depth);
         if (ok != nullptr) {
             *ok = arrayOk;
         }
@@ -266,7 +274,7 @@ QJsonValue SubscriptionYamlFlowValueParser::parseValue(const QString& text)
     if (trimmed.startsWith(QChar('{'))) {
         int position = 0;
         bool ok = false;
-        const QJsonObject object = parseFlowObject(trimmed, &position, &ok);
+        const QJsonObject object = parseFlowObject(trimmed, &position, &ok, 0);
         skipFlowWhitespace(trimmed, &position);
         if (ok && position == trimmed.size()) {
             return object;
@@ -276,7 +284,7 @@ QJsonValue SubscriptionYamlFlowValueParser::parseValue(const QString& text)
     if (trimmed.startsWith(QChar('['))) {
         int position = 0;
         bool ok = false;
-        const QJsonArray array = parseFlowArray(trimmed, &position, &ok);
+        const QJsonArray array = parseFlowArray(trimmed, &position, &ok, 0);
         skipFlowWhitespace(trimmed, &position);
         if (ok && position == trimmed.size()) {
             return array;

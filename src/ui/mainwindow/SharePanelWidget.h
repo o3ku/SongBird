@@ -7,6 +7,7 @@
 
 class QLabel;
 class QPlainTextEdit;
+class QTimer;
 
 class SharePanelWidget final : public QWidget {
     Q_OBJECT
@@ -18,6 +19,10 @@ public:
     void setPreviewVisible(bool visible);
     bool previewVisible() const;
 
+    // Re-reads the theme colour cached in the status label's palette.
+    // Called by AppTheme::polishThemedWidgets() on every theme application.
+    Q_INVOKABLE void refreshThemeAssets();
+
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
@@ -26,12 +31,23 @@ protected:
 private:
     void refreshPreview();
     void clearPreviewPixmap();
+    // The status line under the QR code: which link the QR shows when
+    // several are selected, that a link can be clicked to copy it, and the
+    // transient confirmation after one is copied.
+    QString defaultStatusText() const;
+    QString qrToolTipText() const;
+    void showCopiedFeedback(int linkIndex);
+    void refreshStatusLabel();
 
     QWidget* shareContentPanel_ = nullptr;
     QLabel* qrPlaceholder_ = nullptr;
+    QLabel* shareStatusLabel_ = nullptr;
     QPlainTextEdit* shareLinkLabel_ = nullptr;
+    QTimer* copiedFeedbackTimer_ = nullptr;
     QString shareText_;
     QString firstShareUrl_;
+    int shareLinkCount_ = 0;
+    bool copiedFeedbackActive_ = false;
     QPixmap cachedQrPixmap_;
     QString cachedQrShareUrl_;
     int cachedQrExtent_ = 0;

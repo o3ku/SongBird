@@ -25,14 +25,17 @@ private slots:
     void isOurValueMatchesTheExactUrl();
     void isOurValueIgnoresSchemeCase();
     void isOurValueIgnoresATrailingSlash();
-    void isOurValueRejectsADifferentPort();
+    void isOurValueAcceptsADifferentPort();
     void isOurValueRejectsADifferentHost();
     void isOurValueRejectsAnEmptyValue();
+    void isOurValueRejectsValuesWeNeverWrite();
 
     // --- shouldRestoreOnShutdown ---
     void invalidSnapshotIsNotRestored();
     void userSnapshotIsRestored();
     void snapshotPointingAtOurPortIsNotRestored();
+    void snapshotPointingAtAnotherPortIsNotRestored();
+    void snapshotWithOurAllProxyIsNotRestored();
     void snapshotWithAbsentHttpProxyIsRestored();
 };
 
@@ -73,39 +76,54 @@ void TerminalProxyPolicyTests::defaultNoProxyHasNoSpacesAfterCommas()
 
 void TerminalProxyPolicyTests::isOurValueMatchesTheExactUrl()
 {
-    QVERIFY(TerminalProxyPolicy::isOurValue(QStringLiteral("http://127.0.0.1:2080"), 2080));
+    QVERIFY(TerminalProxyPolicy::isOurValue(QStringLiteral("http://127.0.0.1:2080")));
 }
 
 void TerminalProxyPolicyTests::isOurValueIgnoresSchemeCase()
 {
-    QVERIFY(TerminalProxyPolicy::isOurValue(QStringLiteral("HTTP://127.0.0.1:2080"), 2080));
+    QVERIFY(TerminalProxyPolicy::isOurValue(QStringLiteral("HTTP://127.0.0.1:2080")));
 }
 
 void TerminalProxyPolicyTests::isOurValueIgnoresATrailingSlash()
 {
-    QVERIFY(TerminalProxyPolicy::isOurValue(QStringLiteral("http://127.0.0.1:2080/"), 2080));
+    QVERIFY(TerminalProxyPolicy::isOurValue(QStringLiteral("http://127.0.0.1:2080/")));
 }
 
-void TerminalProxyPolicyTests::isOurValueRejectsADifferentPort()
+void TerminalProxyPolicyTests::isOurValueAcceptsADifferentPort()
 {
-    QVERIFY(!TerminalProxyPolicy::isOurValue(QStringLiteral("http://127.0.0.1:9999"), 2080));
+    // The leftover case after a port change: written under the old port,
+    // recognised under the new configuration.
+    QVERIFY(TerminalProxyPolicy::isOurValue(QStringLiteral("http://127.0.0.1:9999")));
+    QVERIFY(TerminalProxyPolicy::isOurValue(QStringLiteral("http://127.0.0.1:1")));
+    QVERIFY(TerminalProxyPolicy::isOurValue(QStringLiteral("http://127.0.0.1:65535")));
 }
 
 void TerminalProxyPolicyTests::isOurValueRejectsADifferentHost()
 {
-    QVERIFY(!TerminalProxyPolicy::isOurValue(QStringLiteral("http://10.0.0.1:2080"), 2080));
+    QVERIFY(!TerminalProxyPolicy::isOurValue(QStringLiteral("http://10.0.0.1:2080")));
+    QVERIFY(!TerminalProxyPolicy::isOurValue(QStringLiteral("http://localhost:2080")));
 }
 
 void TerminalProxyPolicyTests::isOurValueRejectsAnEmptyValue()
 {
-    QVERIFY(!TerminalProxyPolicy::isOurValue(QString(), 2080));
-    QVERIFY(!TerminalProxyPolicy::isOurValue(QStringLiteral("   "), 2080));
+    QVERIFY(!TerminalProxyPolicy::isOurValue(QString()));
+    QVERIFY(!TerminalProxyPolicy::isOurValue(QStringLiteral("   ")));
+}
+
+void TerminalProxyPolicyTests::isOurValueRejectsValuesWeNeverWrite()
+{
+    // Shapes proxyUrl() never produces are the user's own, even on loopback.
+    QVERIFY(!TerminalProxyPolicy::isOurValue(QStringLiteral("socks5://127.0.0.1:1080")));
+    QVERIFY(!TerminalProxyPolicy::isOurValue(QStringLiteral("http://user:pass@127.0.0.1:2080")));
+    QVERIFY(!TerminalProxyPolicy::isOurValue(QStringLiteral("http://127.0.0.1:2080/path")));
+    QVERIFY(!TerminalProxyPolicy::isOurValue(QStringLiteral("http://127.0.0.1")));
+    QVERIFY(!TerminalProxyPolicy::isOurValue(QStringLiteral("127.0.0.1:2080")));
 }
 
 void TerminalProxyPolicyTests::invalidSnapshotIsNotRestored()
 {
     TerminalProxySnapshot snapshot;  // valid == false
-    QVERIFY(!TerminalProxyPolicy::shouldRestoreOnShutdown(snapshot, 2080));
+    QVERIFY(!TerminalProxyPolicy::shouldRestoreOnShutdown(snapshot));
 }
 
 void TerminalProxyPolicyTests::userSnapshotIsRestored()
@@ -114,7 +132,7 @@ void TerminalProxyPolicyTests::userSnapshotIsRestored()
     snapshot.valid = true;
     snapshot.httpProxy = QStringLiteral("http://corp-proxy.example.com:3128");
     snapshot.httpsProxy = QStringLiteral("http://corp-proxy.example.com:3128");
-    QVERIFY(TerminalProxyPolicy::shouldRestoreOnShutdown(snapshot, 2080));
+    QVERIFY(TerminalProxyPolicy::shouldRestoreOnShutdown(snapshot));
 }
 
 void TerminalProxyPolicyTests::snapshotPointingAtOurPortIsNotRestored()
@@ -124,7 +142,24 @@ void TerminalProxyPolicyTests::snapshotPointingAtOurPortIsNotRestored()
     TerminalProxySnapshot snapshot;
     snapshot.valid = true;
     snapshot.httpProxy = QStringLiteral("http://127.0.0.1:2080");
-    QVERIFY(!TerminalProxyPolicy::shouldRestoreOnShutdown(snapshot, 2080));
+    QVERIFY(!TerminalProxyPolicy::shouldRestoreOnShutdown(snapshot));
+}
+
+void TerminalProxyPolicyTests::snapshotPointingAtAnotherPortIsNotRestored()
+{
+    // Captured under a previous port setting: still ours, still dead.
+    TerminalProxySnapshot snapshot;
+    snapshot.valid = true;
+    snapshot.httpsProxy = QStringLiteral("http://127.0.0.1:9999");
+    QVERIFY(!TerminalProxyPolicy::shouldRestoreOnShutdown(snapshot));
+}
+
+void TerminalProxyPolicyTests::snapshotWithOurAllProxyIsNotRestored()
+{
+    TerminalProxySnapshot snapshot;
+    snapshot.valid = true;
+    snapshot.allProxy = QStringLiteral("http://127.0.0.1:2080");
+    QVERIFY(!TerminalProxyPolicy::shouldRestoreOnShutdown(snapshot));
 }
 
 void TerminalProxyPolicyTests::snapshotWithAbsentHttpProxyIsRestored()
@@ -134,7 +169,7 @@ void TerminalProxyPolicyTests::snapshotWithAbsentHttpProxyIsRestored()
     snapshot.valid = true;
     snapshot.httpProxy = std::nullopt;
     snapshot.allProxy = QStringLiteral("socks5://127.0.0.1:1080");
-    QVERIFY(TerminalProxyPolicy::shouldRestoreOnShutdown(snapshot, 2080));
+    QVERIFY(TerminalProxyPolicy::shouldRestoreOnShutdown(snapshot));
 }
 
 QTEST_GUILESS_MAIN(TerminalProxyPolicyTests)

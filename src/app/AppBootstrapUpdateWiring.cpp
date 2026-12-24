@@ -93,7 +93,11 @@ void AppBootstrap::wireUpdateCoordinators(const std::function<void(QThread*)>& t
     objects_->geoResourceUpdateCoordinator = std::make_unique<GeoResourceUpdateCoordinator>(
         GeoResourceUpdateCoordinator::Dependencies{
             objects_->backgroundTasks.get(),
-            [this]() { return QFileInfo(resolveConfigPath()).dir().absolutePath(); },
+            // Geo files are consumed from the application directory (core
+            // geo files and rule-set\*.srs), not the config directory:
+            // with --config elsewhere, writing beside the config meant the
+            // update landed where no core ever reads it.
+            []() { return AppPaths::applicationDirectory(); },
             [this]() -> QObject* { return objects_->mainWindow.get(); },
             [this]() -> QWidget* { return objects_->mainWindow.get(); },
             [this]() { return std::weak_ptr<char>(lifetimeGuard_); },

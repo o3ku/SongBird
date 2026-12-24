@@ -183,10 +183,19 @@ OperationResult SingBoxCoreBackend::validateServer(const VmessItem& server) cons
 
 QJsonObject SingBoxCoreBackend::buildClientRoot(const Config& config, const VmessItem& server) const
 {
+    return buildClientRoot(config, server, std::nullopt);
+}
+
+QJsonObject SingBoxCoreBackend::buildClientRoot(
+    const Config& config,
+    const VmessItem& server,
+    const std::optional<GroupPlan>& groupPlan) const
+{
     QJsonObject root;
     root.insert(QStringLiteral("log"), buildLog(config, true));
     root.insert(QStringLiteral("inbounds"), buildInbounds(config));
-    root.insert(QStringLiteral("outbounds"), buildOutbounds(config, server));
+    const QJsonArray outbounds = buildOutbounds(config, server, groupPlan);
+    root.insert(QStringLiteral("outbounds"), outbounds);
     const std::optional<RoutingItem> selectedRouting = RoutingConfigFragments::resolveSelectedRouting(config);
     const RoutingItem* selectedRoutingPtr = selectedRouting.has_value() ? &*selectedRouting : nullptr;
 
@@ -210,6 +219,41 @@ QJsonObject SingBoxCoreBackend::buildClientRoot(const Config& config, const Vmes
     }
 
     SingBoxRoutingConfigFragments::migrateGeoToRuleSet(root);
+
+    // The route, the DNS detour and the rule-set downloads all name the
+    // fixed outbound "proxy". That is also the default group name, so this
+    // only fires for a caller-chosen name -- and only when a urltest really
+    // was rendered, not when the plan fell back to the fixed node.
+    for (const QJsonValue& value : outbounds) {
+        const QJsonObject outbound = value.toObject();
+        if (outbound.value(QStringLiteral("type")).toString() == QStringLiteral("urltest")) {
+            rewriteProxyReferences(root, outbound.value(QStringLiteral("tag")).toString());
+            break;
+        }
+    }
+    return root;
+}
+
+QJsonObject SingBoxCoreBackend::buildClientRoot(
+    const Config& config,
+    const VmessItem& server,
+    const std::optional<GroupPlan>& groupPlan,
+    const std::optional<LoopbackControlEndpoint::Endpoint>& controlEndpoint) const
+{
+    QJsonObject root = buildClientRoot(config, server, groupPlan);
+    if (root.isEmpty() || !controlEndpoint.has_value() || !controlEndpoint->isValid()) {
+        return root;
+    }
+    // clash_api shares the experimental object with cache_file; keep
+    // whatever buildExperimental put there and only add the API beside it.
+    QJsonObject experimental = root.value(QStringLiteral("experimental")).toObject();
+    QJsonObject clashApi;
+    clashApi.insert(
+        QStringLiteral("external_controller"),
+        QStringLiteral("127.0.0.1:%1").arg(controlEndpoint->port));
+    clashApi.insert(QStringLiteral("secret"), controlEndpoint->secret);
+    experimental.insert(QStringLiteral("clash_api"), clashApi);
+    root.insert(QStringLiteral("experimental"), experimental);
     return root;
 }
 
@@ -344,9 +388,13 @@ QJsonObject SingBoxCoreBackend::buildExperimental(const Config& config)
     if (config.dns().enableCacheFile4Sbox) {
         QJsonObject cacheFile;
         cacheFile.insert(QStringLiteral("enabled"), true);
+        // Runtime state, not installation data: the cache is regenerable
+        // and must stay writable when the executable sits in a synced or
+        // read-only portable folder, so it lives with the generated
+        // configs under runtimeDirectory() instead of beside the exe.
         cacheFile.insert(
             QStringLiteral("path"),
-            QDir(AppPaths::applicationDirectory()).filePath(QStringLiteral("cache.db")));
+            QDir(AppPaths::runtimeDirectory()).filePath(QStringLiteral("cache.db")));
         cacheFile.insert(QStringLiteral("store_fakeip"), config.dns().fakeIp);
         experimental.insert(QStringLiteral("cache_file"), cacheFile);
     }
@@ -375,11 +423,112 @@ QJsonArray SingBoxCoreBackend::buildInbounds(const Config& config)
     return inbounds;
 }
 
-QJsonArray SingBoxCoreBackend::buildOutbounds(const Config& config, const VmessItem& server)
+QJsonArray SingBoxCoreBackend::buildOutbounds(
+    const Config& config,
+    const VmessItem& server,
+    const std::optional<GroupPlan>& groupPlan) const
 {
+    if (groupPlan.has_value() && groupPlan->isValid()) {
+        const GroupPlan& plan = groupPlan.value();
+        const QString groupName = plan.resolvedGroupName();
+        QSet<QString> usedTags{groupName, QStringLiteral("direct"), QStringLiteral("block")};
+        QJsonArray outbounds;
+        QJsonArray memberTags;
+        int position = 0;
+        for (const VmessItem& node : plan.nodes) {
+            ++position;
+            // A plan is core-agnostic, so it can carry nodes this core
+            // cannot render; drop those instead of emitting an outbound
+            // sing-box would reject at startup.
+            if (!validateServer(node).success) {
+                continue;
+            }
+            QJsonObject outbound = SingBoxConfigFragments::buildPrimaryOutbound(config, node);
+            if (outbound.value(QStringLiteral("type")).toString().trimmed().isEmpty()) {
+                continue;
+            }
+            const QString tag = groupPlanUniqueNodeName(node, usedTags, position);
+            outbound.insert(QStringLiteral("tag"), tag);
+            outbounds.append(outbound);
+            memberTags.append(tag);
+        }
+        if (memberTags.size() >= 2) {
+            QJsonObject urlTest;
+            urlTest.insert(QStringLiteral("tag"), groupName);
+            urlTest.insert(QStringLiteral("type"), QStringLiteral("urltest"));
+            urlTest.insert(QStringLiteral("outbounds"), memberTags);
+            urlTest.insert(QStringLiteral("url"), plan.resolvedProbeUrl());
+            urlTest.insert(
+                QStringLiteral("interval"),
+                QStringLiteral("%1s").arg(plan.resolvedIntervalSeconds()));
+            urlTest.insert(QStringLiteral("tolerance"), plan.resolvedToleranceMs());
+            // Existing connections keep their node when the pick changes;
+            // sing-box probes lazily on its own (idle_timeout), so there is
+            // no "lazy" field to emit here -- that spelling is mihomo's.
+            urlTest.insert(QStringLiteral("interrupt_exist_connections"), false);
+            outbounds.append(urlTest);
+            outbounds.append(SingBoxConfigFragments::buildDirectOutbound());
+            outbounds.append(SingBoxConfigFragments::buildBlockOutbound());
+            return outbounds;
+        }
+        // Fewer than two usable members: fall through to the fixed node
+        // rather than rendering a one-node "group".
+    }
+
     QJsonArray outbounds;
     outbounds.append(SingBoxConfigFragments::buildPrimaryOutbound(config, server));
     outbounds.append(SingBoxConfigFragments::buildDirectOutbound());
     outbounds.append(SingBoxConfigFragments::buildBlockOutbound());
     return outbounds;
+}
+
+void SingBoxCoreBackend::rewriteProxyReferences(QJsonObject& root, const QString& groupName)
+{
+    if (groupName.isEmpty() || groupName == QStringLiteral("proxy")) {
+        return;
+    }
+
+    QJsonObject route = root.value(QStringLiteral("route")).toObject();
+    if (route.value(QStringLiteral("final")).toString() == QStringLiteral("proxy")) {
+        route.insert(QStringLiteral("final"), groupName);
+    }
+    QJsonArray rules = route.value(QStringLiteral("rules")).toArray();
+    for (int index = 0; index < rules.size(); ++index) {
+        QJsonObject rule = rules.at(index).toObject();
+        if (rule.value(QStringLiteral("outbound")).toString() == QStringLiteral("proxy")) {
+            rule.insert(QStringLiteral("outbound"), groupName);
+            rules[index] = rule;
+        }
+    }
+    if (!rules.isEmpty()) {
+        route.insert(QStringLiteral("rules"), rules);
+    }
+    QJsonArray ruleSets = route.value(QStringLiteral("rule_set")).toArray();
+    for (int index = 0; index < ruleSets.size(); ++index) {
+        QJsonObject ruleSet = ruleSets.at(index).toObject();
+        if (ruleSet.value(QStringLiteral("download_detour")).toString() == QStringLiteral("proxy")) {
+            ruleSet.insert(QStringLiteral("download_detour"), groupName);
+            ruleSets[index] = ruleSet;
+        }
+    }
+    if (!ruleSets.isEmpty()) {
+        route.insert(QStringLiteral("rule_set"), ruleSets);
+    }
+    root.insert(QStringLiteral("route"), route);
+
+    QJsonObject dns = root.value(QStringLiteral("dns")).toObject();
+    QJsonArray servers = dns.value(QStringLiteral("servers")).toArray();
+    bool dnsChanged = false;
+    for (int index = 0; index < servers.size(); ++index) {
+        QJsonObject dnsServer = servers.at(index).toObject();
+        if (dnsServer.value(QStringLiteral("detour")).toString() == QStringLiteral("proxy")) {
+            dnsServer.insert(QStringLiteral("detour"), groupName);
+            servers[index] = dnsServer;
+            dnsChanged = true;
+        }
+    }
+    if (dnsChanged) {
+        dns.insert(QStringLiteral("servers"), servers);
+        root.insert(QStringLiteral("dns"), dns);
+    }
 }

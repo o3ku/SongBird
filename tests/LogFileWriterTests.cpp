@@ -399,6 +399,19 @@ void LogFileWriterTests::defaultDirectoryIsALogsSubdirectory()
     // holds shutdown-hang.log, and retention's listing must only ever see files it
     // is allowed to delete.
     QCOMPARE(QDir(directory).dirName(), QStringLiteral("logs"));
+
+    // Exactly one SongBird level, under the local (non-roaming) data
+    // directory so logs stay out of the roaming profile sync.
+    // AppLocalDataLocation composes <organization>/<application>, and with
+    // both names "SongBird" that doubles the level; localDataDirectory()
+    // takes the parent (see AppPaths::localDataDirectory()).
+    const QString cleaned = QDir::cleanPath(directory);
+    QVERIFY2(cleaned.endsWith(QStringLiteral("SongBird/logs")), qPrintable(cleaned));
+    QVERIFY2(!cleaned.contains(QStringLiteral("SongBird/SongBird")), qPrintable(cleaned));
+#ifdef Q_OS_WIN
+    QVERIFY2(cleaned.contains(QStringLiteral("AppData/Local/SongBird/logs")), qPrintable(cleaned));
+    QVERIFY2(!cleaned.contains(QStringLiteral("AppData/Roaming")), qPrintable(cleaned));
+#endif
 }
 
 QTEST_MAIN(LogFileWriterTests)

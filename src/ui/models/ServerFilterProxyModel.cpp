@@ -1,10 +1,11 @@
 #include "ui/models/ServerFilterProxyModel.h"
 
 #include <QAbstractItemModel>
+#include <QCollator>
 #include <QRegularExpression>
 
-#include "common/UrlProbeLatency.h"
 #include "appcore/LocationCatalog.h"
+#include "ui/models/ServerTableResultMetric.h"
 #include "ui/models/ServerTableModel.h"
 
 namespace {
@@ -17,23 +18,29 @@ enum ServerColumn {
     TestResultColumn
 };
 
-QString normalizeSortText(QString value)
-{
-    value = value.trimmed().toLower();
-    return value;
-}
-
+// Natural, locale-aware text order: "node2" before "node10", case folded by
+// the collator rather than by lower-casing (which is wrong for some locales'
+// alphabets). Empty text always sorts last in ascending order, so a row with
+// no alias/address does not jump to the top of the list.
 int compareText(const QString& left, const QString& right)
 {
-    const QString normalizedLeft = normalizeSortText(left);
-    const QString normalizedRight = normalizeSortText(right);
-    if (normalizedLeft.isEmpty() != normalizedRight.isEmpty()) {
-        return normalizedLeft.isEmpty() ? 1 : -1;
+    const QString trimmedLeft = left.trimmed();
+    const QString trimmedRight = right.trimmed();
+    if (trimmedLeft.isEmpty() != trimmedRight.isEmpty()) {
+        return trimmedLeft.isEmpty() ? 1 : -1;
     }
-    if (normalizedLeft < normalizedRight) {
+    if (trimmedLeft.isEmpty()) {
+        return 0;
+    }
+
+    QCollator collator;
+    collator.setNumericMode(true);
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    const int comparison = collator.compare(trimmedLeft, trimmedRight);
+    if (comparison < 0) {
         return -1;
     }
-    if (normalizedRight < normalizedLeft) {
+    if (comparison > 0) {
         return 1;
     }
 
@@ -53,69 +60,48 @@ int compareValues(const T& left, const T& right)
     return 0;
 }
 
-bool tryParseTestResultMetric(const QString& value, QString& family, double& numericValue)
+int resultKindRank(ServerTableResultMetric::Kind kind)
 {
-    const QString normalized = normalizeSortText(value);
-    if (normalized.isEmpty()) {
-        return false;
+    switch (kind) {
+    case ServerTableResultMetric::Kind::Latency:
+        return 0;
+    case ServerTableResultMetric::Kind::Speed:
+        return 1;
+    case ServerTableResultMetric::Kind::Failure:
+        return 2;
+    case ServerTableResultMetric::Kind::None:
+    default:
+        return 3;
     }
-
-    double parsedLatencyMs = 0.0;
-    if (UrlProbeLatency::tryParseLatencyMs(normalized, parsedLatencyMs)) {
-        family = QStringLiteral("latency");
-        numericValue = parsedLatencyMs;
-        return true;
-    }
-
-    static const QRegularExpression expression(
-        QStringLiteral("^([+-]?\\d+(?:\\.\\d+)?)\\s*([a-zA-Z/]+)$"));
-    const QRegularExpressionMatch match = expression.match(normalized);
-    if (!match.hasMatch()) {
-        return false;
-    }
-
-    bool numberOk = false;
-    const double rawNumber = match.captured(1).toDouble(&numberOk);
-    if (!numberOk) {
-        return false;
-    }
-
-    const QString unit = match.captured(2);
-
-    const QHash<QString, double> speedUnitMultipliers{
-        {QStringLiteral("b/s"), 1.0},
-        {QStringLiteral("kb/s"), 1024.0},
-        {QStringLiteral("mb/s"), 1024.0 * 1024.0},
-        {QStringLiteral("gb/s"), 1024.0 * 1024.0 * 1024.0}
-    };
-    const auto multiplierIt = speedUnitMultipliers.constFind(unit);
-    if (multiplierIt != speedUnitMultipliers.constEnd()) {
-        family = QStringLiteral("speed");
-        numericValue = rawNumber * multiplierIt.value();
-        return true;
-    }
-
-    return false;
 }
 
+// Ascending order is "best first" for both result forms, which is the order a
+// first header click should produce: latency ascending is fastest first, so
+// bandwidth has to run descending (largest first) to mean the same thing.
+// Sorting bandwidth numerically ascending put the slowest node on top, the
+// exact opposite of the latency column sharing the same header. Parsed
+// results outrank failures, and an untested row sorts last.
 int compareTestResults(const QString& left, const QString& right)
 {
-    QString leftFamily;
-    QString rightFamily;
-    double leftValue = 0.0;
-    double rightValue = 0.0;
-    const bool leftParsed = tryParseTestResultMetric(left, leftFamily, leftValue);
-    const bool rightParsed = tryParseTestResultMetric(right, rightFamily, rightValue);
+    const ServerTableResultMetric::Metric leftMetric = ServerTableResultMetric::parse(left);
+    const ServerTableResultMetric::Metric rightMetric = ServerTableResultMetric::parse(right);
 
-    if (leftParsed && rightParsed && leftFamily == rightFamily) {
-        return compareValues(leftValue, rightValue);
+    const int rankComparison = compareValues(resultKindRank(leftMetric.kind), resultKindRank(rightMetric.kind));
+    if (rankComparison != 0) {
+        return rankComparison;
     }
 
-    if (leftParsed != rightParsed) {
-        return leftParsed ? -1 : 1;
+    switch (leftMetric.kind) {
+    case ServerTableResultMetric::Kind::Latency:
+        return compareValues(leftMetric.value, rightMetric.value);
+    case ServerTableResultMetric::Kind::Speed:
+        return compareValues(rightMetric.value, leftMetric.value);
+    case ServerTableResultMetric::Kind::Failure:
+        return compareText(left, right);
+    case ServerTableResultMetric::Kind::None:
+    default:
+        return 0;
     }
-
-    return compareText(left, right);
 }
 
 } // namespace

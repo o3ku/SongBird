@@ -51,6 +51,9 @@ void ProxyHealthWatchdog::arm()
     // up describes a core that is no longer the one running. The policy is reset with it, so the
     // new watch has to earn its warning again from zero rather than inheriting a count.
     policy_.reset();
+    ++generation_;
+    watchInProgress_ = false;
+    directRecheckInProgress_ = false;
     active_.store(true);
     scheduleWatch();
 }
@@ -65,6 +68,8 @@ void ProxyHealthWatchdog::cancel()
         directRecheckTimer_->stop();
     }
     watchInProgress_ = false;
+    directRecheckInProgress_ = false;
+    ++generation_;
     policy_.reset();
 }
 
@@ -80,6 +85,7 @@ void ProxyHealthWatchdog::notifyFreshActivation()
     // local network is replaced by this session's own gate.
     waivedOutboundWarningShown_ = false;
     directRecheckInProgress_ = false;
+    ++generation_;
     if (directRecheckTimer_ != nullptr) {
         directRecheckTimer_->stop();
     }
@@ -150,15 +156,17 @@ void ProxyHealthWatchdog::runWatch()
 
     const Config config = currentProbeConfig();
 
-    watchInProgress_ = true;    const std::weak_ptr<char> guard = sessionLifetimeGuard_;
+    watchInProgress_ = true;
+    const quint64 generation = generation_;
+    const std::weak_ptr<char> guard = sessionLifetimeGuard_;
     QThread* thread = launchBackgroundThread(
-        [this, guard, check, config]() {
+        [this, guard, check, config, generation]() {
             const OperationResult result = check(config);
-            QMetaObject::invokeMethod(this, [this, result, guard]() {
+            QMetaObject::invokeMethod(this, [this, result, guard, generation]() {
                 if (guard.expired()) {
                     return;
                 }
-                finishWatch(result);
+                finishWatch(result, generation);
             }, Qt::QueuedConnection);
         },
         [this](QThread* worker) {
@@ -169,8 +177,15 @@ void ProxyHealthWatchdog::runWatch()
     thread->start();
 }
 
-void ProxyHealthWatchdog::finishWatch(const OperationResult& result)
+void ProxyHealthWatchdog::finishWatch(const OperationResult& result, quint64 generation)
 {
+    if (generation != generation_) {
+        // Answer from a previous activation: recording it would blame (or
+        // clear) the node now running for a probe it never took. The
+        // in-flight flag belongs to the current generation, so it is not
+        // touched here either.
+        return;
+    }
     watchInProgress_ = false;
     if (isShuttingDown() || !active_.load()) {
         return;
@@ -214,18 +229,19 @@ void ProxyHealthWatchdog::runDirectRecheck()
     const int timeoutMs = OutboundLivenessProbeService::LivenessProbeDirectTimeoutMs;
 
     directRecheckInProgress_ = true;
+    const quint64 generation = generation_;
     const std::weak_ptr<char> guard = sessionLifetimeGuard_;
     QThread* thread = launchBackgroundThread(
-        [this, guard, check, fallback, timeoutMs]() {
+        [this, guard, check, fallback, timeoutMs, generation]() {
             // Unproxied, and therefore independent of this object: the worker reads nothing but
             // the copied checks and the timeout, so a watchdog torn down mid-probe only loses
             // the answer.
             const bool directReachable = check ? check(timeoutMs) : fallback(timeoutMs);
-            QMetaObject::invokeMethod(this, [this, guard, directReachable]() {
+            QMetaObject::invokeMethod(this, [this, guard, directReachable, generation]() {
                 if (guard.expired()) {
                     return;
                 }
-                finishDirectRecheck(directReachable);
+                finishDirectRecheck(directReachable, generation);
             }, Qt::QueuedConnection);
         },
         [this](QThread* worker) {
@@ -236,8 +252,11 @@ void ProxyHealthWatchdog::runDirectRecheck()
     thread->start();
 }
 
-void ProxyHealthWatchdog::finishDirectRecheck(bool directReachable)
+void ProxyHealthWatchdog::finishDirectRecheck(bool directReachable, quint64 generation)
 {
+    if (generation != generation_) {
+        return;
+    }
     directRecheckInProgress_ = false;
     if (isShuttingDown() || !active_.load() || !waivedOutboundWarningShown_) {
         return;

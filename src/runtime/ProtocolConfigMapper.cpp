@@ -22,15 +22,21 @@ QStringList splitCsv(const QString& value)
 
 QString ProtocolConfigMapper::resolveSingBoxNetwork(const VmessItem& server)
 {
-    const QString network = server.network.trimmed().isEmpty()
-        ? QStringLiteral("tcp")
-        : server.network.trimmed().toLower();
+    const QString network = server.network.trimmed().toLower();
 
-    if (network == QStringLiteral("ws")
+    // Transport types that run over TCP (and the empty default) must not be
+    // written into the outbound `network` field: sing-box would read "tcp" as
+    // "this outbound may not carry UDP" and reject every UDP packet routed to
+    // it. Empty means the caller omits the field, which is tcp+udp in sing-box.
+    // See the declaration in ProtocolConfigMapper.h.
+    if (network.isEmpty()
+        || network == QStringLiteral("tcp")
+        || network == QStringLiteral("ws")
         || network == QStringLiteral("grpc")
         || network == QStringLiteral("h2")
-        || network == QStringLiteral("httpupgrade")) {
-        return QStringLiteral("tcp");
+        || network == QStringLiteral("httpupgrade")
+        || network == QStringLiteral("xhttp")) {
+        return {};
     }
 
     if (network == QStringLiteral("quic")) {

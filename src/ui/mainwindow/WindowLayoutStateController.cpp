@@ -28,10 +28,17 @@ WindowLayoutStateController::WindowLayoutStateController(
     }
 
     if (serverView_ != nullptr && serverView_->horizontalHeader() != nullptr) {
-        connect(serverView_->horizontalHeader(), &QHeaderView::sectionResized, this, [this](int logicalIndex, int, int) {
+        // The workspace's responsive fit resizes sections with the window
+        // and the share panel; that is layout, not a manual adjustment, so
+        // it must not mark the column widths as user-chosen (which would
+        // then be captured and restored over the defaults forever). The
+        // fit flags itself with a property while it runs; a real drag of
+        // any column, Alias included, counts as manual.
+        connect(serverView_->horizontalHeader(), &QHeaderView::sectionResized, this, [this](int, int, int) {
             if (!applyingServerColumnWidths_
-                && (serverWorkspace_ == nullptr || !serverWorkspace_->compactMode())
-                && logicalIndex != Layout::ServerResultColumn) {
+                && (serverWorkspace_ == nullptr
+                    || (!serverWorkspace_->compactMode()
+                        && !serverWorkspace_->property("applyingResponsiveColumnWidths").toBool()))) {
                 serverColumnsManuallyAdjusted_ = true;
             }
         });
@@ -54,15 +61,22 @@ void WindowLayoutStateController::restoreFromConfig(const Config& config)
         return;
     }
 
-    const QSize restoredSize(
+    const QPoint savedPosition(config.ui().mainLocationX, config.ui().mainLocationY);
+    const QSize requestedSize(
         qMax(window_->minimumWidth(), config.ui().mainSizeWidth > 0 ? config.ui().mainSizeWidth : window_->width()),
         qMax(window_->minimumHeight(), config.ui().mainSizeHeight > 0 ? config.ui().mainSizeHeight : window_->height()));
-    if (restoredSize.width() > 0 && restoredSize.height() > 0) {
-        window_->resize(restoredSize);
-    }
+    const QSize restoredSize = Layout::clampWindowSize(savedPosition, requestedSize);
 
     if (config.ui().mainLocationX != 0 || config.ui().mainLocationY != 0) {
-        window_->move(Layout::clampWindowPosition(QPoint(config.ui().mainLocationX, config.ui().mainLocationY), window_->size()));
+        // setGeometry, not move()+resize(): captureToConfig() stores
+        // geometry(), the client rect excluding the frame, while move()
+        // positions the frame. Feeding a client position to move() shifted
+        // the window by the frame thickness on every restart. setGeometry
+        // uses the same client-rect convention as the capture.
+        window_->setGeometry(QRect(
+            Layout::clampWindowPosition(savedPosition, restoredSize), restoredSize));
+    } else if (restoredSize.width() > 0 && restoredSize.height() > 0) {
+        window_->resize(restoredSize);
     }
 
     pendingColumnWidths_ = Layout::hasManualServerColumnWidths(config.ui().mainColumnWidths)
@@ -84,6 +98,8 @@ void WindowLayoutStateController::captureToConfig(Config& config) const
         return;
     }
 
+    // Client rect excluding the frame; restoreFromConfig() feeds it back
+    // through setGeometry(), which uses the same convention.
     QRect bounds = window_->geometry();
     const QRect normalBounds = window_->normalGeometry();
     if ((window_->isMaximized() || window_->isMinimized()) && normalBounds.isValid()) {
@@ -230,6 +246,13 @@ void WindowLayoutStateController::restoreServerColumnWidths(const QMap<QString, 
 
 QMap<QString, int> WindowLayoutStateController::captureServerColumnWidths() const
 {
+    if (serverWorkspace_ != nullptr) {
+        // Preferred widths, not the fitted display widths: closing the
+        // window narrow (or with the share panel open) must not persist
+        // the responsive clamp over the widths the user chose.
+        return Layout::captureServerColumnWidths(
+            serverWorkspace_->preferredServerColumnWidths());
+    }
     if (serverView_ == nullptr || serverView_->horizontalHeader() == nullptr) {
         return {};
     }

@@ -23,6 +23,7 @@
 #include "app/RuntimeStateSnapshotBuilder.h"
 #include "appcore/StartupAdminElevation.h"
 #include "appcore/TunRuntimeService.h"
+#include "common/AppPaths.h"
 #include "common/AppPlatform.h"
 #include "common/SystemProxyMode.h"
 #include "common/SystemProxySnapshot.h"
@@ -33,6 +34,7 @@
 #include "runtime/ClientConfigWriter.h"
 #include "runtime/QtCoreProcessHost.h"
 #include "services/ConfigBackupService.h"
+#include "services/CoreControlApiClient.h"
 #include "services/GeoResourceUpdateService.h"
 #include "services/RoutingService.h"
 #include "services/ServerService.h"
@@ -64,8 +66,10 @@ void AppBootstrap::wireCoreServices()
     objects_->routingService = std::make_unique<RoutingService>(*objects_->repository);
     objects_->speedTestController = std::make_unique<SpeedTestController>(resolveCustomConfigDirectory());
     objects_->subscriptionService = std::make_unique<SubscriptionService>(*objects_->repository);
+    // Geo files live beside the executable, where the cores read them;
+    // the config directory may be elsewhere (--config) and is not read.
     objects_->geoResourceUpdateService = std::make_unique<GeoResourceUpdateService>(
-        QFileInfo(resolveConfigPath()).dir().absolutePath());
+        AppPaths::applicationDirectory());
     objects_->clientConfigWriter = std::make_unique<ClientConfigWriter>(resolveCustomConfigDirectory());
     objects_->coreProcessHost = std::make_unique<QtCoreProcessHost>();
     objects_->backgroundTasks = std::make_unique<BackgroundTaskCoordinator>();
@@ -115,6 +119,8 @@ void AppBootstrap::wireCoreServices()
     objects_->auxiliaryCoreProcessHost = std::make_unique<QtCoreProcessHost>();
     objects_->autoRunService = std::make_unique<PlatformAutoRunService>();
     objects_->systemProxyService = std::make_unique<PlatformSystemProxyService>();
+    objects_->terminalProxyService = std::make_unique<PlatformTerminalProxyService>();
+    objects_->coreControlApiClient = std::make_unique<CoreControlApiClient>();
     objects_->themePreferenceService = std::make_unique<PlatformThemePreferenceService>();
     auto runtimeEnvironment = std::make_unique<FunctionRuntimeEnvironment>();
     runtimeEnvironment->cleanupPortProcessesFn = [this]() { cleanupCoreProcessesUsingConfiguredPorts(); };

@@ -140,6 +140,9 @@ QList<VmessItem> readServers(const QJsonArray& array)
         if (object.contains(QStringLiteral("muxEnabled")) && object.value(QStringLiteral("muxEnabled")).isBool()) {
             item.muxEnabled = object.value(QStringLiteral("muxEnabled")).toBool();
         }
+        if (object.contains(QStringLiteral("udpSupported")) && object.value(QStringLiteral("udpSupported")).isBool()) {
+            item.udpSupported = object.value(QStringLiteral("udpSupported")).toBool();
+        }
         item.extra = object.value(QStringLiteral("extra")).toString();
         item.userAgent = object.value(QStringLiteral("userAgent")).toString();
         item.finalmask = object.value(QStringLiteral("finalmask")).toString();
@@ -212,6 +215,9 @@ QJsonArray writeServers(const QList<VmessItem>& items)
         writeIfNotEmpty(object, QStringLiteral("certSha"), item.certSha);
         if (item.muxEnabled.has_value()) {
             object.insert(QStringLiteral("muxEnabled"), item.muxEnabled.value());
+        }
+        if (item.udpSupported.has_value()) {
+            object.insert(QStringLiteral("udpSupported"), item.udpSupported.value());
         }
         writeIfNotEmpty(object, QStringLiteral("extra"), item.extra);
         writeIfNotEmpty(object, QStringLiteral("userAgent"), item.userAgent);

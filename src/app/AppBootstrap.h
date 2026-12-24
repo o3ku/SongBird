@@ -11,12 +11,15 @@
 #include <QStringList>
 
 #include "appcore/BackgroundTaskCoordinator.h"
+#include "common/CoreLogAggregator.h"
 #include "common/LogSeverity.h"
 #include "common/OperationResult.h"
 #include "common/SystemProxyMode.h"
 #include "domain/models/RuntimeState.h"
 #include "domain/models/Config.h"
+#include "common/LoopbackControlEndpoint.h"
 #include "runtime/CoreInfo.h"
+#include "runtime/GroupPlan.h"
 #include "services/ExportService.h"
 
 class ClientConfigWriter;
@@ -119,6 +122,13 @@ private:
     bool reloadConfig();
     void applyStartupSystemProxyPreference();
     void appendStartupResourceCheckResults();
+    // LAN-without-password warning, once per enablement. Called at startup
+    // and after a settings save, so turning LAN on (or clearing the inbound
+    // credentials) while running warns then, not at the next launch.
+    void warnIfLanWithoutPassword();
+    // Removes generated core configs (stop and exit), preserving any custom
+    // server source file that happens to sit at a generated-looking path.
+    void removeGeneratedRuntimeConfigs();
     // Severity is derived from the result: success is Info, a cancellation is a
     // Warning, and anything else is an Error. The two-argument overload exists
     // for the handful of lines whose wording and outcome disagree -- "the node
@@ -126,6 +136,46 @@ private:
     // error the user can act on.
     void appendResult(const OperationResult& result);
     void appendResult(const OperationResult& result, LogSeverity severity);
+    // One raw core line, through the aggregator: verbatim for the first few
+    // occurrences of a fingerprint in a minute, counted after that, with one
+    // summary line when the window expires. See CoreLogAggregator.
+    void appendCoreOutput(const QString& sourceTag, const QString& line, LogSeverity severity);
+    void flushCoreLogSummaries();
+    // Terminal proxy environment variables, tied to the session lifecycle:
+    // applied when a session activates (and the preference is on) and
+    // immediately when the preference is toggled while running, restored
+    // when it stops or the app exits. Leftover cleanup runs once after the
+    // first config load, for a previous session that died while proxying.
+    // restoreTerminalProxy() reports whether the environment is back to the
+    // user's values; on failure the snapshot is kept for a later retry.
+    void applyTerminalProxyPreference();
+    bool restoreTerminalProxy();
+    void cleanupTerminalProxyLeftover();
+    // Location-group core selection: when the location view and the
+    // auto-switch preference are both on, the core picks within the group
+    // (urltest/url-test/balancer) and the app only observes via the
+    // loopback control API. Fixed-node mode never builds a plan.
+    //
+    // The gate reads the window's current state, captured into a config
+    // copy at decision time -- not config_'s persisted UI fields, which
+    // only catch up at the next checkpoint save. Switching the grouping
+    // toggle or the location tab and pressing START immediately must
+    // start in the mode on screen, not the mode last saved.
+    Config currentUiSnapshot() const;
+    QString currentSelectedLocationId() const;
+    bool groupModeEnabled(const Config& uiSnapshot) const;
+    void startControlApiPolling();
+    void stopControlApiPolling();
+    QString groupModeStatusText() const;
+    // Builds the group plan + control endpoint for the next start.
+    // Empty plan = fixed-node mode. Preparing a plan does not make group
+    // mode active: groupPlanActive_ follows the backend's rendered
+    // outcome (syncGroupPlanActiveFromSession), because a plan can still
+    // fall back to the fixed node on the launch core.
+    std::optional<GroupPlan> prepareGroupPlan();
+    std::optional<LoopbackControlEndpoint::Endpoint> prepareControlEndpoint(bool groupPrepared);
+    void syncGroupPlanActiveFromSession();
+    bool groupPlanActuallyActive() const;
     void showOperationMessage(
         const QString& title,
         const OperationResult& result,
@@ -223,6 +273,10 @@ private:
     // Stateless and cheap to construct, so it lives here rather than in AppBootstrapObjects: it owns
     // no QObject, borrows nothing, and therefore has no destruction-order constraint to respect.
     ExportService exportService_;
+    // Same reasoning as exportService_: no QObject, borrows nothing, no
+    // destruction-order constraint. Collapses repeated core log lines before
+    // they reach the panel and the log file.
+    CoreLogAggregator coreLogAggregator_;
     std::unique_ptr<AppBootstrapObjects> objects_;
     QList<CoreType> existingCoreTypes_;
     SystemProxyMode systemProxyMode_ = SystemProxyMode::ForcedClear;
@@ -231,6 +285,25 @@ private:
     bool shutdownUiStatePersisted_ = false;
     bool windowsShutdownRequested_ = false;
     bool setCurrentActivationPending_ = false;
+    bool terminalProxyApplied_ = false;
+    bool terminalProxyLeftoverChecked_ = false;
+    bool lanProxyWarningShown_ = false;
+    // Group name of the prepared plan, for polling and status text once
+    // the backend has actually rendered it. The control endpoint itself
+    // lives on the session's request (a crash restart regenerates it),
+    // so it is read back from there instead of cached here.
+    QString controlApiGroupName_;
+    QString coreSelectedNodeId_;
+    // Rendered truth, synced from ProxySession: true only while the
+    // running (or last) config really carries the group. A prepared plan
+    // that fell back to the fixed node leaves this false, so auto-switch
+    // and health probing are not suppressed and no group status or group
+    // polling happens for a group that does not exist.
+    bool groupPlanActive_ = false;
+    // Node count of the prepared plan, logged when activation confirms
+    // the group really rendered; 0 = nothing pending.
+    int pendingGroupNodeCount_ = 0;
+    bool directoryWritableChecked_ = false;
     QPointer<UwpLoopbackDialog> uwpLoopbackDialog_;
     std::shared_ptr<char> lifetimeGuard_ = std::make_shared<char>();
     std::atomic_bool shuttingDown_{false};

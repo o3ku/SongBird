@@ -77,6 +77,16 @@ inline bool isProbeRankable(const VmessItem& server)
 struct WarmProbe {
     double latencyMs = -1;
     qint64 measuredAtMs = 0;
+    // Backoff for unreachable nodes: without it a dead node near the front
+    // of the list was re-probed every tick forever, taking a batch slot
+    // from unmeasured nodes. Failures double the wait (5m, 10m, 20m, 40m,
+    // capped at 60m); a success clears both fields.
+    int consecutiveFailures = 0;
+    qint64 nextProbeAtMs = 0;
+    // EWMA baseline for latencyMs, kept across failures so one timeout does
+    // not reset smoothing and the next success is still damped. -1 = none yet.
+    // Last member so existing aggregate initialisation keeps its meaning.
+    double smoothedLatencyMs = -1;
 };
 
 using WarmProbeMap = QHash<QString, WarmProbe>;
@@ -97,7 +107,30 @@ inline void harvestProbeResult(
     if (!SpeedTestServiceInternal::tryParseUrlProbeLatency(resultText, latencyMs)) {
         latencyMs = -1;
     }
-    warm.insert(id, WarmProbe{latencyMs, nowMs});
+    const auto previous = warm.constFind(id);
+    WarmProbe probe;
+    probe.measuredAtMs = nowMs;
+    if (previous != warm.constEnd()) {
+        probe.smoothedLatencyMs = previous->smoothedLatencyMs;
+    }
+    if (latencyMs >= 0) {
+        // EWMA (alpha 0.35): one spike must not reorder the candidates or
+        // make a flaky node look best on a single lucky probe.
+        probe.latencyMs = probe.smoothedLatencyMs >= 0
+            ? 0.35 * latencyMs + 0.65 * probe.smoothedLatencyMs
+            : latencyMs;
+        probe.smoothedLatencyMs = probe.latencyMs;
+    } else {
+        probe.latencyMs = -1;
+        probe.consecutiveFailures =
+            (previous == warm.constEnd() ? 0 : previous->consecutiveFailures) + 1;
+        const int shift = probe.consecutiveFailures - 1 < 4
+            ? probe.consecutiveFailures - 1 : 4;
+        const qint64 backoffMs = qint64(kWarmProbeIntervalMs) << shift;
+        probe.nextProbeAtMs = nowMs + (backoffMs > 60 * 60 * 1000
+            ? 60 * 60 * 1000 : backoffMs);
+    }
+    warm.insert(id, probe);
 }
 
 // Drops entries that can no longer describe a usable measurement: anything older than the TTL,
@@ -117,7 +150,11 @@ inline void pruneWarmResults(
         active.insert(id);
     }
     for (auto it = warm.begin(); it != warm.end(); ) {
-        const bool stale = nowMs - it->measuredAtMs > ttlMs;
+        // A backing-off failure entry must outlive its backoff, or pruning
+        // deletes the record before it can suppress the next probe.
+        const qint64 expiryMs = it->nextProbeAtMs > it->measuredAtMs
+            ? it->nextProbeAtMs + ttlMs : it->measuredAtMs + ttlMs;
+        const bool stale = nowMs > expiryMs;
         const bool orphan = !active.isEmpty() && !active.contains(it.key());
         if (stale || orphan) {
             it = warm.erase(it);
@@ -195,9 +232,14 @@ inline QStringList pickWarmProbeCandidates(
         ranked.insert(position, id);
     }
     for (const QString& id : memberIds) {
-        if (!ranked.contains(id)) {
-            ranked.append(id);
+        if (ranked.contains(id)) {
+            continue;
         }
+        const auto entry = warm.constFind(id);
+        if (entry != warm.constEnd() && nowMs < entry->nextProbeAtMs) {
+            continue;
+        }
+        ranked.append(id);
     }
     while (ranked.size() > maxCount) {
         ranked.removeLast();

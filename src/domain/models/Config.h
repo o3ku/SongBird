@@ -7,6 +7,7 @@
 #include <QString>
 
 #include "common/SystemProxySnapshot.h"
+#include "common/TerminalProxySnapshot.h"
 #include "domain/models/CoreTypeItem.h"
 #include "domain/models/RoutingItem.h"
 #include "domain/models/SubItem.h"
@@ -63,10 +64,12 @@ struct DnsConfigState {
     QString domainStrategyForFreedom;
     QString domainStrategyForProxy;
     QString dnsHosts;
-    // On by default: an expired or hostname-mismatched certificate is common on the free and
-    // self-hosted nodes this app is pointed at, and a node that cannot complete a handshake is
-    // indistinguishable from a dead node to a user who does not know to look here.
-    bool defaultAllowInsecure = true;
+    // Off by default for new configurations: skipping certificate verification lets any
+    // on-path attacker impersonate the node, and newer Xray rejects allowInsecure outright.
+    // Configurations written before schema 8 keep the old on-by-default behaviour through
+    // the migration in JsonConfigRootSerialization, so existing setups are unaffected;
+    // nodes with expired or self-signed certificates can still opt in per node or here.
+    bool defaultAllowInsecure = false;
 };
 
 struct UiConfigState {
@@ -102,6 +105,17 @@ struct UiConfigState {
     int mainServerQrSplitPercent = 78;
     bool mainQrPreviewVisible = false;
     bool mainProxyEnabled = false;
+    // Write HTTP_PROXY/HTTPS_PROXY/ALL_PROXY for terminal tools while a
+    // session is proxying. Off by default: it changes the user's
+    // environment, so it is opt-in.
+    bool terminalProxyEnabled = false;
+    // Show live up/down rates and the connection count in the status bar,
+    // read from the core's local control API (sing-box clash_api / mihomo
+    // external-controller). Off by default, and the generated core config
+    // only gains that API -- a loopback listener with a random secret --
+    // while this is on, so opting out leaves no extra port open. Xray has
+    // no equivalent API, so the readout simply never appears for it.
+    bool showRealtimeTraffic = false;
     QString autoSelectionStrategy = QStringLiteral("lowestLatency");
     // One-shot flag for the startup prompt that offers to download a core when
     // none was found anywhere. Persisted so the offer is spent after the first
@@ -183,6 +197,8 @@ struct Config : RootConfigState {
     //
     // A default-constructed value has `valid == false`, which means "nothing to restore".
     SystemProxySnapshot systemProxySnapshotState;
+    // Same contract for the terminal-proxy environment variables.
+    TerminalProxySnapshot terminalProxySnapshotState;
 
     RootConfigState& root() { return *this; }
     const RootConfigState& root() const { return *this; }
@@ -207,4 +223,7 @@ struct Config : RootConfigState {
 
     SystemProxySnapshot& systemProxySnapshot() { return systemProxySnapshotState; }
     const SystemProxySnapshot& systemProxySnapshot() const { return systemProxySnapshotState; }
+
+    TerminalProxySnapshot& terminalProxySnapshot() { return terminalProxySnapshotState; }
+    const TerminalProxySnapshot& terminalProxySnapshot() const { return terminalProxySnapshotState; }
 };

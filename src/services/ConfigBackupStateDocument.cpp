@@ -11,15 +11,49 @@
 #include <QStringList>
 #include <QJsonValue>
 
+#include "common/AppPaths.h"
 #include "common/JsonFile.h"
+#include "persistence/JsonConfigStateSerialization.h"
+
+namespace {
+
+// The whole state document, embedded verbatim in the backup file.
+//
+// The merged ui/server fields below exist so a backup stays readable and an
+// older build can still restore the parts it knows about, but they are a
+// field whitelist and whitelists leak: favorite, locationOverride, the
+// group-by-location and terminal-proxy switches and both proxy snapshots
+// were silently dropped because nobody added them here when they were
+// added to the state file. Embedding the document whole makes the backup
+// carry every current and future state field by construction; extraction
+// prefers it and only falls back to the whitelist for backups written
+// before it existed.
+const QString kEmbeddedStateKey = QStringLiteral("_songbirdStateDocument");
+
+} // namespace
 
 QString ConfigBackupStateDocument::stateConfigPathFor(const QString& configPath)
 {
-    const QFileInfo fileInfo(configPath);
-    const QString baseName = fileInfo.completeBaseName().trimmed().isEmpty()
-        ? QStringLiteral("songbird")
-        : fileInfo.completeBaseName();
-    return fileInfo.dir().filePath(QStringLiteral("%1.state.json").arg(baseName));
+    return JsonConfigStateSerialization::userStatePathFor(configPath);
+}
+
+QString ConfigBackupStateDocument::runtimeStateConfigPathFor(
+    const QString& configPath,
+    const QString& runtimeDirectory)
+{
+    const QString directory = runtimeDirectory.trimmed().isEmpty()
+        ? AppPaths::runtimeDirectory()
+        : runtimeDirectory;
+    return JsonConfigStateSerialization::runtimeStatePathFor(configPath, directory);
+}
+
+QJsonObject ConfigBackupStateDocument::mergedStateDocumentFor(
+    const QString& configPath,
+    const QString& runtimeDirectory)
+{
+    return JsonConfigStateSerialization::mergeDocuments(
+        readJsonObject(stateConfigPathFor(configPath)),
+        readJsonObject(runtimeStateConfigPathFor(configPath, runtimeDirectory)));
 }
 
 QJsonObject ConfigBackupStateDocument::readJsonObject(const QString& path)
@@ -72,6 +106,9 @@ OperationResult ConfigBackupStateDocument::writeJsonObject(const QString& path, 
 
 void ConfigBackupStateDocument::mergeStateIntoPrimary(QJsonObject& primaryRoot, const QJsonObject& stateRoot)
 {
+    if (!stateRoot.isEmpty()) {
+        primaryRoot.insert(kEmbeddedStateKey, stateRoot);
+    }
     if (stateRoot.contains(QStringLiteral("ui")) && stateRoot.value(QStringLiteral("ui")).isObject()) {
         QJsonObject ui = primaryRoot.value(QStringLiteral("ui")).toObject();
         const QJsonObject stateUi = stateRoot.value(QStringLiteral("ui")).toObject();
@@ -110,8 +147,10 @@ void ConfigBackupStateDocument::mergeStateIntoPrimary(QJsonObject& primaryRoot, 
                 continue;
             }
 
-            if (stateObject.contains(QStringLiteral("testResult"))) {
-                server.insert(QStringLiteral("testResult"), stateObject.value(QStringLiteral("testResult")));
+            for (auto it = stateObject.constBegin(); it != stateObject.constEnd(); ++it) {
+                if (it.key() != QStringLiteral("indexId")) {
+                    server.insert(it.key(), it.value());
+                }
             }
             servers[i] = server;
             break;
@@ -125,6 +164,8 @@ void ConfigBackupStateDocument::mergeStateIntoPrimary(QJsonObject& primaryRoot, 
 
 QJsonObject ConfigBackupStateDocument::extractStateFromMergedRoot(QJsonObject& primaryRoot)
 {
+    const QJsonObject embeddedState =
+        primaryRoot.take(kEmbeddedStateKey).toObject();
     QJsonObject stateRoot;
 
     if (primaryRoot.contains(QStringLiteral("ui")) && primaryRoot.value(QStringLiteral("ui")).isObject()) {
@@ -143,6 +184,11 @@ QJsonObject ConfigBackupStateDocument::extractStateFromMergedRoot(QJsonObject& p
             QStringLiteral("mainServerQrSplitPercent"),
             QStringLiteral("mainQrPreviewVisible"),
             QStringLiteral("mainProxyEnabled"),
+            QStringLiteral("mainGroupByLocation"),
+            QStringLiteral("mainSelectedLocationId"),
+            QStringLiteral("autoSwitchInGroup"),
+            QStringLiteral("terminalProxyEnabled"),
+            QStringLiteral("coreSetupPromptShown"),
             QStringLiteral("mainColumnWidths")
         };
         for (const QString& key : stateKeys) {
@@ -174,8 +220,12 @@ QJsonObject ConfigBackupStateDocument::extractStateFromMergedRoot(QJsonObject& p
             if (!indexId.trimmed().isEmpty()) {
                 stateObject.insert(QStringLiteral("indexId"), indexId);
             }
-            if (server.contains(QStringLiteral("testResult"))) {
-                stateObject.insert(QStringLiteral("testResult"), server.take(QStringLiteral("testResult")));
+            for (const QString& key : {QStringLiteral("testResult"),
+                                       QStringLiteral("favorite"),
+                                       QStringLiteral("locationOverride")}) {
+                if (server.contains(key)) {
+                    stateObject.insert(key, server.take(key));
+                }
             }
             if (stateObject.size() > 1) {
                 serverStates.append(stateObject);
@@ -188,5 +238,57 @@ QJsonObject ConfigBackupStateDocument::extractStateFromMergedRoot(QJsonObject& p
         }
     }
 
-    return stateRoot;
+    if (embeddedState.isEmpty()) {
+        // Backup written before the embedded document existed: the
+        // whitelist extraction above is all there is.
+        return stateRoot;
+    }
+
+    // The embedded document is authoritative. The whitelist pass above
+    // already removed the fields it knows from the primary root; remove
+    // every remaining key the embedded document says came from the state
+    // file, so state-only fields do not linger in the restored primary
+    // config where nothing reads them.
+    const QJsonObject embeddedUi = embeddedState.value(QStringLiteral("ui")).toObject();
+    if (!embeddedUi.isEmpty() && primaryRoot.contains(QStringLiteral("ui"))) {
+        QJsonObject ui = primaryRoot.value(QStringLiteral("ui")).toObject();
+        for (auto it = embeddedUi.constBegin(); it != embeddedUi.constEnd(); ++it) {
+            ui.remove(it.key());
+        }
+        if (ui.isEmpty()) {
+            primaryRoot.remove(QStringLiteral("ui"));
+        } else {
+            primaryRoot.insert(QStringLiteral("ui"), ui);
+        }
+    }
+
+    const QJsonArray embeddedServerStates =
+        embeddedState.value(QStringLiteral("serverStates")).toArray();
+    if (!embeddedServerStates.isEmpty()
+        && primaryRoot.contains(QStringLiteral("servers"))) {
+        QJsonArray servers = primaryRoot.value(QStringLiteral("servers")).toArray();
+        for (int i = 0; i < servers.size(); ++i) {
+            if (!servers.at(i).isObject()) {
+                continue;
+            }
+            QJsonObject server = servers.at(i).toObject();
+            const QString indexId = server.value(QStringLiteral("indexId")).toString();
+            for (const QJsonValue& value : embeddedServerStates) {
+                const QJsonObject stateObject = value.toObject();
+                if (stateObject.value(QStringLiteral("indexId")).toString() != indexId) {
+                    continue;
+                }
+                for (auto it = stateObject.constBegin(); it != stateObject.constEnd(); ++it) {
+                    if (it.key() != QStringLiteral("indexId")) {
+                        server.remove(it.key());
+                    }
+                }
+                break;
+            }
+            servers[i] = server;
+        }
+        primaryRoot.insert(QStringLiteral("servers"), servers);
+    }
+
+    return embeddedState;
 }

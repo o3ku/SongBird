@@ -89,7 +89,11 @@ public:
     // The probe period. `intervalMs` is a parameter rather than a constant because the first
     // probe only fires after a full interval, so a test that cannot shorten it can never
     // reach the watch at all. Production callers leave it at the session default.
-    static constexpr int kDefaultIntervalMs = 30000;
+    // 15 s with the policy's two-failure bar puts the warning roughly
+    // 30-45 s after a node goes dark, instead of the previous minute-plus.
+    // The probe is one small request through the local inbound, so the
+    // doubled cadence costs nothing measurable.
+    static constexpr int kDefaultIntervalMs = 15000;
     void setIntervalMs(int intervalMs);
 
     // Armed when the session reaches Proxying: resets the policy, so a fresh activation has
@@ -135,9 +139,9 @@ private:
     void scheduleWatch();
     void scheduleDirectRecheck();
     void runWatch();
-    void finishWatch(const OperationResult& result);
+    void finishWatch(const OperationResult& result, quint64 generation);
     void runDirectRecheck();
-    void finishDirectRecheck(bool directReachable);
+    void finishDirectRecheck(bool directReachable, quint64 generation);
     Config currentProbeConfig() const;
     bool isShuttingDown() const
     {
@@ -156,6 +160,13 @@ private:
     QTimer* directRecheckTimer_ = nullptr;
     bool watchInProgress_ = false;
     bool directRecheckInProgress_ = false;
+    // Bumped on every arm/cancel/fresh-activation. A probe captures the
+    // generation it was launched under and its answer is dropped when the
+    // generation has moved on: without this, a slow probe from the
+    // previous activation could land after a re-arm (active_ true again)
+    // and be recorded against the new node, or clear the new watch's
+    // in-flight flag. GUI-thread only, like the flags above.
+    quint64 generation_ = 0;
     // Set only while the status bar shows the "cannot reach the probe hosts directly either"
     // waiver. That sentence describes the local network, not the node, so nothing in the
     // health watch ever retracts it -- the dedicated recheck does, and only when the machine

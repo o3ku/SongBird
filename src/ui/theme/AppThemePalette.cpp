@@ -4,6 +4,10 @@ namespace {
 
 using namespace AppThemeInternal;
 
+// Text hierarchy in both palettes: text > textMuted > textSubtle in contrast
+// against the neutral surfaces (background/surface/surfaceMuted/control and
+// their disabled variants). textSubtle stays at or above 4.5:1 on those
+// surfaces, so light textMuted is darkened alongside it to keep the order.
 constexpr ThemePalette kLightPalette{
     .background = "#f3f5f8",
     .surface = "#ffffff",
@@ -32,8 +36,8 @@ constexpr ThemePalette kLightPalette{
     .toolbarBorder = "#d8dee7",
     .focus = "#2f6d56",
     .text = "#1f2328",
-    .textMuted = "#667085",
-    .textSubtle = "#8a94a6",
+    .textMuted = "#525f70",
+    .textSubtle = "#5f6b7a",
     .accent = "#2f6d56",
     .accentSoft = "#e5f0eb",
     .accentHover = "#d8e8df",
@@ -94,7 +98,7 @@ constexpr ThemePalette kDarkPalette{
     .focus = "#86d49c",
     .text = "#edf1f6",
     .textMuted = "#bac5d1",
-    .textSubtle = "#8793a2",
+    .textSubtle = "#a6b3c3",
     .accent = "#63b58e",
     .accentSoft = "#264838",
     .accentHover = "#35654f",

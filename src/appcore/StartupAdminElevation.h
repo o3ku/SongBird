@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDir>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QString>
@@ -233,12 +234,14 @@ inline bool restartProcessAsAdministrator(const QString& program, const QStringL
 #if defined(Q_OS_WIN)
     const QString nativeProgram = QDir::toNativeSeparators(program);
     const QString parameters = buildWindowsShellExecuteParameters(arguments);
+    const QString nativeWorkingDirectory =
+        QDir::toNativeSeparators(QFileInfo(program).absolutePath());
     const HINSTANCE result = ShellExecuteW(
         nullptr,
         L"runas",
         reinterpret_cast<LPCWSTR>(nativeProgram.utf16()),
         parameters.isEmpty() ? nullptr : reinterpret_cast<LPCWSTR>(parameters.utf16()),
-        nullptr,
+        reinterpret_cast<LPCWSTR>(nativeWorkingDirectory.utf16()),
         SW_SHOWNORMAL);
     return reinterpret_cast<INT_PTR>(result) > 32;
 #else

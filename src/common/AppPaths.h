@@ -2,14 +2,17 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QStandardPaths>
 #include <QString>
 
-// Paths that belong to the installation rather than to the user.
+// The application's on-disk layout: installation, per-user data and runtime state.
 //
-// Everything the application derives from its own location resolves through here. Keeping it in one
-// place means the set of files that move with the executable can be read off a single header instead
-// of being recovered by grepping for `applicationDirPath()`, and a test that has to stay out of the
-// real installation directory has exactly one thing to look at.
+// Everything the application derives from its own location or the platform's data
+// directories resolves through here. Keeping it in one place means which files move
+// with the executable, which follow the user and which are regenerable runtime state
+// can be read off a single header instead of being recovered by grepping for
+// `applicationDirPath()`, and a test that has to stay out of the real directories has
+// exactly one thing to look at.
 //
 // These are the *defaults*. Code that a test has to be able to redirect takes the directory as a
 // parameter rather than calling in here (see `validateCoreGeoFilesBeforeStart`), because a mutable
@@ -22,10 +25,107 @@ inline QString applicationDirectory()
     return QCoreApplication::applicationDirPath();
 }
 
-// Generated core configurations, the core pid file and the auxiliary TUN config live here.
+// The roaming per-user data directory. Logs and the shutdown record used
+// to live here; they moved to localDataDirectory() below, and this remains
+// as a migration source. Deliberately built from
+// GenericDataLocation plus a literal "SongBird" instead of AppDataLocation: the latter
+// composes <organization>/<application>, and with both names set to "SongBird" that
+// produced AppData/Roaming/SongBird/SongBird -- a doubled directory that also coupled
+// the on-disk layout to two identity strings in main.cpp. GenericDataLocation is the
+// parent (Roaming on Windows, ~/.local/share on Linux, Application Support on macOS),
+// so the result is exactly one SongBird level on every platform. Empty when the
+// platform cannot name a data directory, which leaves callers disabled rather than
+// writing somewhere arbitrary.
+inline QString appDataDirectory()
+{
+    const QString base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    if (base.trimmed().isEmpty()) {
+        return {};
+    }
+
+    return QDir(base).filePath(QStringLiteral("SongBird"));
+}
+
+// The local (non-roaming) per-user data directory: logs and the shutdown
+// record live here so they stay out of the roaming profile sync on
+// Windows (AppData/Local/SongBird, one level). AppLocalDataLocation
+// composes <organization>/<application> like AppDataLocation does, which
+// with both names "SongBird" doubles the level again, so the parent of
+// that path is the single-level directory. On Linux/macOS the local and
+// generic locations coincide, so this resolves to the same directory as
+// appDataDirectory() there. Falls back to appDataDirectory() when the
+// platform cannot name a local directory, rather than disabling logging.
+inline QString localDataDirectory()
+{
+    const QString base = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if (base.trimmed().isEmpty()) {
+        return appDataDirectory();
+    }
+
+    QDir directory(base);
+    if (directory.dirName() == QStringLiteral("SongBird") && directory.cdUp()) {
+        return directory.absolutePath();
+    }
+    return QDir(base).filePath(QStringLiteral("SongBird"));
+}
+
+// Regenerable runtime state: generated core configurations (which carry node
+// credentials), the auxiliary TUN config, the core pid file and the runtime
+// state file (proxy snapshots, test results). It lives under the local data
+// directory, never beside the executable: a portable install may sit in a
+// synced or read-only folder, and deleting this directory must cost nothing
+// but a regenerated config and a retest. Resources are not runtime state and
+// do not move here: geo databases stay with the core that reads them and
+// sing-box rule sets stay under applicationDirectory() (SingBoxPaths).
+// Empty when the platform cannot name a local directory; callers fail closed
+// rather than falling back to the executable directory.
 inline QString runtimeDirectory()
 {
+    const QString local = localDataDirectory();
+    if (local.trimmed().isEmpty()) {
+        return {};
+    }
+    return QDir(local).filePath(QStringLiteral("runtime"));
+}
+
+// Where runtimeDirectory() used to resolve, beside the executable. Nothing
+// new is written here and its contents are not migrated (they regenerate);
+// it is read only so an orphan core.pid left by an older build is still
+// cleaned up once, and so a credential-bearing generated config an older
+// build left behind can be removed on exit.
+inline QString legacyRuntimeDirectory()
+{
     return QDir(applicationDirectory()).filePath(QStringLiteral("runtime"));
+}
+
+// Where appDataDirectory() used to resolve before the doubled level was removed:
+// AppDataLocation with organization and application both "SongBird". Only the
+// one-time migration in AppDataMigration reads this; nothing new is written here.
+inline QString legacyAppDataDirectory()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+}
+
+// The configuration file this process resolved at startup (--config, a
+// songbird.json in the working directory, or beside the executable).
+// Recorded once by main() so relaunch paths that cannot see the original
+// arguments -- autostart registration, the app-update script -- can pin the
+// same file with an explicit --config instead of silently landing on a
+// different one when the working directory differs.
+inline QString& resolvedConfigPathStorage()
+{
+    static QString path;
+    return path;
+}
+
+inline void setResolvedConfigPath(const QString& path)
+{
+    resolvedConfigPathStorage() = path;
+}
+
+inline QString resolvedConfigPath()
+{
+    return resolvedConfigPathStorage();
 }
 
 } // namespace AppPaths

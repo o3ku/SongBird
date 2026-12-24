@@ -18,7 +18,15 @@ void ProxyToolbarController::sync(
 {
     if (proxyToggleAction_ != nullptr) {
         const bool isActive = snapshot.uiState == ProxyUiState::Active;
-        proxyToggleAction_->setText(isActive ? QObject::tr("STOP") : QObject::tr("START"));
+        // An abnormal state must not leave a greyed-out START as the only
+        // affordance: the button says RETRY and stays clickable, and the
+        // window routes the click to the startup retry. The log is one
+        // click away on the status-bar notice segment.
+        const bool abnormal = snapshot.uiState == ProxyUiState::Inconsistent
+            || snapshot.startupFailed;
+        proxyToggleAction_->setText(
+            isActive ? QObject::tr("STOP")
+                     : abnormal ? QObject::tr("RETRY") : QObject::tr("START"));
         proxyToggleAction_->setCheckable(true);
         proxyToggleAction_->setChecked(isActive);
 
@@ -28,22 +36,27 @@ void ProxyToolbarController::sync(
             toolTip = QObject::tr("Proxy state transition is in progress.");
             break;
         case ProxyUiState::Inconsistent:
-            toolTip = QObject::tr("Proxy state is inconsistent. Check logs.");
+            toolTip = QObject::tr(
+                "Proxy state is inconsistent. Click to retry startup, or use the status bar notice to view the log.");
             break;
         case ProxyUiState::Active:
             toolTip = QObject::tr("Stop the running core and clear system proxy.");
             break;
         case ProxyUiState::Idle:
-            toolTip = activeServer == nullptr
-                ? QObject::tr("Select a server, then start proxy.")
-                : QObject::tr("Start the core with the active server and enable system proxy.");
+            toolTip = snapshot.startupFailed
+                ? QObject::tr(
+                      "Proxy startup failed. Click to retry startup, or use the status bar notice to view the log.")
+                : activeServer == nullptr
+                    ? QObject::tr("Select a server, then start proxy.")
+                    : QObject::tr("Start the core with the active server and enable system proxy.");
             break;
         }
 
         proxyToggleAction_->setToolTip(toolTip);
         proxyToggleAction_->setEnabled(
             snapshot.uiState == ProxyUiState::Idle
-            || snapshot.uiState == ProxyUiState::Active);
+            || snapshot.uiState == ProxyUiState::Active
+            || snapshot.uiState == ProxyUiState::Inconsistent);
     }
 
     if (tunToggleAction_ != nullptr) {

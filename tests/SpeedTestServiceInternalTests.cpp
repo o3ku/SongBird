@@ -22,6 +22,7 @@ private slots:
     void takeSocksPortReservesSinglePortUntilReleased();
     void makeUrlTestRuntimeConfigKeepsRoutingAndDnsBehavior();
     void extractBatchPrimaryOutboundDetectsLegacyAndSingBox();
+    void extractBatchPrimaryOutboundSkipsFragmentFreedomOutbound();
     void assembleBatchConfigsBuildExpectedInboundAndRoutingShape();
     void classifyUrlProbeResultFormatsAccessibleLatency();
     void classifyUrlProbeResultFormatsTimeout();
@@ -211,6 +212,48 @@ void SpeedTestServiceInternalTests::extractBatchPrimaryOutboundDetectsLegacyAndS
     QVERIFY(singBoxExtracted.has_value());
     QVERIFY(singBoxExtracted->first == SpeedTestBatchConfig::BatchFlavor::SingBox);
     QCOMPARE(singBoxExtracted->second.value(QStringLiteral("type")).toString(), QStringLiteral("vless"));
+}
+
+void SpeedTestServiceInternalTests::extractBatchPrimaryOutboundSkipsFragmentFreedomOutbound()
+{
+    // Xray with fragment enabled emits the fragment freedom outbound
+    // first and the node second; the batch probe must measure the node,
+    // not a direct connection.
+    QJsonObject fragmentOutbound;
+    fragmentOutbound.insert(QStringLiteral("tag"), QStringLiteral("frag-proxy"));
+    fragmentOutbound.insert(QStringLiteral("protocol"), QStringLiteral("freedom"));
+
+    QJsonObject sockopt;
+    sockopt.insert(QStringLiteral("dialerProxy"), QStringLiteral("frag-proxy"));
+    QJsonObject streamSettings;
+    streamSettings.insert(QStringLiteral("security"), QStringLiteral("tls"));
+    streamSettings.insert(QStringLiteral("sockopt"), sockopt);
+    QJsonObject nodeOutbound;
+    nodeOutbound.insert(QStringLiteral("tag"), QStringLiteral("proxy"));
+    nodeOutbound.insert(QStringLiteral("protocol"), QStringLiteral("vless"));
+    nodeOutbound.insert(QStringLiteral("streamSettings"), streamSettings);
+
+    QJsonObject directOutbound;
+    directOutbound.insert(QStringLiteral("tag"), QStringLiteral("direct"));
+    directOutbound.insert(QStringLiteral("protocol"), QStringLiteral("freedom"));
+
+    QJsonArray outbounds;
+    outbounds.append(fragmentOutbound);
+    outbounds.append(nodeOutbound);
+    outbounds.append(directOutbound);
+    QJsonObject root;
+    root.insert(QStringLiteral("outbounds"), outbounds);
+
+    const auto extracted = SpeedTestBatchConfig::extractPrimaryOutbound(root);
+    QVERIFY(extracted.has_value());
+    QCOMPARE(extracted->second.value(QStringLiteral("protocol")).toString(), QStringLiteral("vless"));
+    QCOMPARE(extracted->second.value(QStringLiteral("tag")).toString(), QStringLiteral("proxy"));
+    // The fragment dialer is not in the batch config, so the reference
+    // to it must not survive extraction.
+    const QJsonObject extractedSockopt = extracted->second
+        .value(QStringLiteral("streamSettings")).toObject()
+        .value(QStringLiteral("sockopt")).toObject();
+    QVERIFY(!extractedSockopt.contains(QStringLiteral("dialerProxy")));
 }
 
 void SpeedTestServiceInternalTests::assembleBatchConfigsBuildExpectedInboundAndRoutingShape()

@@ -1,6 +1,7 @@
 #include "ui/mainwindow/ServerWorkspaceWidget.h"
 
 #include <QAbstractItemView>
+#include <QEvent>
 #include <QFrame>
 #include <QHeaderView>
 #include <QHBoxLayout>
@@ -11,6 +12,7 @@
 #include <QMetaObject>
 #include <QPainter>
 #include <QPainterPath>
+#include <QResizeEvent>
 #include <QSizePolicy>
 #include <QSortFilterProxyModel>
 #include <QSplitter>
@@ -24,9 +26,11 @@
 #include "ui/mainwindow/LocationTabBar.h"
 #include "ui/mainwindow/LogPanelWidget.h"
 #include "ui/mainwindow/ServerEmptyStatePolicy.h"
+#include "ui/mainwindow/ServerTableColumnLayoutPolicy.h"
 #include "ui/mainwindow/ServerTableEmptyStateWidget.h"
 #include "ui/mainwindow/ServerTableView.h"
 #include "ui/mainwindow/SharePanelWidget.h"
+#include "ui/mainwindow/SubscriptionViewSupport.h"
 #include "ui/models/ServerFilterProxyModel.h"
 #include "ui/models/ServerTableModel.h"
 #include "ui/theme/AppTheme.h"
@@ -34,7 +38,8 @@
 namespace {
 
 constexpr int HeaderFilterMinimumCharacters = 14;
-constexpr int ServerResultColumn = 4;
+constexpr int HeaderFilterShrunkMinimumWidth = 72;
+namespace ColumnLayout = ServerTableColumnLayoutPolicy;
 constexpr int CompactPanelPadding = 4;
 constexpr int CompactSectionSpacing = 4;
 constexpr int CompactHeaderHorizontalPadding = 10;
@@ -182,25 +187,71 @@ ServerWorkspaceWidget::ServerWorkspaceWidget(
     serverView_->setMinimumHeight(0);
     serverView_->setFrameShape(QFrame::NoFrame);
     serverView_->setContentsMargins(0, 0, 0, 0);
+    // AlwaysOff, with no scrollbar fallback: compact is reserved for a
+    // future phone layout, where sideways scrolling is not an answer. The
+    // column fit (ServerTableColumnLayoutPolicy) shrinks columns below
+    // their minimums instead -- Alias/Address elide first, Result keeps a
+    // readable floor -- so the visible total always equals the viewport.
+    // Elision is explicit rather than the delegate default, and cells
+    // never wrap, so a squeezed column truncates instead of growing rows.
     serverView_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    serverView_->setTextElideMode(Qt::ElideRight);
+    serverView_->setWordWrap(false);
     serverView_->verticalHeader()->setVisible(false);
     const int rowHeight = serverView_->fontMetrics().height() + 8;
     serverView_->verticalHeader()->setSectionResizeMode(QHeaderView::Fixed);
     serverView_->verticalHeader()->setDefaultSectionSize(rowHeight);
     serverView_->verticalHeader()->setMinimumSectionSize(rowHeight);
-    serverView_->horizontalHeader()->setStretchLastSection(true);
+    // No stretch section: fitServerColumnWidths() distributes spare width
+    // and clamps overflow explicitly (ServerTableColumnLayoutPolicy), which
+    // a stretch section cannot do -- it let a manually widened column push
+    // the fixed Result column past the viewport edge, and gave every extra
+    // pixel of a wide window to the alias alone. Result stays Fixed for the
+    // user (a short figure like "120 ms" needs no dragging) and is capped
+    // by the policy; the rest are Interactive so the user can drag them,
+    // with the fit honouring the dragged column and shrinking the others.
+    serverView_->horizontalHeader()->setStretchLastSection(false);
     serverView_->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-    serverView_->horizontalHeader()->setSectionResizeMode(ServerResultColumn, QHeaderView::Stretch);
+    serverView_->horizontalHeader()->setSectionResizeMode(ColumnLayout::ResultColumn, QHeaderView::Fixed);
     serverView_->horizontalHeader()->setSectionsClickable(true);
     serverView_->horizontalHeader()->setHighlightSections(false);
     const int headerHeight = serverView_->horizontalHeader()->fontMetrics().height() + 8;
     serverView_->horizontalHeader()->setDefaultSectionSize(headerHeight);
-    serverView_->horizontalHeader()->setMinimumSectionSize(headerHeight);
+    // No header-imposed floor: for a horizontal header the minimum section
+    // size is a width, and the column policy's compact floors (below the
+    // header height at large system text sizes) must be reachable, or the
+    // fit could not land the total on the viewport. A user drag below the
+    // policy minimum still snaps back through the fit, as before.
+    serverView_->horizontalHeader()->setMinimumSectionSize(0);
     serverView_->horizontalHeader()->setSortIndicatorShown(true);
     serverView_->horizontalHeader()->setSortIndicator(-1, Qt::AscendingOrder);
-    for (int index = 0; index < defaultColumnWidths.size(); ++index) {
-        serverView_->horizontalHeader()->resizeSection(index, defaultColumnWidths.at(index));
+    preferredColumnWidths_ = defaultColumnWidths;
+    while (preferredColumnWidths_.size() < ColumnLayout::ColumnCount) {
+        preferredColumnWidths_.append(
+            ColumnLayout::fallbackWidths().at(preferredColumnWidths_.size()));
     }
+    for (int index = 0; index < ColumnLayout::ColumnCount; ++index) {
+        preferredColumnWidths_[index] = ColumnLayout::clampPreferredWidth(
+            index, preferredColumnWidths_.at(index));
+        serverView_->horizontalHeader()->resizeSection(index, preferredColumnWidths_.at(index));
+    }
+    // A user drag (or a restored width, which arrives the same way) updates
+    // the preferred width and schedules a fit that honours that column;
+    // the fit's own resizes are flagged so they neither overwrite the
+    // preference nor reschedule themselves. The viewport filter catches
+    // every width change the table actually gets -- window resize, share
+    // panel opening, splitter drag -- without each caller having to know.
+    connect(serverView_->horizontalHeader(), &QHeaderView::sectionResized, this,
+            [this](int logicalIndex, int, int newSize) {
+                if (applyingResponsiveColumnWidths_
+                    || logicalIndex < 0 || logicalIndex >= ColumnLayout::ColumnCount) {
+                    return;
+                }
+                preferredColumnWidths_[logicalIndex] =
+                    ColumnLayout::clampPreferredWidth(logicalIndex, newSize);
+                scheduleColumnFit(logicalIndex);
+            });
+    serverView_->viewport()->installEventFilter(this);
 
     subscriptionTabBar_ = new LocationTabBar(this);
     subscriptionTabBar_->setObjectName(QStringLiteral("subscriptionTabBar"));
@@ -309,6 +360,7 @@ ServerWorkspaceWidget::ServerWorkspaceWidget(
     serverFilterEdit_->setClearButtonEnabled(true);
     serverFilterEdit_->setPlaceholderText(tr("Filter servers"));
     configureContentSizedLineEdit(serverFilterEdit_, HeaderFilterMinimumCharacters);
+    filterPreferredMinimumWidth_ = serverFilterEdit_->minimumWidth();
     subscriptionTabBarLayout->addWidget(serverFilterEdit_, 0, Qt::AlignVCenter);
 
     sharePanel_ = new SharePanelWidget(this);
@@ -350,6 +402,18 @@ ServerWorkspaceWidget::ServerWorkspaceWidget(
     }
     emptyState_->hide();
     serverPanelLayout_->addWidget(emptyState_, 1);
+    // The two fixes the panel can offer for its own states are wired here
+    // because the workspace owns both controls they act on: the filter box
+    // and the tab bar. The window never has to know the panel asked.
+    connect(emptyState_, &ServerTableEmptyStateWidget::clearFilterRequested, this, [this]() {
+        if (serverFilterEdit_ != nullptr) {
+            serverFilterEdit_->clear();
+            serverFilterEdit_->setFocus(Qt::OtherFocusReason);
+        }
+    });
+    connect(emptyState_, &ServerTableEmptyStateWidget::goToTabRequested, this, [this]() {
+        goToSubscriptionTabWithNodes();
+    });
 
     connect(serverFilterModel, &QAbstractItemModel::rowsInserted, this, [this]() {
         syncEmptyStateVisibility();
@@ -383,6 +447,18 @@ ServerWorkspaceWidget::ServerWorkspaceWidget(
     compactPanelLayout_->setContentsMargins(0, 0, 0, 0);
     compactPanelLayout_->setSpacing(0);
     compactPanel_->hide();
+
+    // Header row above the sections: the grouping toggle and the filter
+    // move here while compact (the window parks its auto-switch toggle
+    // between them), so location/subscription switching and auto-switch
+    // stay visible instead of hiding with the desktop tab row. The
+    // section headers below remain the subscription/location picker.
+    compactHeaderRow_ = new QWidget(compactPanel_);
+    compactHeaderRow_->setObjectName(QStringLiteral("compactHeaderRow"));
+    compactHeaderLayout_ = new QHBoxLayout(compactHeaderRow_);
+    compactHeaderLayout_->setContentsMargins(0, 0, 0, 0);
+    compactHeaderLayout_->setSpacing(6);
+    compactPanelLayout_->addWidget(compactHeaderRow_);
 
     compactSectionsWidget_ = new QWidget(compactPanel_);
     compactSectionsWidget_->setObjectName(QStringLiteral("compactSubscriptionSections"));
@@ -488,6 +564,65 @@ int ServerWorkspaceWidget::countSourceNodesForSubscription(const QAbstractItemMo
     return count;
 }
 
+QString ServerWorkspaceWidget::subscriptionIdWithNodes() const
+{
+    const auto* proxyModel = serverView_ == nullptr
+        ? nullptr
+        : qobject_cast<const QSortFilterProxyModel*>(serverView_->model());
+    const auto* tableModel = proxyModel == nullptr
+        ? nullptr
+        : qobject_cast<const ServerTableModel*>(proxyModel->sourceModel());
+    if (tableModel == nullptr) {
+        return {};
+    }
+
+    for (const SubItem& subscription : emptyStateSubscriptions_) {
+        const QString subscriptionId = subscription.id.trimmed();
+        if (!subscription.enabled || subscriptionId.isEmpty()) {
+            continue;
+        }
+        for (int row = 0; row < tableModel->rowCount(); ++row) {
+            const ServerTableRow* item = tableModel->itemAt(row);
+            if (item != nullptr && item->subId.trimmed() == subscriptionId) {
+                return subscriptionId;
+            }
+        }
+    }
+
+    return {};
+}
+
+bool ServerWorkspaceWidget::hasTabForSubscription(const QString& subscriptionId) const
+{
+    if (subscriptionTabBar_ == nullptr || subscriptionId.trimmed().isEmpty()) {
+        return false;
+    }
+
+    const QString tabKey = SubscriptionViewSupport::tabKeyFromSelectionId(subscriptionId);
+    for (int index = 0; index < subscriptionTabBar_->count(); ++index) {
+        if (subscriptionTabBar_->tabData(index).toString() == tabKey) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void ServerWorkspaceWidget::goToSubscriptionTabWithNodes()
+{
+    if (subscriptionTabBar_ == nullptr) {
+        return;
+    }
+
+    const QString tabKey = SubscriptionViewSupport::tabKeyFromSelectionId(subscriptionIdWithNodes());
+    for (int index = 0; index < subscriptionTabBar_->count(); ++index) {
+        if (subscriptionTabBar_->tabData(index).toString() == tabKey) {
+            subscriptionTabBar_->setCurrentIndex(index);
+            return;
+        }
+    }
+}
+
 void ServerWorkspaceWidget::setImportFailure(const QString& reason)
 {
     if (emptyState_ == nullptr) {
@@ -540,6 +675,10 @@ void ServerWorkspaceWidget::syncEmptyStateVisibility()
     // -- an empty id already falls back to the generic phrasing there.
     emptyState_->setSubscriptions(emptyStateSubscriptions_, emptyStateListedSubscriptionId_);
     emptyState_->setState(state, emptyStateListedSubscriptionId_, textFilterActive);
+    // The "go to tab" button is only offered when there is a tab to go to:
+    // in location mode the bar holds location items, not subscriptions, and
+    // a button that switches nothing would be worse than no button.
+    emptyState_->setGoToTabAvailable(hasTabForSubscription(subscriptionIdWithNodes()));
     // setState() rebuilds the wording only when the state or the named subscription
     // changed, and setSubscriptions() only when the context did. A repaint that moves
     // neither -- same tab, same state -- still has to re-ask the button's gate, so the
@@ -627,16 +766,27 @@ void ServerWorkspaceWidget::setCompactMode(bool compact)
             compactPanel_->show();
         }
         if (sharePanel_ != nullptr) {
+            // A share panel that was open (manually, in the medium band)
+            // comes back when compact ends; only an auto-collapsed one
+            // stays collapsed in the medium band.
+            if (sharePanel_->isVisible()) {
+                shareAutoCollapsed_ = false;
+            }
             sharePanel_->hide();
         }
+        moveGroupByLocationButtonToCompact();
         moveServerFilterToCompact();
         rebuildCompactSections();
         moveServerViewToCompact();
+        syncResponsiveColumnVisibility();
+        syncResponsiveFilterWidth();
+        scheduleColumnFit(-1);
     } else {
         if (compactPanelLayout_ != nullptr) {
             compactPanelLayout_->setContentsMargins(0, 0, 0, 0);
             compactPanelLayout_->setSpacing(0);
         }
+        moveGroupByLocationButtonToDesktop();
         moveServerFilterToDesktop();
         moveServerViewToDesktop();
         if (compactPanel_ != nullptr) {
@@ -645,15 +795,170 @@ void ServerWorkspaceWidget::setCompactMode(bool compact)
         if (serverPanel_ != nullptr) {
             serverPanel_->show();
         }
-        if (sharePanel_ != nullptr) {
-            sharePanel_->setVisible(sharePanel_->previewVisible());
-        }
+        // Leaving compact may land in the medium band, where Address stays
+        // hidden and an auto-collapsed share panel stays collapsed.
+        syncResponsiveColumnVisibility();
+        syncResponsiveFilterWidth();
+        syncSharePanelVisibility();
+        scheduleColumnFit(-1);
     }
 }
 
 bool ServerWorkspaceWidget::compactMode() const
 {
     return compactMode_;
+}
+
+bool ServerWorkspaceWidget::mediumMode() const
+{
+    return mediumMode_;
+}
+
+bool ServerWorkspaceWidget::revealSharePanelIfAutoCollapsed()
+{
+    if (!shareAutoCollapsed_ || sharePanel_ == nullptr || sharePanel_->isVisible()) {
+        return false;
+    }
+    shareAutoCollapsed_ = false;
+    sharePanel_->setVisible(sharePanel_->previewVisible());
+    scheduleColumnFit(-1);
+    return true;
+}
+
+QList<int> ServerWorkspaceWidget::preferredServerColumnWidths() const
+{
+    return preferredColumnWidths_;
+}
+
+void ServerWorkspaceWidget::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    setMediumMode(ColumnLayout::isMediumWidth(width()));
+}
+
+bool ServerWorkspaceWidget::eventFilter(QObject* watched, QEvent* event)
+{
+    if (serverView_ != nullptr && watched == serverView_->viewport()
+        && event != nullptr && event->type() == QEvent::Resize) {
+        fitServerColumnWidths();
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void ServerWorkspaceWidget::setMediumMode(bool medium)
+{
+    if (mediumMode_ == medium) {
+        return;
+    }
+    mediumMode_ = medium;
+    if (mediumMode_ && !compactMode_ && sharePanel_ != nullptr && sharePanel_->isVisible()) {
+        // Entering the band auto-collapses the share panel so the table
+        // keeps the full width; reopening it manually still works, and the
+        // hidden Address column plus the column fit keep Result in view
+        // even at 800px with the panel open.
+        shareAutoCollapsed_ = true;
+        sharePanel_->hide();
+    }
+    syncResponsiveColumnVisibility();
+    syncResponsiveFilterWidth();
+    if (!mediumMode_) {
+        syncSharePanelVisibility();
+    }
+    scheduleColumnFit(-1);
+}
+
+void ServerWorkspaceWidget::syncResponsiveColumnVisibility()
+{
+    if (serverView_ == nullptr) {
+        return;
+    }
+    serverView_->setColumnHidden(ColumnLayout::TypeColumn, compactMode_);
+    serverView_->setColumnHidden(ColumnLayout::AddressColumn, compactMode_ || mediumMode_);
+}
+
+void ServerWorkspaceWidget::syncResponsiveFilterWidth()
+{
+    if (serverFilterEdit_ == nullptr || filterPreferredMinimumWidth_ <= 0) {
+        return;
+    }
+    // In the medium band (and compact) the filter box may shrink well below
+    // its preferred width instead of squeezing the tab bar out; the clear
+    // button and placeholder still read at this width.
+    serverFilterEdit_->setMinimumWidth(
+        (compactMode_ || mediumMode_)
+            ? qMin(filterPreferredMinimumWidth_, HeaderFilterShrunkMinimumWidth)
+            : filterPreferredMinimumWidth_);
+}
+
+void ServerWorkspaceWidget::syncSharePanelVisibility()
+{
+    if (sharePanel_ == nullptr) {
+        return;
+    }
+    const bool visible = sharePanel_->previewVisible()
+        && !compactMode_
+        && !(mediumMode_ && shareAutoCollapsed_);
+    sharePanel_->setVisible(visible);
+    if (!mediumMode_) {
+        shareAutoCollapsed_ = false;
+    }
+}
+
+void ServerWorkspaceWidget::scheduleColumnFit(int honoredColumn)
+{
+    pendingHonoredColumn_ = honoredColumn;
+    if (columnFitScheduled_) {
+        return;
+    }
+    columnFitScheduled_ = true;
+    QMetaObject::invokeMethod(
+        this,
+        [this]() {
+            columnFitScheduled_ = false;
+            const int honored = pendingHonoredColumn_;
+            pendingHonoredColumn_ = -1;
+            fitServerColumnWidths(honored);
+        },
+        Qt::QueuedConnection);
+}
+
+void ServerWorkspaceWidget::fitServerColumnWidths(int honoredColumn)
+{
+    if (serverView_ == nullptr || serverView_->horizontalHeader() == nullptr
+        || preferredColumnWidths_.size() < ColumnLayout::ColumnCount) {
+        return;
+    }
+    const int viewportWidth = serverView_->viewport()->width();
+    if (viewportWidth <= 0) {
+        return;
+    }
+
+    std::array<int, ColumnLayout::ColumnCount> preferred{};
+    std::array<bool, ColumnLayout::ColumnCount> visible{};
+    for (int column = 0; column < ColumnLayout::ColumnCount; ++column) {
+        preferred.at(column) = preferredColumnWidths_.at(column);
+        visible.at(column) = !serverView_->isColumnHidden(column);
+    }
+    const auto fitted = ColumnLayout::fitColumnWidths(
+        preferred, visible, viewportWidth, honoredColumn);
+
+    QHeaderView* header = serverView_->horizontalHeader();
+    applyingResponsiveColumnWidths_ = true;
+    // Mirrored as a property so WindowLayoutStateController can tell these
+    // layout resizes from a user drag and not persist them as manual widths.
+    setProperty("applyingResponsiveColumnWidths", true);
+    for (int column = 0; column < ColumnLayout::ColumnCount; ++column) {
+        if (header->sectionSize(column) != fitted.at(column)) {
+            header->resizeSection(column, fitted.at(column));
+        }
+    }
+    setProperty("applyingResponsiveColumnWidths", false);
+    applyingResponsiveColumnWidths_ = false;
+}
+
+QHBoxLayout* ServerWorkspaceWidget::compactHeaderLayout() const
+{
+    return compactHeaderLayout_;
 }
 
 void ServerWorkspaceWidget::syncCompactSections()
@@ -764,13 +1069,35 @@ void ServerWorkspaceWidget::moveServerFilterToDesktop()
 
 void ServerWorkspaceWidget::moveServerFilterToCompact()
 {
-    if (compactPanelLayout_ == nullptr || serverFilterEdit_ == nullptr) {
+    if (compactHeaderLayout_ == nullptr || serverFilterEdit_ == nullptr) {
         return;
     }
 
-    serverFilterEdit_->setParent(compactPanel_);
-    compactPanelLayout_->insertWidget(0, serverFilterEdit_);
+    serverFilterEdit_->setParent(compactHeaderRow_);
+    compactHeaderLayout_->addWidget(serverFilterEdit_, 1, Qt::AlignVCenter);
     serverFilterEdit_->show();
+}
+
+void ServerWorkspaceWidget::moveGroupByLocationButtonToDesktop()
+{
+    if (subscriptionTabBarLayout_ == nullptr || groupByLocationButton_ == nullptr) {
+        return;
+    }
+
+    groupByLocationButton_->setParent(subscriptionTabBarContainer_);
+    subscriptionTabBarLayout_->insertWidget(0, groupByLocationButton_, 0, Qt::AlignVCenter);
+    groupByLocationButton_->show();
+}
+
+void ServerWorkspaceWidget::moveGroupByLocationButtonToCompact()
+{
+    if (compactHeaderLayout_ == nullptr || groupByLocationButton_ == nullptr) {
+        return;
+    }
+
+    groupByLocationButton_->setParent(compactHeaderRow_);
+    compactHeaderLayout_->insertWidget(0, groupByLocationButton_, 0, Qt::AlignVCenter);
+    groupByLocationButton_->show();
 }
 
 void ServerWorkspaceWidget::moveServerViewToDesktop()

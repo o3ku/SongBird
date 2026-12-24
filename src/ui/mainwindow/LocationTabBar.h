@@ -2,7 +2,10 @@
 
 #include <QHash>
 #include <QPixmap>
+#include <QSet>
 #include <QTabBar>
+
+class QPainter;
 
 // A QTabBar that paints the location items' flag icons itself, 2px from the label.
 //
@@ -38,6 +41,14 @@ public:
     void setLocationFlag(int index, const QPixmap& flag);
     void clearLocationFlags();
 
+    // Status dots painted over the tab's top-right corner in both modes:
+    // the tab holding the effective (current / group-selected) node gets a
+    // success dot, a subscription whose last update failed gets an error
+    // dot. -1 / empty clears. Indices are the caller's to re-apply after a
+    // rebuild recreates the tabs.
+    void setActiveTabIndex(int index);
+    void setFailedTabIndexes(const QSet<int>& indexes);
+
 protected:
     void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
@@ -45,7 +56,11 @@ protected:
     void mouseReleaseEvent(QMouseEvent* event) override;
 
 private:
+    void paintStatusDots(QPainter& painter);
+
     QHash<int, QPixmap> flags_;
+    int activeTabIndex_ = -1;
+    QSet<int> failedTabIndexes_;
     // True between a left press on the last tab and its release; see the class comment.
     bool pressedOnPinnedLastTab_ = false;
 };

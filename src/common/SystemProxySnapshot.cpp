@@ -3,10 +3,10 @@
 namespace {
 
 // The registry holds either a bare "host:port" or the per-scheme form
-// "http=host:port;https=host:port;ftp=host:port". Both are matched by a plain substring test,
-// which keeps this from re-implementing the parser in
-// WindowsSystemProxyService::normalizeProxyServer for a comparison that only needs to answer
-// "does this mention our endpoint".
+// "http=host:port;https=host:port;ftp=host:port". Each entry is compared
+// exactly: a substring test would call 127.0.0.1:10808 self-referential
+// when our port is 1080, and clearing another client's snapshot on that
+// basis destroys a configuration that was never ours.
 bool snapshotMentionsServer(const SystemProxySnapshot& snapshot, const QString& server)
 {
     if (!snapshot.enabled || !snapshot.server.has_value()) {
@@ -16,7 +16,18 @@ bool snapshotMentionsServer(const SystemProxySnapshot& snapshot, const QString& 
     if (needle.isEmpty()) {
         return false;
     }
-    return snapshot.server->contains(needle, Qt::CaseInsensitive);
+    const QStringList entries = snapshot.server->split(QLatin1Char(';'));
+    for (const QString& entry : entries) {
+        QString endpoint = entry.trimmed();
+        const int equals = endpoint.indexOf(QLatin1Char('='));
+        if (equals >= 0) {
+            endpoint = endpoint.mid(equals + 1).trimmed();
+        }
+        if (endpoint.compare(needle, Qt::CaseInsensitive) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace

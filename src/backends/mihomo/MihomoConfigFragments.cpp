@@ -3,6 +3,7 @@
 #include <optional>
 
 #include <QJsonArray>
+#include <QSet>
 
 #include "backends/singbox/SingBoxOutboundConfigSupport.h"
 #include "common/LocalInboundPorts.h"
@@ -41,7 +42,7 @@ int locationProbePort(const Config& config)
     return LocalInboundPorts::locationProbePort(config);
 }
 
-QString clashPolicyName(const QString& outboundTag)
+QString clashPolicyName(const QString& outboundTag, const QString& groupName)
 {
     if (outboundTag.compare(QStringLiteral("direct"), Qt::CaseInsensitive) == 0) {
         return QStringLiteral("DIRECT");
@@ -49,7 +50,7 @@ QString clashPolicyName(const QString& outboundTag)
     if (outboundTag.compare(QStringLiteral("block"), Qt::CaseInsensitive) == 0) {
         return QStringLiteral("REJECT");
     }
-    return kProxyGroupName;
+    return groupName;
 }
 
 void appendStringArray(QJsonArray& target, const QStringList& values)
@@ -245,6 +246,20 @@ QJsonObject buildProxyGroup()
     return group;
 }
 
+QJsonObject buildUrlTestGroup(const GroupPlan& plan, const QJsonArray& memberNames)
+{
+    QJsonObject group;
+    group.insert(QStringLiteral("name"), plan.resolvedGroupName());
+    group.insert(QStringLiteral("type"), QStringLiteral("url-test"));
+    group.insert(QStringLiteral("proxies"), memberNames);
+    group.insert(QStringLiteral("url"), plan.resolvedProbeUrl());
+    group.insert(QStringLiteral("interval"), plan.resolvedIntervalSeconds());
+    group.insert(QStringLiteral("tolerance"), plan.resolvedToleranceMs());
+    // Probe only while the group is in use, not around the clock.
+    group.insert(QStringLiteral("lazy"), true);
+    return group;
+}
+
 void appendDomainRule(QJsonArray& rules, const QString& value, const QString& policy)
 {
     const RoutingValuePattern::DomainValue parsed = RoutingValuePattern::parseDomain(value);
@@ -337,14 +352,14 @@ void appendProcessRule(QJsonArray& rules, const QString& value, const QString& p
     rules.append(QStringLiteral("PROCESS-NAME,%1,%2").arg(trimmed, policy));
 }
 
-void appendRoutingRules(QJsonArray& rules, const Config& config)
+void appendRoutingRules(QJsonArray& rules, const Config& config, const QString& groupName)
 {
     const std::optional<RoutingItem> selectedRouting = RoutingConfigFragments::resolveSelectedRouting(config);
     const RoutingItem* selectedRoutingPtr = selectedRouting.has_value() ? &*selectedRouting : nullptr;
     const QList<RoutingRule> effectiveRules = RoutingConfigFragments::effectiveRoutingRules(config, selectedRoutingPtr);
 
     for (const RoutingRule& rule : effectiveRules) {
-        const QString policy = clashPolicyName(rule.outboundTag);
+        const QString policy = clashPolicyName(rule.outboundTag, groupName);
         for (const QString& domain : rule.domain) {
             appendDomainRule(rules, domain, policy);
         }
@@ -359,7 +374,7 @@ void appendRoutingRules(QJsonArray& rules, const Config& config)
         }
     }
 
-    rules.append(QStringLiteral("MATCH,%1").arg(kProxyGroupName));
+    rules.append(QStringLiteral("MATCH,%1").arg(groupName));
 }
 
 } // namespace
@@ -367,6 +382,14 @@ void appendRoutingRules(QJsonArray& rules, const Config& config)
 namespace MihomoConfigFragments {
 
 QJsonObject buildClientRoot(const Config& config, const VmessItem& server)
+{
+    return buildClientRoot(config, server, std::nullopt);
+}
+
+QJsonObject buildClientRoot(
+    const Config& config,
+    const VmessItem& server,
+    const std::optional<GroupPlan>& groupPlan)
 {
     QJsonObject root;
     root.insert(QStringLiteral("log-level"), normalizedLogLevel(config.logLevel));
@@ -402,11 +425,45 @@ QJsonObject buildClientRoot(const Config& config, const VmessItem& server)
         root.insert(QStringLiteral("dns"), buildDns(config));
     }
 
-    root.insert(QStringLiteral("proxies"), QJsonArray{buildPrimaryProxy(config, server, kPrimaryProxyName)});
-    root.insert(QStringLiteral("proxy-groups"), QJsonArray{buildProxyGroup()});
+    QString groupName = kProxyGroupName;
+    bool renderedGroup = false;
+    if (groupPlan.has_value() && groupPlan->isValid()) {
+        const GroupPlan& plan = groupPlan.value();
+        // DIRECT and REJECT are mihomo's built-in policies: a member proxy
+        // rendered under either name collides with the built-in, so seed
+        // them as used and let groupPlanUniqueNodeName suffix such nodes.
+        QSet<QString> usedNames{
+            plan.resolvedGroupName(),
+            QStringLiteral("DIRECT"),
+            QStringLiteral("REJECT")};
+        QJsonArray proxies;
+        QJsonArray memberNames;
+        int position = 0;
+        for (const VmessItem& node : plan.nodes) {
+            ++position;
+            if (normalizeClashType(node.configType).isEmpty()) {
+                continue;
+            }
+            const QString name = groupPlanUniqueNodeName(node, usedNames, position);
+            proxies.append(buildPrimaryProxy(config, node, name));
+            memberNames.append(name);
+        }
+        if (memberNames.size() >= 2) {
+            groupName = plan.resolvedGroupName();
+            root.insert(QStringLiteral("proxies"), proxies);
+            root.insert(
+                QStringLiteral("proxy-groups"),
+                QJsonArray{buildUrlTestGroup(plan, memberNames)});
+            renderedGroup = true;
+        }
+    }
+    if (!renderedGroup) {
+        root.insert(QStringLiteral("proxies"), QJsonArray{buildPrimaryProxy(config, server, kPrimaryProxyName)});
+        root.insert(QStringLiteral("proxy-groups"), QJsonArray{buildProxyGroup()});
+    }
 
     QJsonArray rules;
-    appendRoutingRules(rules, config);
+    appendRoutingRules(rules, config, groupName);
     root.insert(QStringLiteral("rules"), rules);
     return root;
 }
@@ -418,7 +475,8 @@ QJsonObject buildPrimaryProxy(const Config& config, const VmessItem& server, con
     proxy.insert(QStringLiteral("type"), normalizeClashType(server.configType));
     proxy.insert(QStringLiteral("server"), server.address);
     proxy.insert(QStringLiteral("port"), server.port);
-    proxy.insert(QStringLiteral("udp"), config.udpEnabled);
+    proxy.insert(QStringLiteral("udp"),
+        config.udpEnabled && server.udpSupported.value_or(true));
 
     switch (server.configType) {
     case ConfigType::VMess:
