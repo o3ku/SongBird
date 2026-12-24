@@ -34,7 +34,7 @@ void skipFlowWhitespace(const QString& text, int* position)
 // Where the quoted scalar at `position` ends. The quote rules themselves live in
 // SubscriptionYamlQuoteStateMachine, shared with comment splitting and the scalar parser,
 // so a node name is read by the same rule that decides where a comment begins.
-bool findFlowQuotedScalarEnd(const QString& text, int position, int* quoteEndedAt)
+bool findFlowQuotedScalarEnd(const QString& text, int position, int* quoteEndedAt, bool isKey = false)
 {
     SubscriptionYamlQuoteStateMachine::Options options;
     // In flow style a scalar ends where the entry continues -- `,` `}` `]` -- or where
@@ -48,6 +48,7 @@ bool findFlowQuotedScalarEnd(const QString& text, int position, int* quoteEndedA
     // the value has to be everything that is left, unless a delimiter ends it.
     options.requireDelimiterAfter = true;
     options.requireEnd = true;
+    options.allowColonAfter = isKey;
     const SubscriptionYamlQuoteStateMachine::Scan scan =
         SubscriptionYamlQuoteStateMachine::scanQuotedScalar(text, position, options);
     if (!scan.ok) {
@@ -59,7 +60,7 @@ bool findFlowQuotedScalarEnd(const QString& text, int position, int* quoteEndedA
     return true;
 }
 
-QString parseFlowQuotedString(const QString& text, int* position, bool* ok)
+QString parseFlowQuotedString(const QString& text, int* position, bool* ok, bool isKey = false)
 {
     if (ok != nullptr) {
         *ok = false;
@@ -69,7 +70,7 @@ QString parseFlowQuotedString(const QString& text, int* position, bool* ok)
     }
 
     int quoteEndedAt = -1;
-    if (!findFlowQuotedScalarEnd(text, *position, &quoteEndedAt)) {
+    if (!findFlowQuotedScalarEnd(text, *position, &quoteEndedAt, isKey)) {
         return {};
     }
 
@@ -161,7 +162,7 @@ QJsonObject parseFlowObject(const QString& text, int* position, bool* ok, int de
         QString key;
         if (*position < text.size() && (text.at(*position) == QChar('"') || text.at(*position) == QChar('\''))) {
             bool keyOk = false;
-            key = parseFlowQuotedString(text, position, &keyOk);
+            key = parseFlowQuotedString(text, position, &keyOk, true);
             if (!keyOk) {
                 return {};
             }

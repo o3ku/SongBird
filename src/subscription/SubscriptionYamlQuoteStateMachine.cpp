@@ -46,7 +46,8 @@ Scan scanQuotedScalar(const QString& text, int quoteStart, const Options& option
             // the `}` is not whitespace, but it is where the value ends.
             const bool followedByDelimiter = !atEnd
                 && (text.at(rest) == QChar(',') || text.at(rest) == QChar('}')
-                    || text.at(rest) == QChar(']'));
+                    || text.at(rest) == QChar(']')
+                    || (options.allowColonAfter && text.at(rest) == QChar(':')));
             const bool delimiterEndsTheValue = options.requireDelimiterAfter && followedByDelimiter;
             if (options.requireEnd && !atEnd && !delimiterEndsTheValue) {
                 return scan;

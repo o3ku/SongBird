@@ -42,6 +42,11 @@ struct Options {
     // why the flow read sets `requireEnd` as well: `{name: "a" b: c` with the closing
     // brace missing ends at the text, passes this rule, and drops `b: c` all the same.
     bool requireDelimiterAfter = false;
+
+    // Also accept `:` after the closing quote, for a quoted flow mapping key:
+    // `{"name": "x"}` is how JSON-flavoured Clash subscriptions write every
+    // node, and the colon is where the key ends, not a fragment of a bad entry.
+    bool allowColonAfter = false;
 };
 
 // The rules:

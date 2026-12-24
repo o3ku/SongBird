@@ -31,6 +31,7 @@ private slots:
     void subscriptionClashYamlProxies();
     void subscriptionClashRejectsOutOfRangePort();
     void subscriptionClashYamlFlowStyleVlessReality();
+    void subscriptionClashJsonStyleQuotedFlowKeys();
     void subscriptionClashYamlAnytls();
     void subscriptionClashYamlSocksOverTlsKeepsSkipCertVerify();
     void subscriptionClashYamlHttpProxyKeepsServernameFallback();
@@ -456,6 +457,25 @@ void SubscriptionParserTests::subscriptionClashYamlFlowStyleVlessReality()
     QCOMPARE(items[0].sni, QStringLiteral("itunes.apple.com"));
     QCOMPARE(items[0].publicKey, QStringLiteral("Nwa_ddI7yYai9YMz67iFL5FirgFwO9lvvxYM0qozdEQ"));
     QCOMPARE(items[0].shortId, QStringLiteral("7b2658c87841"));
+}
+
+void SubscriptionParserTests::subscriptionClashJsonStyleQuotedFlowKeys()
+{
+    // JSON-flavoured Clash subscriptions quote every flow key: {"name": ...}.
+    // The colon after a quoted key is where the key ends, not a malformed entry.
+    const QString yaml = QStringLiteral(
+        "proxies:\n"
+        "  - {\"name\":\"HK 1\",\"type\":\"vless\",\"server\":\"example.com\",\"port\":443,\"uuid\":\"BAB25126-A72C-4156-818F-8E32738EDE72\",\"tls\":true,\"udp\":true}\n"
+        "  - {\"name\":\"JP 1\",\"type\":\"trojan\",\"server\":\"example.org\",\"port\":8443,\"password\":\"secret\",\"skip-cert-verify\":true}\n"
+    );
+
+    const QList<VmessItem> items = SubscriptionContentParser::parseMany(yaml);
+    QCOMPARE(items.size(), 2);
+    QCOMPARE(items[0].configType, ConfigType::VLESS);
+    QCOMPARE(items[0].remarks, QStringLiteral("HK 1"));
+    QCOMPARE(items[0].port, 443);
+    QCOMPARE(items[1].configType, ConfigType::Trojan);
+    QCOMPARE(items[1].address, QStringLiteral("example.org"));
 }
 
 void SubscriptionParserTests::subscriptionClashYamlAnytls()
