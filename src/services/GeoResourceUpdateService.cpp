@@ -144,8 +144,8 @@ GeoResourceUpdateService::ExpectedGeoDigest GeoResourceUpdateService::expectedDi
     if (parsed.status != GitHubReleaseParsing::ParseStatus::Ok) {
         return {};
     }
-    // The file URL resolves to the latest stable release, so prereleases and drafts are skipped
-    // here too -- a prerelease could name a different asset set.
+    // Only stable releases count, so prereleases and drafts are skipped here
+    // too -- a prerelease could name a different asset set.
     for (const GitHubReleaseParsing::Release& release : parsed.releases) {
         if (release.draft || release.prerelease || release.tagName.isEmpty()) {
             continue;
@@ -156,6 +156,7 @@ GeoResourceUpdateService::ExpectedGeoDigest GeoResourceUpdateService::expectedDi
                 digest.hex = ReleaseChecksum::digestToHex(asset.digest);
                 digest.fromOfficial = isGitHubOriginUrl(answeredFrom);
                 digest.metadataFetched = true;
+                digest.downloadUrl = asset.downloadUrl;
                 return digest;
             }
         }
@@ -197,6 +198,7 @@ OperationResult GeoResourceUpdateService::downloadAndSave(
     QString expectedDigest;
     bool digestFromOfficial = false;
     bool unverifiableByDesign = false;
+    QUrl pinnedDownloadUrl;
     QString digestError;
     if (repositoryPath.trimmed().isEmpty()) {
         digestError = QCoreApplication::translate(
@@ -205,6 +207,7 @@ OperationResult GeoResourceUpdateService::downloadAndSave(
         const ExpectedGeoDigest expected = expectedDigestForGeoFile(repositoryPath, sourceFileName);
         expectedDigest = expected.hex;
         digestFromOfficial = expected.fromOfficial;
+        pinnedDownloadUrl = expected.downloadUrl;
         if (expectedDigest.isEmpty() && !expected.metadataFetched) {
             digestError = QCoreApplication::translate(
                 "GeoResourceUpdateService",
@@ -228,9 +231,14 @@ OperationResult GeoResourceUpdateService::downloadAndSave(
         QCoreApplication::translate("GeoResourceUpdateService", "Downloading %1...")
             .arg(fileName));
 
+    // Prefer the URL from the release metadata: it names the exact release
+    // the checksum came from. The caller-built URL is only the fallback for
+    // the unverifiable-by-design path, where no release asset exists (the
+    // sing-box .srs rule-sets served from a raw branch).
+    const QUrl downloadUrl = pinnedDownloadUrl.isValid() ? pinnedDownloadUrl : url;
     QByteArray content;
     const OperationResult downloadResult = GeoResourceDownload::downloadBytes(
-        url,
+        downloadUrl,
         fileName,
         &content,
         downloadHandler_,
