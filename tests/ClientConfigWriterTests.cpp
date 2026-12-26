@@ -110,8 +110,8 @@ private slots:
     void generateClientConfigsWritesMihomoTunRouteExcludeAddress();
     void generateClientConfigsSkipsTunRouteExcludeAddressWithoutAutoRoute();
     void generateClientConfigsDefaultsTunInboundToIpv4OnlyWhenIpv6AddressNotEnabled();
-    void generateClientConfigsUsesServerMuxOverrideToDisableLegacyMux();
-    void generateClientConfigsUsesServerMuxOverrideToEnableLegacyMux();
+    void generateClientConfigsUsesServerMuxOverrideToDisableMultiplex();
+    void generateClientConfigsUsesServerMuxOverrideToEnableMultiplex();
     void generateClientConfigsEmitsFlatXrayOutboundSettings();
     void generateClientConfigsUsesConfiguredSingBoxMultiplexProtocol();
     void generateClientConfigsUsesConfiguredSingBoxMultiplexMaxConnectionsAndPadding();
@@ -2446,7 +2446,7 @@ void ClientConfigWriterTests::generateClientConfigsDefaultsTunInboundToIpv4OnlyW
     QCOMPARE(addresses.at(0).toString(), QStringLiteral("172.18.0.1/30"));
 }
 
-void ClientConfigWriterTests::generateClientConfigsUsesServerMuxOverrideToDisableLegacyMux()
+void ClientConfigWriterTests::generateClientConfigsUsesServerMuxOverrideToDisableMultiplex()
 {
     Config config = legacyConfig();
     config.tun().tunModeItem.enableTun = false;
@@ -2467,7 +2467,7 @@ void ClientConfigWriterTests::generateClientConfigsUsesServerMuxOverrideToDisabl
     QVERIFY(!settings.contains(QStringLiteral("multiplex")));
 }
 
-void ClientConfigWriterTests::generateClientConfigsUsesServerMuxOverrideToEnableLegacyMux()
+void ClientConfigWriterTests::generateClientConfigsUsesServerMuxOverrideToEnableMultiplex()
 {
     Config config = legacyConfig();
     config.tun().tunModeItem.enableTun = false;
