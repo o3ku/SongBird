@@ -52,12 +52,12 @@ void AppBootstrap::wireUiObjects()
         AppPaths::appDataDirectory(), AppPaths::localDataDirectory());
     objects_->logFileWriter = std::make_unique<LogFileWriter>(
         LogFileWriter::defaultDirectory(), QStringLiteral("songbird"));
-    // The writer exists either way so a settings toggle can attach it
-    // without a restart; it only reaches the window while the user has
-    // on-disk logging on (the default).
-    if (config_.ui().logToFileEnabled) {
-        objects_->mainWindow->setLogFileWriter(objects_->logFileWriter.get());
-    }
+    // Deliberately not attached yet: the config that says whether on-disk
+    // logging is on has not loaded at wiring time, and attaching now would
+    // write the pre-reload lines to disk even for a user who opted out.
+    // reloadConfig() attaches it via applyLogToFilePreference() once the
+    // preference is known; the writer exists either way so a settings
+    // toggle can attach it later without a restart.
     objects_->mainWindow->setShareUrlResolver([this](const QString& indexId) {
         const VmessItem* server = findServerById(indexId);
         return server == nullptr ? QString() : ShareUrlBuilder::build(*server).trimmed();

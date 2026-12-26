@@ -91,8 +91,10 @@ public:
     // file disagree with the core log it is meant to be checked against.
     void append(LogSeverity severity, const QString& message);
 
-    // The file the next record goes to. Reported even while the writer is
-    // disabled, so the panel can tell the user where it tried.
+    // The file the next record goes to. Answerable before the first append
+    // (the file is created lazily by it, so constructing the writer leaves
+    // nothing on disk), and reported even while the writer is disabled, so
+    // the panel can tell the user where it tried.
     QString currentFilePath() const;
 
     // False once a write attempt has failed -- the directory could not be created,
