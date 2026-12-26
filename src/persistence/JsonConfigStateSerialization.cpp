@@ -98,6 +98,7 @@ QJsonObject toUiStateObject(const Config& config)
     writeIfNotDefault(ui, QStringLiteral("mainLocationY"), config.ui().mainLocationY, 0);
     writeIfNotDefault(ui, QStringLiteral("mainSizeWidth"), config.ui().mainSizeWidth, 0);
     writeIfNotDefault(ui, QStringLiteral("mainSizeHeight"), config.ui().mainSizeHeight, 0);
+    writeIfTrue(ui, QStringLiteral("mainMaximized"), config.ui().mainMaximized);
     if (config.ui().mainServerSortColumn >= 0) {
         ui.insert(QStringLiteral("mainServerSortColumn"), config.ui().mainServerSortColumn);
         ui.insert(QStringLiteral("mainServerSortOrder"), config.ui().mainServerSortOrder);
@@ -226,6 +227,7 @@ void readUserState(const QJsonObject& root, Config& config)
         config.ui().mainLocationY = readInt(ui, QStringLiteral("mainLocationY"), config.ui().mainLocationY);
         config.ui().mainSizeWidth = readInt(ui, QStringLiteral("mainSizeWidth"), config.ui().mainSizeWidth);
         config.ui().mainSizeHeight = readInt(ui, QStringLiteral("mainSizeHeight"), config.ui().mainSizeHeight);
+        config.ui().mainMaximized = readBool(ui, QStringLiteral("mainMaximized"), config.ui().mainMaximized);
         if (ui.contains(QStringLiteral("mainServerSortColumn"))) {
             config.ui().mainServerSortColumn = readInt(ui, QStringLiteral("mainServerSortColumn"), -1);
             config.ui().mainServerSortOrder = readInt(ui, QStringLiteral("mainServerSortOrder"), 0);

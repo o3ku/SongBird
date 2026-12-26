@@ -78,6 +78,12 @@ void WindowLayoutStateController::restoreFromConfig(const Config& config)
     } else if (restoredSize.width() > 0 && restoredSize.height() > 0) {
         window_->resize(restoredSize);
     }
+    if (config.ui().mainMaximized) {
+        // After the normal bounds above: setWindowState before show() makes
+        // the first paint maximized, and the geometry just restored is what
+        // un-maximizing returns to.
+        window_->setWindowState(window_->windowState() | Qt::WindowMaximized);
+    }
 
     pendingColumnWidths_ = Layout::hasManualServerColumnWidths(config.ui().mainColumnWidths)
         ? config.ui().mainColumnWidths
@@ -106,6 +112,7 @@ void WindowLayoutStateController::captureToConfig(Config& config) const
         bounds = normalBounds;
     }
 
+    config.ui().mainMaximized = window_->isMaximized();
     config.ui().mainLocationX = bounds.x();
     config.ui().mainLocationY = bounds.y();
     config.ui().mainSizeWidth = bounds.width();

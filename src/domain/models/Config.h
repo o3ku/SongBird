@@ -88,6 +88,10 @@ struct UiConfigState {
     int mainLocationY = 0;
     int mainSizeWidth = 0;
     int mainSizeHeight = 0;
+    // Maximized at exit, restored maximized at launch; the size/position
+    // above keep the normal (unmaximized) bounds so un-maximizing returns
+    // to the window the user left, not to a full-screen-sized rectangle.
+    bool mainMaximized = false;
     QMap<QString, int> mainColumnWidths;
     int mainServerSortColumn = -1;
     int mainServerSortOrder = 0;

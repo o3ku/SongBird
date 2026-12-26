@@ -56,6 +56,7 @@ const QStringList& stateUiKeys()
         QStringLiteral("mainLocationY"),
         QStringLiteral("mainSizeWidth"),
         QStringLiteral("mainSizeHeight"),
+        QStringLiteral("mainMaximized"),
         QStringLiteral("mainServerSortColumn"),
         QStringLiteral("mainServerSortOrder"),
         QStringLiteral("mainSelectedSubscriptionId"),
