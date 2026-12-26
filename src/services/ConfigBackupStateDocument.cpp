@@ -69,6 +69,7 @@ const QStringList& stateUiKeys()
         QStringLiteral("mainQrPreviewVisible"),
         QStringLiteral("terminalProxyEnabled"),
         QStringLiteral("showRealtimeTraffic"),
+        QStringLiteral("logToFileEnabled"),
         QStringLiteral("coreSetupPromptShown"),
         QStringLiteral("udpRelayNoticeShown"),
         QStringLiteral("mainColumnWidths")

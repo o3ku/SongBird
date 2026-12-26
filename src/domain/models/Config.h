@@ -130,6 +130,12 @@ struct UiConfigState {
     // while this is on, so opting out leaves no extra port open. Xray has
     // no equivalent API, so the readout simply never appears for it.
     bool showRealtimeTraffic = false;
+    // Append the log panel's lines to a rotating file under the local data
+    // directory (LogFileWriter: 7 files, 4 MiB each). On by default so a
+    // failure report still has the lines after the process exits; turning
+    // it off keeps logs in the panel only, nothing retained on disk
+    // (issue #27).
+    bool logToFileEnabled = true;
     QString autoSelectionStrategy = QStringLiteral("lowestLatency");
     // One-shot flag for the startup prompt that offers to download a core when
     // none was found anywhere. Persisted so the offer is spent after the first

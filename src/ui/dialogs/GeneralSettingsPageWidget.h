@@ -45,5 +45,7 @@ private:
     // Live traffic readout from the core's local control API; see
     // UiConfigState::showRealtimeTraffic.
     QCheckBox* showRealtimeTrafficCheck_ = nullptr;
+    // On-disk log opt-out; see UiConfigState::logToFileEnabled.
+    QCheckBox* logToFileCheck_ = nullptr;
     QLabel* routeOnlyDisabledReason_ = nullptr;
 };

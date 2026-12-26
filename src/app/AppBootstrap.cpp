@@ -1792,6 +1792,14 @@ void AppBootstrap::applySettingsDialogResult(const Config& updatedConfig)
     if (config_.ui().terminalProxyEnabled != terminalProxyWasEnabled) {
         applyTerminalProxyPreference();
     }
+    // Same immediate shape for on-disk logging: detaching the writer stops
+    // file writes from the next line on; re-attaching resumes them. Lines
+    // logged while detached stay panel-only, which is the point of the
+    // opt-out.
+    if (objects_->mainWindow != nullptr && objects_->logFileWriter != nullptr) {
+        objects_->mainWindow->setLogFileWriter(
+            config_.ui().logToFileEnabled ? objects_->logFileWriter.get() : nullptr);
+    }
     // Same for the LAN warning: enabling LAN (or clearing the inbound
     // credentials) in settings warns at save time.
     warnIfLanWithoutPassword();

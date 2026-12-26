@@ -2175,6 +2175,14 @@ The running core will be stopped before installation if needed.</source>
         <translation>从内核的本地控制 API 读取实时上下行速率和连接数。仅在开启此项时，生成的内核配置才会启用该 API（回环端口 + 随机 secret）。Xray 没有等价 API，因此不会显示。</translation>
     </message>
     <message>
+        <source>Save logs to a file on disk</source>
+        <translation>将日志保存到磁盘文件</translation>
+    </message>
+    <message>
+        <source>Appends the log panel's lines to a rotating file (7 files, 4 MB each) so a failure can still be reported after SongBird exits. Turn it off to keep logs in the panel only; nothing is then retained on disk.</source>
+        <translation>将日志面板的内容追加写入轮转文件（保留 7 个，每个 4 MB），这样 SongBird 退出后仍可附上日志反馈问题。关闭后日志仅显示在面板中，不再写入磁盘。</translation>
+    </message>
+    <message>
         <source>Skip the outbound check on startup</source>
         <translation>启动时跳过出站检查</translation>
     </message>

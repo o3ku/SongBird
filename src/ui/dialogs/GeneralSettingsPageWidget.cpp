@@ -125,6 +125,7 @@ void GeneralSettingsPageWidget::setConfig(const Config& config)
     skipOutboundCheck_->setChecked(config.skipOutboundCheck);
     terminalProxyCheck_->setChecked(config.ui().terminalProxyEnabled);
     showRealtimeTrafficCheck_->setChecked(config.ui().showRealtimeTraffic);
+    logToFileCheck_->setChecked(config.ui().logToFileEnabled);
 
     const QString normalizedLanguage = config.ui().languageCode.trimmed();
     const int languageIndex = languageCombo_->findData(normalizedLanguage);
@@ -153,6 +154,7 @@ void GeneralSettingsPageWidget::applyToConfig(Config& config) const
     config.skipOutboundCheck = skipOutboundCheck_->isChecked();
     config.ui().terminalProxyEnabled = terminalProxyCheck_->isChecked();
     config.ui().showRealtimeTraffic = showRealtimeTrafficCheck_->isChecked();
+    config.ui().logToFileEnabled = logToFileCheck_->isChecked();
     config.ui().languageCode = languageCombo_->currentData().toString().trimmed();
     const QString selectedTheme = themeCombo_->currentData().toString();
     config.ui().themeName = AppTheme::isSystemThemeName(selectedTheme)
@@ -208,6 +210,14 @@ void GeneralSettingsPageWidget::setupUi()
         "That API is only enabled in the generated core config while this is on, on a loopback "
         "port with a random secret. Xray has no equivalent API, so nothing is shown for it."));
 
+    logToFileCheck_ = new QCheckBox(
+        tr("Save logs to a file on disk"), this);
+    logToFileCheck_->setObjectName(QStringLiteral("settingsLogToFileCheck"));
+    logToFileCheck_->setToolTip(tr(
+        "Appends the log panel's lines to a rotating file (7 files, 4 MB each) so a failure "
+        "can still be reported after SongBird exits. Turn it off to keep logs in the panel "
+        "only; nothing is then retained on disk."));
+
     skipOutboundCheck_ = new QCheckBox(tr("Skip the outbound check on startup"), this);
     skipOutboundCheck_->setObjectName(QStringLiteral("settingsSkipOutboundCheck"));
 
@@ -262,6 +272,7 @@ void GeneralSettingsPageWidget::setupUi()
         skipOutboundCheck_,
         terminalProxyCheck_,
         showRealtimeTrafficCheck_,
+        logToFileCheck_,
         localPortSpin_,
         defaultAllowInsecureCheck_,
         defaultFingerprintCombo_,
@@ -312,6 +323,7 @@ void GeneralSettingsPageWidget::setupUi()
            "values are restored when the proxy stops."),
         QStringLiteral("settingsTerminalProxyWarning")));
     addSpanning(showRealtimeTrafficCheck_);
+    addSpanning(logToFileCheck_);
     generalLayout->addRow(tr("Default Fingerprint"), defaultFingerprintCombo_);
     generalLayout->addRow(tr("Speed test URL"), speedPingTestUrlEdit_);
 
