@@ -3,10 +3,13 @@
 #include <functional>
 #include <memory>
 
+#include <QDateTime>
 #include <QList>
+#include <QPair>
 #include <QPointer>
 #include <QString>
 
+#include "common/OperationResult.h"
 #include "domain/models/Config.h"
 
 class QThread;
@@ -36,13 +39,19 @@ public:
     using HandleCoreDownloadFn = std::function<void(CoreType, QPointer<SettingsDialog>)>;
     // Asks the in-flight core update for the dialog to stop.
     using CancelCoreDownloadFn = std::function<void()>;
+    // Manual config backup from the General page; backs up the last saved
+    // configuration. BackupInfoFn feeds the directory/latest-time line.
+    using BackupNowFn = std::function<OperationResult()>;
+    using BackupInfoFn = std::function<QPair<QString, QDateTime>()>;
 
     SettingsDialogRunner(
         QWidget* parent,
         TrackThreadFn trackThread,
         DetectCoreVersionFn detectCoreVersion,
         HandleCoreDownloadFn handleCoreDownload,
-        CancelCoreDownloadFn cancelCoreDownload = {});
+        CancelCoreDownloadFn cancelCoreDownload = {},
+        BackupNowFn backupNow = {},
+        BackupInfoFn backupInfo = {});
 
     Result exec(
         const Config& config,
@@ -56,4 +65,6 @@ private:
     DetectCoreVersionFn detectCoreVersion_;
     HandleCoreDownloadFn handleCoreDownload_;
     CancelCoreDownloadFn cancelCoreDownload_;
+    BackupNowFn backupNow_;
+    BackupInfoFn backupInfo_;
 };

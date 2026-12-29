@@ -21,11 +21,32 @@ ConfigBackupCoordinator::ConfigBackupCoordinator(
 
 void ConfigBackupCoordinator::autoBackupCurrentConfig()
 {
-    const OperationResult result = backupService_.backupCurrentConfig(
-        deps_.currentConfig ? deps_.currentConfig() : Config());
+    const Config config = deps_.currentConfig ? deps_.currentConfig() : Config();
+    if (!config.ui().autoBackupConfig) {
+        return;
+    }
+    const OperationResult result = backupService_.backupCurrentConfig(config);
     if (!result.success) {
         appendResult(result);
     }
+}
+
+OperationResult ConfigBackupCoordinator::backupNow()
+{
+    const OperationResult result = backupService_.backupCurrentConfig(
+        deps_.currentConfig ? deps_.currentConfig() : Config());
+    appendResult(result);
+    return result;
+}
+
+QString ConfigBackupCoordinator::backupDirectoryPath() const
+{
+    return backupService_.backupDirectoryPath();
+}
+
+QDateTime ConfigBackupCoordinator::latestBackupModified() const
+{
+    return backupService_.latestBackupModified();
 }
 
 void ConfigBackupCoordinator::restoreConfigFromBackup()

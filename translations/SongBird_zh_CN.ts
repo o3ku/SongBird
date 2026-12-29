@@ -2258,6 +2258,38 @@ The running core will be stopped before installation if needed.</source>
         <source>Follow system</source>
         <translation>跟随系统</translation>
     </message>
+    <message>
+        <source>Back up the configuration automatically at startup</source>
+        <translation>启动时自动备份配置</translation>
+    </message>
+    <message>
+        <source>Keeps rotating copies of the configuration in the backups folder next to it, so a bad edit or a failed update can be rolled back with Restore Backup. Turning it off only skips the startup backup; Back Up Now and the backup taken before a restore still run.</source>
+        <translation>在配置旁的 backups 文件夹中保留轮转的配置副本，改坏配置或更新失败时可用「恢复备份」回滚。关闭后仅跳过启动备份；「立即备份」和恢复前自动备份仍会执行。</translation>
+    </message>
+    <message>
+        <source>Back Up Now</source>
+        <translation>立即备份</translation>
+    </message>
+    <message>
+        <source>Backs up the last saved configuration. Unsaved edits in this dialog are not included; press OK first if they should be part of the backup.</source>
+        <translation>备份上次已保存的配置。本对话框中未保存的修改不包含在内；如需包含，请先点「确定」保存。</translation>
+    </message>
+    <message>
+        <source>Backup directory is unavailable.</source>
+        <translation>备份目录不可用。</translation>
+    </message>
+    <message>
+        <source>Backups are kept in %1. Latest backup: %2.</source>
+        <translation>备份保存在 %1。最近备份：%2。</translation>
+    </message>
+    <message>
+        <source>Backups are kept in %1. No backup yet.</source>
+        <translation>备份保存在 %1。尚无备份。</translation>
+    </message>
+    <message>
+        <source>Configuration Backup</source>
+        <translation>配置备份</translation>
+    </message>
 </context>
 <context>
     <name>GeoResourceUpdateService</name>

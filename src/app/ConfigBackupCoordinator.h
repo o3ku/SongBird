@@ -2,6 +2,7 @@
 
 #include <functional>
 
+#include <QDateTime>
 #include <QString>
 
 #include "common/OperationResult.h"
@@ -30,7 +31,14 @@ public:
 
     ConfigBackupCoordinator(ConfigBackupService& backupService, Dependencies dependencies);
 
+    // Startup backup; a no-op while ui.autoBackupConfig is off.
     void autoBackupCurrentConfig();
+    // Manual backup from Settings: runs regardless of the auto-backup
+    // toggle and backs up the last saved configuration, not unsaved
+    // settings edits. The result is also appended to the log.
+    OperationResult backupNow();
+    QString backupDirectoryPath() const;
+    QDateTime latestBackupModified() const;
     void restoreConfigFromBackup();
 
 private:

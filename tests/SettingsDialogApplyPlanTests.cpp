@@ -20,6 +20,7 @@ private slots:
     void treatsALoneShowRealtimeTrafficToggleAsARuntimeChange();
     void treatsALoneTerminalProxyToggleAsDirtyWithoutRuntimeChange();
     void treatsALoneLogToFileToggleAsDirtyWithoutRuntimeChange();
+    void treatsALoneAutoBackupToggleAsDirtyWithoutRuntimeChange();
     void treatsAnUnsetLocalPortAsTheDefaultItStandsFor();
     void treatsARealLocalPortEditAsAProxyAndRuntimeChange();
     void treatsAnOutOfRangeLocalPortAsUnset();
@@ -300,6 +301,23 @@ void SettingsDialogApplyPlanTests::treatsALoneLogToFileToggleAsDirtyWithoutRunti
 
     Config updated = previous;
     updated.ui().logToFileEnabled = false;
+
+    const SettingsDialogApplyPlan plan =
+        evaluateSettingsDialogApplyPlan(previous, updated, true, true, true);
+
+    QVERIFY(plan.dirty);
+    QVERIFY(!plan.runtimeSettingsChanged);
+}
+
+void SettingsDialogApplyPlanTests::treatsALoneAutoBackupToggleAsDirtyWithoutRuntimeChange()
+{
+    // The startup-backup opt-out is read at the next launch, not by the
+    // running core, so a lone toggle persists without a restart -- and it
+    // must be dirty, or the opt-out would vanish on save.
+    Config previous;
+
+    Config updated = previous;
+    updated.ui().autoBackupConfig = false;
 
     const SettingsDialogApplyPlan plan =
         evaluateSettingsDialogApplyPlan(previous, updated, true, true, true);

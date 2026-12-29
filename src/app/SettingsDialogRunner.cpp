@@ -14,12 +14,16 @@ SettingsDialogRunner::SettingsDialogRunner(
     TrackThreadFn trackThread,
     DetectCoreVersionFn detectCoreVersion,
     HandleCoreDownloadFn handleCoreDownload,
-    CancelCoreDownloadFn cancelCoreDownload)
+    CancelCoreDownloadFn cancelCoreDownload,
+    BackupNowFn backupNow,
+    BackupInfoFn backupInfo)
     : parent_(parent)
     , trackThread_(std::move(trackThread))
     , detectCoreVersion_(std::move(detectCoreVersion))
     , handleCoreDownload_(std::move(handleCoreDownload))
     , cancelCoreDownload_(std::move(cancelCoreDownload))
+    , backupNow_(std::move(backupNow))
+    , backupInfo_(std::move(backupInfo))
 {
 }
 
@@ -38,6 +42,21 @@ SettingsDialogRunner::Result SettingsDialogRunner::exec(
     QPointer<SettingsDialog> dialogGuard(&dialog);
     dialog.selectTab(initialTab);
     dialog.setConfig(config);
+    if (backupInfo_) {
+        const QPair<QString, QDateTime> info = backupInfo_();
+        dialog.setBackupInfo(info.first, info.second);
+    }
+    QObject::connect(&dialog, &SettingsDialog::backupNowRequested, &dialog, [this, dialogGuard]() {
+        if (dialogGuard.isNull() || !backupNow_) {
+            return;
+        }
+        const OperationResult result = backupNow_();
+        dialogGuard->showBackupResult(result.message);
+        if (backupInfo_) {
+            const QPair<QString, QDateTime> info = backupInfo_();
+            dialogGuard->setBackupInfo(info.first, info.second);
+        }
+    });
     dialog.setExistingCoreTypes(existingCoreTypes);
 
     for (const CoreType coreType : availableCoreTypes()) {

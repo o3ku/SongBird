@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDateTime>
 #include <QDialog>
 #include <QLineEdit>
 #include <QList>
@@ -44,9 +45,12 @@ public:
     void setCoreUpdateDownloadProgress(CoreType coreType, qint64 bytesReceived, qint64 bytesTotal);
     void markCoreUpdateCancelRequested(CoreType coreType);
     void finishCoreUpdate(CoreType coreType, bool success, const QString& message = {});
+    void setBackupInfo(const QString& directoryPath, const QDateTime& latestBackup);
+    void showBackupResult(const QString& message);
 
 signals:
     void coreDownloadRequested(int coreTypeValue);
+    void backupNowRequested();
     void coreUpdateCancelRequested(int coreTypeValue);
 
 protected:

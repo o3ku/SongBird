@@ -136,6 +136,11 @@ struct UiConfigState {
     // it off keeps logs in the panel only, nothing retained on disk
     // (issue #27).
     bool logToFileEnabled = true;
+    // Back up the configuration at startup (ConfigBackupCoordinator, rotating
+    // copies under backups/ beside the config). On by default; turning it off
+    // only skips the startup backup -- "Back Up Now" in Settings and the
+    // pre-restore backup still run (issue #27).
+    bool autoBackupConfig = true;
     QString autoSelectionStrategy = QStringLiteral("lowestLatency");
     // One-shot flag for the startup prompt that offers to download a core when
     // none was found anywhere. Persisted so the offer is spent after the first

@@ -3,8 +3,10 @@
 #include <functional>
 #include <memory>
 
+#include <QDateTime>
 #include <QObject>
 #include <QList>
+#include <QPair>
 #include <QPointer>
 
 #include "app/SettingsDialogRunner.h"
@@ -42,6 +44,10 @@ public:
         std::function<OperationResult(const QStringList&, const Config&)> saveAndUpdateSubscriptions;
         // Asks the in-flight core update to stop.
         std::function<void()> cancelCoreUpdate;
+        // Manual config backup + backup directory/latest-time for the
+        // General page's Configuration Backup section.
+        std::function<OperationResult()> backupNow;
+        std::function<QPair<QString, QDateTime>()> backupInfo;
     };
 
     explicit SettingsWorkflowCoordinator(Dependencies dependencies, QObject* parent = nullptr);

@@ -204,6 +204,20 @@ void SettingsDialog::setExistingCoreTypes(const QList<CoreType>& coreTypes)
     suppressDirty_ = wasSuppressed;
 }
 
+void SettingsDialog::setBackupInfo(const QString& directoryPath, const QDateTime& latestBackup)
+{
+    if (generalSettingsPage_ != nullptr) {
+        generalSettingsPage_->setBackupInfo(directoryPath, latestBackup);
+    }
+}
+
+void SettingsDialog::showBackupResult(const QString& message)
+{
+    if (generalSettingsPage_ != nullptr) {
+        generalSettingsPage_->showBackupResult(message);
+    }
+}
+
 Config SettingsDialog::config() const
 {
     Config updated = config_;
@@ -267,6 +281,8 @@ void SettingsDialog::setupUi()
     AppTheme::applyCompactFont(this);
 
     generalSettingsPage_ = new GeneralSettingsPageWidget(this);
+    connect(generalSettingsPage_, &GeneralSettingsPageWidget::backupNowRequested,
+        this, &SettingsDialog::backupNowRequested);
     subscriptionSettingsPage_ = new SubscriptionSettingsPageWidget(this);
     routingSettingsPage_ = new RoutingSettingsPageWidget(this);
     coreSettingsPage_ = new CoreSettingsPageWidget(this);

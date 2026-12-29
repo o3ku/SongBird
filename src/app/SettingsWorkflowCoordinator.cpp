@@ -40,7 +40,9 @@ void SettingsWorkflowCoordinator::openSettingsDialog(int initialTab)
             if (deps_.cancelCoreUpdate) {
                 deps_.cancelCoreUpdate();
             }
-        });
+        },
+        deps_.backupNow,
+        deps_.backupInfo);
 
     const SettingsDialogRunner::Result sessionResult = session.exec(
         deps_.currentConfig ? deps_.currentConfig() : Config(),

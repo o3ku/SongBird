@@ -59,6 +59,7 @@ private slots:
     void defaultFingerprintComboRoundTripsConfig();
     void speedPingTestUrlRoundTripsConfig();
     void skipOutboundCheckRoundTripsConfig();
+    void autoBackupCheckboxAndButtonRoundTripConfig();
     void themeComboRoundTripsConfig();
     void themeComboStoresFollowSystemPreference();
     void tunSettingsRoundTripsConfig();
@@ -553,6 +554,33 @@ void SettingsDialogTests::skipOutboundCheckRoundTripsConfig()
 
     skipOutboundCheck->setChecked(false);
     QVERIFY(!dialog.config().skipOutboundCheck);
+}
+
+void SettingsDialogTests::autoBackupCheckboxAndButtonRoundTripConfig()
+{
+    Config config;
+    QVERIFY(config.ui().autoBackupConfig);
+
+    SettingsDialog dialog;
+    dialog.setConfig(config);
+    dialog.setBackupInfo(QStringLiteral("/tmp/backups"), QDateTime());
+
+    auto* autoBackupCheck = dialog.findChild<QCheckBox*>(QStringLiteral("settingsAutoBackupCheck"));
+    QVERIFY(autoBackupCheck != nullptr);
+    QVERIFY(autoBackupCheck->isChecked());
+
+    auto* backupNowButton = dialog.findChild<QPushButton*>(QStringLiteral("settingsBackupNowButton"));
+    QVERIFY(backupNowButton != nullptr);
+    QSignalSpy backupSpy(&dialog, &SettingsDialog::backupNowRequested);
+    backupNowButton->click();
+    QCOMPARE(backupSpy.count(), 1);
+
+    auto* backupInfoLabel = dialog.findChild<QLabel*>(QStringLiteral("settingsBackupInfoLabel"));
+    QVERIFY(backupInfoLabel != nullptr);
+    QVERIFY(backupInfoLabel->text().contains(QStringLiteral("/tmp/backups")));
+
+    autoBackupCheck->setChecked(false);
+    QVERIFY(!dialog.config().ui().autoBackupConfig);
 }
 
 void SettingsDialogTests::themeComboRoundTripsConfig()

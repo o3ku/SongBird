@@ -3,8 +3,11 @@
 
 #include <memory>
 
+#include <QDateTime>
+#include <QPair>
 #include <QThread>
 
+#include "app/ConfigBackupCoordinator.h"
 #include "app/CoreUpdateCoordinator.h"
 #include "appcore/ProxySession.h"
 #include "app/SettingsApplyCoordinator.h"
@@ -114,6 +117,17 @@ void AppBootstrap::wireWorkflowCoordinators(const std::function<void(QThread*)>&
                 if (objects_->coreUpdateCoordinator != nullptr) {
                     objects_->coreUpdateCoordinator->requestCancel();
                 }
+            },
+            [this]() {
+                return objects_->configBackupCoordinator != nullptr
+                    ? objects_->configBackupCoordinator->backupNow()
+                    : OperationResult::fail(QString());
+            },
+            [this]() {
+                return objects_->configBackupCoordinator != nullptr
+                    ? qMakePair(objects_->configBackupCoordinator->backupDirectoryPath(),
+                                objects_->configBackupCoordinator->latestBackupModified())
+                    : qMakePair(QString(), QDateTime());
             }
         },
         objects_->mainWindow.get());

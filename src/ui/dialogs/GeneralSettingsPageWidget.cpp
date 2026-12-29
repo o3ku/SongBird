@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPalette>
+#include <QPushButton>
 #include <QSpinBox>
 #include <QUrl>
 
@@ -126,6 +127,7 @@ void GeneralSettingsPageWidget::setConfig(const Config& config)
     terminalProxyCheck_->setChecked(config.ui().terminalProxyEnabled);
     showRealtimeTrafficCheck_->setChecked(config.ui().showRealtimeTraffic);
     logToFileCheck_->setChecked(config.ui().logToFileEnabled);
+    autoBackupCheck_->setChecked(config.ui().autoBackupConfig);
 
     const QString normalizedLanguage = config.ui().languageCode.trimmed();
     const int languageIndex = languageCombo_->findData(normalizedLanguage);
@@ -155,11 +157,40 @@ void GeneralSettingsPageWidget::applyToConfig(Config& config) const
     config.ui().terminalProxyEnabled = terminalProxyCheck_->isChecked();
     config.ui().showRealtimeTraffic = showRealtimeTrafficCheck_->isChecked();
     config.ui().logToFileEnabled = logToFileCheck_->isChecked();
+    config.ui().autoBackupConfig = autoBackupCheck_->isChecked();
     config.ui().languageCode = languageCombo_->currentData().toString().trimmed();
     const QString selectedTheme = themeCombo_->currentData().toString();
     config.ui().themeName = AppTheme::isSystemThemeName(selectedTheme)
         ? AppTheme::systemThemeName()
         : AppTheme::normalizeThemeName(selectedTheme);
+}
+
+void GeneralSettingsPageWidget::setBackupInfo(
+    const QString& directoryPath, const QDateTime& latestBackup)
+{
+    backupDirectoryPath_ = directoryPath;
+    latestBackup_ = latestBackup;
+    if (backupInfoLabel_ == nullptr) {
+        return;
+    }
+    if (backupDirectoryPath_.trimmed().isEmpty()) {
+        backupInfoLabel_->setText(tr("Backup directory is unavailable."));
+    } else if (latestBackup_.isValid()) {
+        backupInfoLabel_->setText(tr("Backups are kept in %1. Latest backup: %2.")
+            .arg(backupDirectoryPath_,
+                 latestBackup_.toString(QStringLiteral("yyyy-MM-dd HH:mm"))));
+    } else {
+        backupInfoLabel_->setText(tr("Backups are kept in %1. No backup yet.")
+            .arg(backupDirectoryPath_));
+    }
+}
+
+void GeneralSettingsPageWidget::showBackupResult(const QString& message)
+{
+    if (backupResultLabel_ != nullptr) {
+        backupResultLabel_->setText(message);
+        backupResultLabel_->setVisible(!message.trimmed().isEmpty());
+    }
 }
 
 bool GeneralSettingsPageWidget::validate(QString* errorMessage)
@@ -218,6 +249,30 @@ void GeneralSettingsPageWidget::setupUi()
         "can still be reported after SongBird exits. Turn it off to keep logs in the panel "
         "only; nothing is then retained on disk."));
 
+    autoBackupCheck_ = new QCheckBox(
+        tr("Back up the configuration automatically at startup"), this);
+    autoBackupCheck_->setObjectName(QStringLiteral("settingsAutoBackupCheck"));
+    autoBackupCheck_->setToolTip(tr(
+        "Keeps rotating copies of the configuration in the backups folder next to it, "
+        "so a bad edit or a failed update can be rolled back with Restore Backup. "
+        "Turning it off only skips the startup backup; Back Up Now and the backup "
+        "taken before a restore still run."));
+
+    backupNowButton_ = new QPushButton(tr("Back Up Now"), this);
+    backupNowButton_->setObjectName(QStringLiteral("settingsBackupNowButton"));
+    backupNowButton_->setToolTip(tr(
+        "Backs up the last saved configuration. Unsaved edits in this dialog are "
+        "not included; press OK first if they should be part of the backup."));
+    connect(backupNowButton_, &QPushButton::clicked, this, [this]() {
+        emit backupNowRequested();
+    });
+
+    backupInfoLabel_ = makeMutedNote(
+        this, QString(), QStringLiteral("settingsBackupInfoLabel"));
+    backupResultLabel_ = makeMutedNote(
+        this, QString(), QStringLiteral("settingsBackupResultLabel"));
+    backupResultLabel_->setVisible(false);
+
     skipOutboundCheck_ = new QCheckBox(tr("Skip the outbound check on startup"), this);
     skipOutboundCheck_->setObjectName(QStringLiteral("settingsSkipOutboundCheck"));
 
@@ -273,6 +328,8 @@ void GeneralSettingsPageWidget::setupUi()
         terminalProxyCheck_,
         showRealtimeTrafficCheck_,
         logToFileCheck_,
+        autoBackupCheck_,
+        backupNowButton_,
         localPortSpin_,
         defaultAllowInsecureCheck_,
         defaultFingerprintCombo_,
@@ -326,6 +383,12 @@ void GeneralSettingsPageWidget::setupUi()
     addSpanning(logToFileCheck_);
     generalLayout->addRow(tr("Default Fingerprint"), defaultFingerprintCombo_);
     generalLayout->addRow(tr("Speed test URL"), speedPingTestUrlEdit_);
+    addSpanning(makeSectionTitle(
+        this, tr("Configuration Backup"), QStringLiteral("settingsGeneralBackupTitle")));
+    addSpanning(autoBackupCheck_);
+    addSpanning(backupInfoLabel_);
+    addSpanning(backupNowButton_);
+    addSpanning(backupResultLabel_);
 
     connect(sniffingEnabledCheck_, &QCheckBox::toggled, this, [this](bool) {
         updateFieldState();

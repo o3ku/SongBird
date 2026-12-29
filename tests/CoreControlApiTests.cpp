@@ -31,6 +31,7 @@ private slots:
     void findFreeLoopbackPortHonoursExclusions();
     void showRealtimeTrafficDefaultsOffAndRoundTripsThroughState();
     void logToFileDefaultsOnAndOptOutRoundTripsThroughState();
+    void autoBackupDefaultsOnAndOptOutRoundTripsThroughState();
     void clientRefusesInvalidBaseUrlAndStopsCleanly();
     void clientTrustsEndpointOnlyAfterSecretValidation();
     void clientIgnoresImpostorEndpointThatAcceptsWrongSecret();
@@ -295,6 +296,37 @@ void CoreControlApiTests::logToFileDefaultsOnAndOptOutRoundTripsThroughState()
     Config legacy;
     JsonConfigStateSerialization::read(QJsonObject(), legacy);
     QVERIFY(legacy.ui().logToFileEnabled);
+}
+
+void CoreControlApiTests::autoBackupDefaultsOnAndOptOutRoundTripsThroughState()
+{
+    Config config;
+    QVERIFY(config.ui().autoBackupConfig);
+
+    QJsonObject state;
+    JsonConfigStateSerialization::write(state, config);
+    QVERIFY(!state.value(QStringLiteral("ui"))
+                 .toObject()
+                 .contains(QStringLiteral("autoBackupConfig")));
+
+    config.ui().autoBackupConfig = false;
+    JsonConfigStateSerialization::write(state, config);
+    QVERIFY(state.value(QStringLiteral("ui"))
+                .toObject()
+                .contains(QStringLiteral("autoBackupConfig")));
+    QVERIFY(!state.value(QStringLiteral("ui"))
+                 .toObject()
+                 .value(QStringLiteral("autoBackupConfig"))
+                 .toBool());
+
+    Config restored;
+    JsonConfigStateSerialization::read(state, restored);
+    QVERIFY(!restored.ui().autoBackupConfig);
+
+    // A state file from before the field existed keeps the startup backup on.
+    Config legacy;
+    JsonConfigStateSerialization::read(QJsonObject(), legacy);
+    QVERIFY(legacy.ui().autoBackupConfig);
 }
 
 void CoreControlApiTests::clientRefusesInvalidBaseUrlAndStopsCleanly()

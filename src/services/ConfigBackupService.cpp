@@ -147,6 +147,12 @@ OperationResult ConfigBackupService::backupCurrentConfig(const Config& fallbackC
     return result;
 }
 
+QDateTime ConfigBackupService::latestBackupModified() const
+{
+    const QString newest = newestBackupPath(backupDirectoryPath());
+    return newest.isEmpty() ? QDateTime() : QFileInfo(newest).lastModified();
+}
+
 OperationResult ConfigBackupService::restoreFromPath(const QString& backupPath) const
 {
     if (configPath_.trimmed().isEmpty()) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDateTime>
 #include <QString>
 
 #include "common/OperationResult.h"
@@ -22,6 +23,8 @@ public:
     // only need the directory (subscription raw backups) and have no service instance.
     static QString backupDirectoryPathFor(const QString& configPath);
     OperationResult backupCurrentConfig(const Config& fallbackConfig) const;
+    // Modification time of the newest backup, invalid when none exists yet.
+    QDateTime latestBackupModified() const;
     OperationResult restoreFromPath(const QString& backupPath) const;
 
 private:

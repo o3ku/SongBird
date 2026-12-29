@@ -162,6 +162,7 @@ inline bool areSettingsGeneralFieldsEqual(const Config& previousConfig, const Co
         && previousConfig.ui().terminalProxyEnabled == updatedConfig.ui().terminalProxyEnabled
         && previousConfig.ui().showRealtimeTraffic == updatedConfig.ui().showRealtimeTraffic
         && previousConfig.ui().logToFileEnabled == updatedConfig.ui().logToFileEnabled
+        && previousConfig.ui().autoBackupConfig == updatedConfig.ui().autoBackupConfig
         && normalizeSettingsLanguageCode(previousConfig.ui().languageCode)
             == normalizeSettingsLanguageCode(updatedConfig.ui().languageCode)
         && normalizeSettingsThemeName(previousConfig.ui().themeName)
