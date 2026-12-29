@@ -110,8 +110,9 @@ private slots:
     void generateClientConfigsWritesMihomoTunRouteExcludeAddress();
     void generateClientConfigsSkipsTunRouteExcludeAddressWithoutAutoRoute();
     void generateClientConfigsDefaultsTunInboundToIpv4OnlyWhenIpv6AddressNotEnabled();
-    void generateClientConfigsUsesServerMuxOverrideToDisableLegacyMux();
-    void generateClientConfigsUsesServerMuxOverrideToEnableLegacyMux();
+    void generateClientConfigsUsesServerMuxOverrideToDisableMultiplex();
+    void generateClientConfigsUsesServerMuxOverrideToEnableMultiplex();
+    void generateClientConfigsEmitsFlatXrayOutboundSettings();
     void generateClientConfigsUsesConfiguredSingBoxMultiplexProtocol();
     void generateClientConfigsUsesConfiguredSingBoxMultiplexMaxConnectionsAndPadding();
     void generateClientConfigsUsesServerMuxOverrideToDisableSingBoxMultiplex();
@@ -2445,7 +2446,7 @@ void ClientConfigWriterTests::generateClientConfigsDefaultsTunInboundToIpv4OnlyW
     QCOMPARE(addresses.at(0).toString(), QStringLiteral("172.18.0.1/30"));
 }
 
-void ClientConfigWriterTests::generateClientConfigsUsesServerMuxOverrideToDisableLegacyMux()
+void ClientConfigWriterTests::generateClientConfigsUsesServerMuxOverrideToDisableMultiplex()
 {
     Config config = legacyConfig();
     config.tun().tunModeItem.enableTun = false;
@@ -2459,13 +2460,14 @@ void ClientConfigWriterTests::generateClientConfigsUsesServerMuxOverrideToDisabl
     const QJsonObject proxyOutbound = findObjectByTag(
         generated.primary.root.value(QStringLiteral("outbounds")).toArray(),
         QStringLiteral("proxy"));
-    const QJsonObject mux = proxyOutbound.value(QStringLiteral("mux")).toObject();
-
-    QCOMPARE(mux.value(QStringLiteral("enabled")).toBool(), false);
-    QCOMPARE(mux.value(QStringLiteral("concurrency")).toInt(), -1);
+    // Disabled mux is omitted entirely: settings.multiplex has no enabled
+    // key, and the old top-level mux object is ignored by current Xray.
+    QVERIFY(!proxyOutbound.contains(QStringLiteral("mux")));
+    const QJsonObject settings = proxyOutbound.value(QStringLiteral("settings")).toObject();
+    QVERIFY(!settings.contains(QStringLiteral("multiplex")));
 }
 
-void ClientConfigWriterTests::generateClientConfigsUsesServerMuxOverrideToEnableLegacyMux()
+void ClientConfigWriterTests::generateClientConfigsUsesServerMuxOverrideToEnableMultiplex()
 {
     Config config = legacyConfig();
     config.tun().tunModeItem.enableTun = false;
@@ -2479,10 +2481,57 @@ void ClientConfigWriterTests::generateClientConfigsUsesServerMuxOverrideToEnable
     const QJsonObject proxyOutbound = findObjectByTag(
         generated.primary.root.value(QStringLiteral("outbounds")).toArray(),
         QStringLiteral("proxy"));
-    const QJsonObject mux = proxyOutbound.value(QStringLiteral("mux")).toObject();
+    QVERIFY(!proxyOutbound.contains(QStringLiteral("mux")));
+    const QJsonObject settings = proxyOutbound.value(QStringLiteral("settings")).toObject();
+    const QJsonObject multiplex = settings.value(QStringLiteral("multiplex")).toObject();
+    QCOMPARE(multiplex.value(QStringLiteral("concurrency")).toInt(), 8);
+}
 
-    QCOMPARE(mux.value(QStringLiteral("enabled")).toBool(), true);
-    QCOMPARE(mux.value(QStringLiteral("concurrency")).toInt(), 8);
+void ClientConfigWriterTests::generateClientConfigsEmitsFlatXrayOutboundSettings()
+{
+    // Xray v26.12.22 rejects nested settings.vnext / settings.servers; the
+    // flat form (address/port/credentials directly in settings) is the only
+    // shape emitted, for every protocol that used to nest.
+    const struct {
+        ConfigType type;
+        const char* protocol;
+    } cases[] = {
+        {ConfigType::VMess, "vmess"},
+        {ConfigType::VLESS, "vless"},
+        {ConfigType::Trojan, "trojan"},
+        {ConfigType::Shadowsocks, "shadowsocks"},
+        {ConfigType::Socks, "socks"},
+        {ConfigType::HTTP, "http"},
+    };
+    for (const auto& testCase : cases) {
+        Config config = legacyConfig(testCase.type);
+        config.tun().tunModeItem.enableTun = false;
+        VmessItem server = baseServer();
+        server.configType = testCase.type;
+        server.flow = QStringLiteral("xtls-rprx-vision");
+
+        ClientConfigWriter writer;
+        const ClientConfigWriter::GeneratedConfigSet generated = writer.generateClientConfigs(config, server);
+        const QJsonObject proxyOutbound = findObjectByTag(
+            generated.primary.root.value(QStringLiteral("outbounds")).toArray(),
+            QStringLiteral("proxy"));
+        QCOMPARE(proxyOutbound.value(QStringLiteral("protocol")).toString(),
+                 QString::fromLatin1(testCase.protocol));
+        const QJsonObject settings = proxyOutbound.value(QStringLiteral("settings")).toObject();
+        QVERIFY2(!settings.contains(QStringLiteral("vnext")), testCase.protocol);
+        QVERIFY2(!settings.contains(QStringLiteral("servers")), testCase.protocol);
+        QCOMPARE(settings.value(QStringLiteral("address")).toString(), server.address);
+        QCOMPARE(settings.value(QStringLiteral("port")).toInt(), server.port);
+        if (testCase.type == ConfigType::VMess || testCase.type == ConfigType::VLESS) {
+            QCOMPARE(settings.value(QStringLiteral("id")).toString(), server.id);
+            QVERIFY(!settings.contains(QStringLiteral("alterId")));
+            QVERIFY(!settings.contains(QStringLiteral("packetEncoding")));
+        }
+        if (testCase.type == ConfigType::Trojan) {
+            QCOMPARE(settings.value(QStringLiteral("password")).toString(), server.id);
+            QVERIFY(!settings.contains(QStringLiteral("flow")));
+        }
+    }
 }
 
 void ClientConfigWriterTests::generateClientConfigsUsesConfiguredSingBoxMultiplexProtocol()

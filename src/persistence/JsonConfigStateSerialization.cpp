@@ -98,6 +98,7 @@ QJsonObject toUiStateObject(const Config& config)
     writeIfNotDefault(ui, QStringLiteral("mainLocationY"), config.ui().mainLocationY, 0);
     writeIfNotDefault(ui, QStringLiteral("mainSizeWidth"), config.ui().mainSizeWidth, 0);
     writeIfNotDefault(ui, QStringLiteral("mainSizeHeight"), config.ui().mainSizeHeight, 0);
+    writeIfTrue(ui, QStringLiteral("mainMaximized"), config.ui().mainMaximized);
     if (config.ui().mainServerSortColumn >= 0) {
         ui.insert(QStringLiteral("mainServerSortColumn"), config.ui().mainServerSortColumn);
         ui.insert(QStringLiteral("mainServerSortOrder"), config.ui().mainServerSortOrder);
@@ -118,6 +119,8 @@ QJsonObject toUiStateObject(const Config& config)
     writeIfTrue(ui, QStringLiteral("mainProxyEnabled"), config.ui().mainProxyEnabled);
     writeIfTrue(ui, QStringLiteral("terminalProxyEnabled"), config.ui().terminalProxyEnabled);
     writeIfTrue(ui, QStringLiteral("showRealtimeTraffic"), config.ui().showRealtimeTraffic);
+    // Default on, so only the opt-out is written.
+    writeIfFalse(ui, QStringLiteral("logToFileEnabled"), config.ui().logToFileEnabled);
     writeIfTrue(ui, QStringLiteral("coreSetupPromptShown"), config.ui().coreSetupPromptShown);
     // Spent notice: written only once shown, so a state file from before the prompt existed reads
     // back as unspent. Same one-shot shape as coreSetupPromptShown above.
@@ -226,6 +229,7 @@ void readUserState(const QJsonObject& root, Config& config)
         config.ui().mainLocationY = readInt(ui, QStringLiteral("mainLocationY"), config.ui().mainLocationY);
         config.ui().mainSizeWidth = readInt(ui, QStringLiteral("mainSizeWidth"), config.ui().mainSizeWidth);
         config.ui().mainSizeHeight = readInt(ui, QStringLiteral("mainSizeHeight"), config.ui().mainSizeHeight);
+        config.ui().mainMaximized = readBool(ui, QStringLiteral("mainMaximized"), config.ui().mainMaximized);
         if (ui.contains(QStringLiteral("mainServerSortColumn"))) {
             config.ui().mainServerSortColumn = readInt(ui, QStringLiteral("mainServerSortColumn"), -1);
             config.ui().mainServerSortOrder = readInt(ui, QStringLiteral("mainServerSortOrder"), 0);
@@ -266,6 +270,8 @@ void readUserState(const QJsonObject& root, Config& config)
             readBool(ui, QStringLiteral("terminalProxyEnabled"), config.ui().terminalProxyEnabled);
         config.ui().showRealtimeTraffic =
             readBool(ui, QStringLiteral("showRealtimeTraffic"), config.ui().showRealtimeTraffic);
+        config.ui().logToFileEnabled =
+            readBool(ui, QStringLiteral("logToFileEnabled"), config.ui().logToFileEnabled);
         config.ui().coreSetupPromptShown =
             readBool(ui, QStringLiteral("coreSetupPromptShown"), config.ui().coreSetupPromptShown);
         config.ui().udpRelayNoticeShown =

@@ -94,6 +94,7 @@ private slots:
     void staysDisabledWhenTheDirectoryCannotBeCreated();
     void writesNothingWhenNoDirectoryIsConfigured();
     void defaultDirectoryIsALogsSubdirectory();
+    void createsNoFileUntilTheFirstAppend();
 };
 
 void LogFileWriterTests::writesTimestampSeverityAndMessageOnOneLine()
@@ -104,9 +105,9 @@ void LogFileWriterTests::writesTimestampSeverityAndMessageOnOneLine()
     TestClock clock(QDateTime(QDate(2026, 10, 13), QTime(10, 12, 22)));
     LogFileWriter writer(directory.path(), QStringLiteral("songbird"), 3, 4 * 1024 * 1024, clock.reader());
 
-    // Opened by the constructor, not by the first append: the panel's opening
-    // lines name the file, so the path has to be answerable before anything is
-    // logged.
+    // The path is answerable before anything is logged (the panel's opening
+    // lines name the file), even though the file itself is only created by
+    // the first append.
     QVERIFY(writer.isEnabled());
     QCOMPARE(
         QFileInfo(writer.currentFilePath()).fileName(),
@@ -249,6 +250,8 @@ void LogFileWriterTests::retentionLeavesNamesItDidNotWriteAlone()
 
     TestClock clock(QDateTime(QDate(2026, 10, 10), QTime(9, 0, 0)));
     LogFileWriter writer(directory.path(), QStringLiteral("songbird"), 1, 0, clock.reader());
+    // Retention runs when the first append opens the file.
+    writer.append(LogSeverity::Info, QStringLiteral("today"));
 
     QCOMPARE(
         directoryNames(directory.path()),
@@ -287,6 +290,7 @@ void LogFileWriterTests::retentionIgnoresAForeignPrefixThatStartsWithItsOwn()
 
     TestClock clock(QDateTime(QDate(2026, 10, 10), QTime(9, 0, 0)));
     LogFileWriter mainWriter(directory.path(), QStringLiteral("songbird"), 1, 0, clock.reader());
+    mainWriter.append(LogSeverity::Info, QStringLiteral("today"));
 
     QCOMPARE(
         directoryNames(directory.path()),
@@ -297,6 +301,7 @@ void LogFileWriterTests::retentionIgnoresAForeignPrefixThatStartsWithItsOwn()
     // longer prefix must not reach back into the shorter one either.
     writeFile(pathIn(directory.path(), QStringLiteral("songbird-2026-10-02.000.log")), QStringLiteral("mine\n"));
     LogFileWriter autoWriter(directory.path(), QStringLiteral("songbird-auto"), 1, 0, clock.reader());
+    autoWriter.append(LogSeverity::Info, QStringLiteral("today"));
 
     QCOMPARE(
         directoryNames(directory.path()),
@@ -359,9 +364,9 @@ void LogFileWriterTests::staysDisabledWhenTheDirectoryCannotBeCreated()
     LogFileWriter writer(
         pathIn(blocker, QStringLiteral("logs")), QStringLiteral("songbird"), 3, 0, clock.reader());
 
-    QVERIFY(!writer.isEnabled());
-    // Still answerable, because the panel says where it tried -- and that is the
-    // only way the user can tell "the log is empty" from "the log is elsewhere".
+    // Still answerable before the first append, because the panel says where
+    // it will try -- and that is the only way the user can tell "the log is
+    // empty" from "the log is elsewhere".
     QCOMPARE(
         QFileInfo(writer.currentFilePath()).fileName(),
         QStringLiteral("songbird-2026-10-13.000.log"));
@@ -412,6 +417,24 @@ void LogFileWriterTests::defaultDirectoryIsALogsSubdirectory()
     QVERIFY2(cleaned.contains(QStringLiteral("AppData/Local/SongBird/logs")), qPrintable(cleaned));
     QVERIFY2(!cleaned.contains(QStringLiteral("AppData/Roaming")), qPrintable(cleaned));
 #endif
+}
+
+void LogFileWriterTests::createsNoFileUntilTheFirstAppend()
+{
+    // The composition root constructs the writer before the config that
+    // says whether on-disk logging is on has loaded; constructing it must
+    // not create the file, or opting out still leaves an empty log behind.
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    TestClock clock(QDateTime(QDate(2026, 10, 13), QTime(10, 12, 22)));
+    LogFileWriter writer(directory.path(), QStringLiteral("songbird"), 3, 0, clock.reader());
+
+    QVERIFY(writer.isEnabled());
+    QVERIFY(!QFileInfo::exists(writer.currentFilePath()));
+
+    writer.append(LogSeverity::Info, QStringLiteral("first"));
+    QVERIFY(QFileInfo::exists(writer.currentFilePath()));
 }
 
 QTEST_MAIN(LogFileWriterTests)

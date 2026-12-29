@@ -45,6 +45,7 @@ void read(const QJsonObject& root, UiConfigState& config)
     config.ui().mainLocationY = readInt(ui, QStringLiteral("mainLocationY"), 0);
     config.ui().mainSizeWidth = readInt(ui, QStringLiteral("mainSizeWidth"), 0);
     config.ui().mainSizeHeight = readInt(ui, QStringLiteral("mainSizeHeight"), 0);
+    config.ui().mainMaximized = readBool(ui, QStringLiteral("mainMaximized"), false);
     config.ui().mainServerSortColumn = readInt(ui, QStringLiteral("mainServerSortColumn"), -1);
     config.ui().mainServerSortOrder = readInt(ui, QStringLiteral("mainServerSortOrder"), 0);
     if (config.ui().mainServerSortColumn < 0) {

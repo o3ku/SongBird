@@ -171,6 +171,7 @@ private:
     // restoreTerminalProxy() reports whether the environment is back to the
     // user's values; on failure the snapshot is kept for a later retry.
     void applyTerminalProxyPreference();
+    void applyLogToFilePreference();
     bool restoreTerminalProxy();
     void cleanupTerminalProxyLeftover();
     // Location-group core selection: when the location view and the

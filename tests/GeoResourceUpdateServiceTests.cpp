@@ -25,7 +25,7 @@ QByteArray releaseMetadataJson(const QString& assetName, const QString& digestHe
     asset.insert(QStringLiteral("name"), assetName);
     asset.insert(
         QStringLiteral("browser_download_url"),
-        QStringLiteral("https://github.com/example.invalid/") + assetName);
+        QStringLiteral("https://github.com/example.invalid/releases/download/202612252203/") + assetName);
     asset.insert(QStringLiteral("digest"), QStringLiteral("sha256:") + digestHex);
     QJsonObject release;
     release.insert(QStringLiteral("tag_name"), QStringLiteral("v1.0.0"));
@@ -69,6 +69,7 @@ class GeoResourceUpdateServiceTests : public QObject {
 
 private slots:
     void updateReportsProgressAndWritesGeoFile();
+    void updateDownloadsFromTheReleaseTheDigestCameFrom();
     void updateSingBoxRuleSetSucceedsWithWarningWhenReleasePublishesNoChecksum();
     void updateSingBoxRuleSetRejectsUnsupportedTag();
     void updateCoreGeoFileSavesUnderTheNameTheCoreReads();
@@ -149,6 +150,45 @@ void GeoResourceUpdateServiceTests::updateReportsProgressAndWritesGeoFile()
         [](const QString& message) {
             return message.contains(QStringLiteral("Saving "));
         }));
+}
+
+void GeoResourceUpdateServiceTests::updateDownloadsFromTheReleaseTheDigestCameFrom()
+{
+    // Loyalsoldier/v2ray-rules-dat publishes dated tags and no `latest` tag,
+    // so the old .../releases/download/latest/geoip.dat URL always 404ed
+    // (issue #26). The download must use the asset URL from the release
+    // metadata the digest came from.
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    QStringList requestedUrls;
+    GeoResourceUpdateService service(
+        directory.path(),
+        [&requestedUrls](const QUrl& url, QByteArray* content) {
+            requestedUrls.append(url.toString());
+            if (url.toString().contains(QStringLiteral("api.github.com"))) {
+                *content = releaseMetadataJson(
+                    QStringLiteral("geoip.dat"),
+                    QStringLiteral("fe24fb05d25c574ea0b0b12d2bec77a57fc497f3ce5790588f10b7b68ad2985d"));
+                return OperationResult::ok();
+            }
+            *content = geoPayload();
+            return OperationResult::ok();
+        });
+
+    const OperationResult result = service.update(QStringLiteral("geoip"));
+
+    QVERIFY2(result.success, qPrintable(result.message));
+    QVERIFY2(
+        std::any_of(requestedUrls.cbegin(), requestedUrls.cend(), [](const QString& url) {
+            return url.endsWith(QStringLiteral("releases/download/202612252203/geoip.dat"));
+        }),
+        qPrintable(requestedUrls.join(QChar('|'))));
+    QVERIFY2(
+        std::none_of(requestedUrls.cbegin(), requestedUrls.cend(), [](const QString& url) {
+            return url.contains(QStringLiteral("download/latest/"));
+        }),
+        qPrintable(requestedUrls.join(QChar('|'))));
 }
 
 void GeoResourceUpdateServiceTests::updateSingBoxRuleSetSucceedsWithWarningWhenReleasePublishesNoChecksum()
@@ -247,11 +287,13 @@ void GeoResourceUpdateServiceTests::updateCoreGeoFileSavesUnderTheNameTheCoreRea
     const OperationResult result = service.updateCoreGeoFile(requirement);
 
     QVERIFY2(result.success, qPrintable(result.message));
-    // Only the repository, release and asset name are asserted -- the point is which file is
-    // fetched, not the exact host or query string.
+    // The file is fetched from the browser_download_url of the release the
+    // checksum came from (the fixture's dated tag), not from a caller-built
+    // latest-tag URL: repositories without a literal `latest` tag 404 on
+    // that form (issue #26).
     QVERIFY2(
         requestedUrl.endsWith(
-            QStringLiteral("MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat")),
+            QStringLiteral("releases/download/202612252203/geosite.dat")),
         qPrintable(requestedUrl));
 
     // The save path is asserted through the progress text rather than through the filesystem:

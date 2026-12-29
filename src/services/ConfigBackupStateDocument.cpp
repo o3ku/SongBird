@@ -56,6 +56,7 @@ const QStringList& stateUiKeys()
         QStringLiteral("mainLocationY"),
         QStringLiteral("mainSizeWidth"),
         QStringLiteral("mainSizeHeight"),
+        QStringLiteral("mainMaximized"),
         QStringLiteral("mainServerSortColumn"),
         QStringLiteral("mainServerSortOrder"),
         QStringLiteral("mainSelectedSubscriptionId"),
@@ -68,6 +69,7 @@ const QStringList& stateUiKeys()
         QStringLiteral("mainQrPreviewVisible"),
         QStringLiteral("terminalProxyEnabled"),
         QStringLiteral("showRealtimeTraffic"),
+        QStringLiteral("logToFileEnabled"),
         QStringLiteral("coreSetupPromptShown"),
         QStringLiteral("udpRelayNoticeShown"),
         QStringLiteral("mainColumnWidths")

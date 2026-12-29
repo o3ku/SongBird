@@ -15,6 +15,11 @@ bool resolveMuxEnabled(const Config& config, const VmessItem& server)
 
 namespace XrayOutboundConfigFragments {
 
+// Flat outbound settings: Xray v26.12.22 removed the nested settings.vnext /
+// settings.servers forms (hard startup error); the flat form has been accepted
+// since v25.10.15 for every protocol below, and the pinned bootstrap core is
+// newer than that, so only the flat form is emitted.
+
 QJsonObject buildPrimaryOutbound(const Config& config, const VmessItem& server)
 {
     QJsonObject outbound;
@@ -33,14 +38,10 @@ QJsonObject buildPrimaryOutbound(const Config& config, const VmessItem& server)
     if (server.configType == ConfigType::Shadowsocks) {
         outbound.insert(QStringLiteral("protocol"), QStringLiteral("shadowsocks"));
         QJsonObject settings;
-        QJsonArray servers;
-        QJsonObject item;
-        item.insert(QStringLiteral("address"), server.address);
-        item.insert(QStringLiteral("port"), server.port);
-        item.insert(QStringLiteral("method"), server.security.trimmed().isEmpty() ? QStringLiteral("aes-128-gcm") : server.security);
-        item.insert(QStringLiteral("password"), server.id);
-        servers.append(item);
-        settings.insert(QStringLiteral("servers"), servers);
+        settings.insert(QStringLiteral("address"), server.address);
+        settings.insert(QStringLiteral("port"), server.port);
+        settings.insert(QStringLiteral("method"), server.security.trimmed().isEmpty() ? QStringLiteral("aes-128-gcm") : server.security);
+        settings.insert(QStringLiteral("password"), server.id);
         outbound.insert(QStringLiteral("settings"), settings);
         return outbound;
     }
@@ -48,20 +49,12 @@ QJsonObject buildPrimaryOutbound(const Config& config, const VmessItem& server)
     if (server.configType == ConfigType::Socks) {
         outbound.insert(QStringLiteral("protocol"), QStringLiteral("socks"));
         QJsonObject settings;
-        QJsonArray servers;
-        QJsonObject item;
-        item.insert(QStringLiteral("address"), server.address);
-        item.insert(QStringLiteral("port"), server.port);
+        settings.insert(QStringLiteral("address"), server.address);
+        settings.insert(QStringLiteral("port"), server.port);
         if (!server.id.trimmed().isEmpty()) {
-            QJsonArray users;
-            QJsonObject user;
-            user.insert(QStringLiteral("user"), server.id);
-            user.insert(QStringLiteral("pass"), server.security);
-            users.append(user);
-            item.insert(QStringLiteral("users"), users);
+            settings.insert(QStringLiteral("user"), server.id);
+            settings.insert(QStringLiteral("pass"), server.security);
         }
-        servers.append(item);
-        settings.insert(QStringLiteral("servers"), servers);
         outbound.insert(QStringLiteral("settings"), settings);
         return outbound;
     }
@@ -69,20 +62,12 @@ QJsonObject buildPrimaryOutbound(const Config& config, const VmessItem& server)
     if (server.configType == ConfigType::HTTP) {
         outbound.insert(QStringLiteral("protocol"), QStringLiteral("http"));
         QJsonObject settings;
-        QJsonArray servers;
-        QJsonObject item;
-        item.insert(QStringLiteral("address"), server.address);
-        item.insert(QStringLiteral("port"), server.port);
+        settings.insert(QStringLiteral("address"), server.address);
+        settings.insert(QStringLiteral("port"), server.port);
         if (!server.id.trimmed().isEmpty()) {
-            QJsonArray users;
-            QJsonObject user;
-            user.insert(QStringLiteral("user"), server.id);
-            user.insert(QStringLiteral("pass"), server.security);
-            users.append(user);
-            item.insert(QStringLiteral("users"), users);
+            settings.insert(QStringLiteral("user"), server.id);
+            settings.insert(QStringLiteral("pass"), server.security);
         }
-        servers.append(item);
-        settings.insert(QStringLiteral("servers"), servers);
         outbound.insert(QStringLiteral("settings"), settings);
         return outbound;
     }
@@ -90,16 +75,10 @@ QJsonObject buildPrimaryOutbound(const Config& config, const VmessItem& server)
     if (server.configType == ConfigType::Trojan) {
         outbound.insert(QStringLiteral("protocol"), QStringLiteral("trojan"));
         QJsonObject settings;
-        QJsonArray servers;
-        QJsonObject item;
-        item.insert(QStringLiteral("address"), server.address);
-        item.insert(QStringLiteral("port"), server.port);
-        item.insert(QStringLiteral("password"), server.id);
-        if (!server.flow.trimmed().isEmpty()) {
-            item.insert(QStringLiteral("flow"), server.flow);
-        }
-        servers.append(item);
-        settings.insert(QStringLiteral("servers"), servers);
+        settings.insert(QStringLiteral("address"), server.address);
+        settings.insert(QStringLiteral("port"), server.port);
+        settings.insert(QStringLiteral("password"), server.id);
+        // No flow: current Xray trojan settings have no flow field at all.
         outbound.insert(QStringLiteral("settings"), settings);
         return outbound;
     }
@@ -155,33 +134,29 @@ QJsonObject buildPrimaryOutbound(const Config& config, const VmessItem& server)
     }
 
     QJsonObject settings;
-    QJsonArray vnext;
-    QJsonObject remote;
-    remote.insert(QStringLiteral("address"), server.address);
-    remote.insert(QStringLiteral("port"), server.port);
-
-    QJsonArray users;
-    QJsonObject user;
-    user.insert(QStringLiteral("id"), server.id);
+    settings.insert(QStringLiteral("address"), server.address);
+    settings.insert(QStringLiteral("port"), server.port);
+    settings.insert(QStringLiteral("id"), server.id);
 
     if (server.configType == ConfigType::VLESS) {
         outbound.insert(QStringLiteral("protocol"), QStringLiteral("vless"));
-        user.insert(QStringLiteral("encryption"), QStringLiteral("none"));
+        settings.insert(QStringLiteral("encryption"), QStringLiteral("none"));
         if (!server.flow.trimmed().isEmpty()) {
-            user.insert(QStringLiteral("flow"), server.flow);
+            settings.insert(QStringLiteral("flow"), server.flow);
         }
-        if (!server.packetEncoding.trimmed().isEmpty()) {
-            user.insert(QStringLiteral("packetEncoding"), server.packetEncoding.trimmed());
-        }
+        // No packetEncoding: current Xray vless settings no longer parse it.
     } else if (server.configType == ConfigType::VMess) {
         outbound.insert(QStringLiteral("protocol"), QStringLiteral("vmess"));
-        user.insert(QStringLiteral("alterId"), server.alterId);
-        user.insert(QStringLiteral("security"), server.security.trimmed().isEmpty() ? QStringLiteral("auto") : server.security);
-        const bool muxEnabled = resolveMuxEnabled(config, server);
-        QJsonObject mux;
-        mux.insert(QStringLiteral("enabled"), muxEnabled);
-        mux.insert(QStringLiteral("concurrency"), muxEnabled ? 8 : -1);
-        outbound.insert(QStringLiteral("mux"), mux);
+        // No alterId: current Xray vmess settings no longer parse it.
+        settings.insert(QStringLiteral("security"), server.security.trimmed().isEmpty() ? QStringLiteral("auto") : server.security);
+        if (resolveMuxEnabled(config, server)) {
+            // settings.multiplex replaces the top-level outbound mux object,
+            // which Xray v26.12.22 ignores; a positive concurrency enables it
+            // and there is no enabled key, so disabled means omitted.
+            QJsonObject multiplex;
+            multiplex.insert(QStringLiteral("concurrency"), 8);
+            settings.insert(QStringLiteral("multiplex"), multiplex);
+        }
     } else {
         // This core has no outbound implementation for the protocol. Returning
         // an empty object makes the caller fail with a clear message instead of
@@ -189,10 +164,6 @@ QJsonObject buildPrimaryOutbound(const Config& config, const VmessItem& server)
         return {};
     }
 
-    users.append(user);
-    remote.insert(QStringLiteral("users"), users);
-    vnext.append(remote);
-    settings.insert(QStringLiteral("vnext"), vnext);
     outbound.insert(QStringLiteral("settings"), settings);
     return outbound;
 }

@@ -76,10 +76,18 @@ LogFileWriter::LogFileWriter(
     , maxFileBytes_(maxFileBytes)
     , clock_(std::move(clock))
 {
-    // Opened here rather than on the first append: the panel's opening lines name
-    // the file they are being written to, so the path has to be known -- and known
-    // to work -- before anything is logged.
-    openFor(now().date());
+    // Not opened here: constructing the writer must not create the file,
+    // because the composition root builds it before the config that says
+    // whether on-disk logging is on has loaded, and a user who opted out
+    // should not get an empty log file for their trouble. The path is still
+    // answerable before anything is logged (the panel's opening lines name
+    // it); the first append opens it, and a failure there flips isEnabled().
+    if (!directory_.trimmed().isEmpty()) {
+        openDate_ = now().date();
+        currentPath_ = QDir(directory_).filePath(
+            LogFileNaming::fileName(prefix_, openDate_, index_));
+        enabled_ = true;
+    }
 }
 
 QString LogFileWriter::defaultDirectory()

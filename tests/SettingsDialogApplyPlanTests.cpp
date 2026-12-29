@@ -19,6 +19,7 @@ private slots:
     void treatsALoneProxyServerDnsEditAsAChange();
     void treatsALoneShowRealtimeTrafficToggleAsARuntimeChange();
     void treatsALoneTerminalProxyToggleAsDirtyWithoutRuntimeChange();
+    void treatsALoneLogToFileToggleAsDirtyWithoutRuntimeChange();
     void treatsAnUnsetLocalPortAsTheDefaultItStandsFor();
     void treatsARealLocalPortEditAsAProxyAndRuntimeChange();
     void treatsAnOutOfRangeLocalPortAsUnset();
@@ -281,6 +282,24 @@ void SettingsDialogApplyPlanTests::treatsALoneTerminalProxyToggleAsDirtyWithoutR
 
     Config updated = previous;
     updated.ui().terminalProxyEnabled = true;
+
+    const SettingsDialogApplyPlan plan =
+        evaluateSettingsDialogApplyPlan(previous, updated, true, true, true);
+
+    QVERIFY(plan.dirty);
+    QVERIFY(!plan.runtimeSettingsChanged);
+}
+
+void SettingsDialogApplyPlanTests::treatsALoneLogToFileToggleAsDirtyWithoutRuntimeChange()
+{
+    // On-disk logging is an app-layer sink toggle (attach/detach the
+    // writer), not core config, so a lone toggle persists without
+    // restarting a running core -- and it must be dirty, or the opt-out
+    // would vanish on save.
+    Config previous;
+
+    Config updated = previous;
+    updated.ui().logToFileEnabled = false;
 
     const SettingsDialogApplyPlan plan =
         evaluateSettingsDialogApplyPlan(previous, updated, true, true, true);

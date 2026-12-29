@@ -30,6 +30,7 @@ private slots:
     void generateSecretIsHexAndUniquePerCall();
     void findFreeLoopbackPortHonoursExclusions();
     void showRealtimeTrafficDefaultsOffAndRoundTripsThroughState();
+    void logToFileDefaultsOnAndOptOutRoundTripsThroughState();
     void clientRefusesInvalidBaseUrlAndStopsCleanly();
     void clientTrustsEndpointOnlyAfterSecretValidation();
     void clientIgnoresImpostorEndpointThatAcceptsWrongSecret();
@@ -263,6 +264,37 @@ void CoreControlApiTests::showRealtimeTrafficDefaultsOffAndRoundTripsThroughStat
     Config legacy;
     JsonConfigStateSerialization::read(QJsonObject(), legacy);
     QVERIFY(!legacy.ui().showRealtimeTraffic);
+}
+
+void CoreControlApiTests::logToFileDefaultsOnAndOptOutRoundTripsThroughState()
+{
+    Config config;
+    QVERIFY(config.ui().logToFileEnabled);
+
+    QJsonObject state;
+    JsonConfigStateSerialization::write(state, config);
+    QVERIFY(!state.value(QStringLiteral("ui"))
+                 .toObject()
+                 .contains(QStringLiteral("logToFileEnabled")));
+
+    config.ui().logToFileEnabled = false;
+    JsonConfigStateSerialization::write(state, config);
+    QVERIFY(state.value(QStringLiteral("ui"))
+                .toObject()
+                .contains(QStringLiteral("logToFileEnabled")));
+    QVERIFY(!state.value(QStringLiteral("ui"))
+                 .toObject()
+                 .value(QStringLiteral("logToFileEnabled"))
+                 .toBool());
+
+    Config restored;
+    JsonConfigStateSerialization::read(state, restored);
+    QVERIFY(!restored.ui().logToFileEnabled);
+
+    // A state file from before the field existed keeps on-disk logging on.
+    Config legacy;
+    JsonConfigStateSerialization::read(QJsonObject(), legacy);
+    QVERIFY(legacy.ui().logToFileEnabled);
 }
 
 void CoreControlApiTests::clientRefusesInvalidBaseUrlAndStopsCleanly()

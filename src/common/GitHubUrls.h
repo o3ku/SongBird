@@ -31,9 +31,18 @@ inline QUrl githubReleaseDownloadUrl(
                     .arg(assetName));
 }
 
+// GitHub's "latest stable release" download form. The tag form
+// (.../releases/download/latest/<asset>) only works for repositories that
+// literally publish a `latest` tag (MetaCubeX/meta-rules-dat does;
+// Loyalsoldier/v2ray-rules-dat and XTLS/Xray-core do not, so that form 404s
+// for them -- issue #26). Callers that already fetched release metadata
+// should prefer the asset's browser_download_url instead, which pins the
+// file to the same release the checksum came from.
 inline QUrl githubLatestReleaseDownloadUrl(const QString& repositoryPath, const QString& assetName)
 {
-    return githubReleaseDownloadUrl(repositoryPath, QStringLiteral("latest"), assetName);
+    return QUrl(QStringLiteral("%1/latest/download/%2")
+                    .arg(githubReleasesPageUrl(repositoryPath))
+                    .arg(assetName));
 }
 
 inline QUrl githubRawContentUrl(const QString& repositoryPath, const QString& branch, const QString& path)

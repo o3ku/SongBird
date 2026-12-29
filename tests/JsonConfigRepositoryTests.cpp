@@ -1480,6 +1480,7 @@ void JsonConfigRepositoryTests::saveWritesCanonicalSongBirdStructure()
     config.ui().mainLocationY = 200;
     config.ui().mainSizeWidth = 1440;
     config.ui().mainSizeHeight = 900;
+    config.ui().mainMaximized = true;
     config.ui().mainSelectedSubId = QStringLiteral("sub-1");
     config.ui().settingsRoutingRuleTabKey = QStringLiteral("advanced");
     config.ui().mainServerLogSplitPercent = 45;

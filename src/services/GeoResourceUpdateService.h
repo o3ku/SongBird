@@ -55,6 +55,12 @@ private:
         QString hex;
         bool fromOfficial = false;
         bool metadataFetched = false;
+        // The asset's browser_download_url from the same release the digest
+        // came from. Downloading from it pins file and checksum to one
+        // release: repositories like Loyalsoldier/v2ray-rules-dat publish
+        // several dated releases a day and have no `latest` tag, so a
+        // tag-less URL either 404s or races the next release.
+        QUrl downloadUrl;
     };
     ExpectedGeoDigest expectedDigestForGeoFile(const QString& repositoryPath, const QString& sourceFileName) const;
     static QUrl buildDownloadUrl(const QString& geoName);

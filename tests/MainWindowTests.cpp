@@ -103,6 +103,7 @@ private slots:
     void tunToggleButtonUsesCheckedStateAndEmitsSignals();
     void tunToggleButtonOnlyEmitsTunChangeWhenBothWereOff();
     void restoreAndCaptureUiStatePreservesQrPreviewVisibility();
+    void restoreAndCaptureUiStatePreservesMaximizedWindow();
     void subscriptionViewSupportMapsTabKeysAndLabels();
     void subscriptionServerIndexIdsSkipsOtherSubscriptionsAndBlankIds();
     void serverModelMovesTheCurrentMarkWithoutAResetWhenOnlyTheCurrentIdChanged();
@@ -1670,6 +1671,28 @@ void MainWindowTests::restoreAndCaptureUiStatePreservesQrPreviewVisibility()
     window.captureUiState(captured);
 
     QVERIFY(captured.ui().mainQrPreviewVisible);
+}
+
+void MainWindowTests::restoreAndCaptureUiStatePreservesMaximizedWindow()
+{
+    // Issue #27: window size/position already persisted, but a window left
+    // maximized came back as a normal window. The maximized flag rides the
+    // same state, and capture keeps the normal bounds for un-maximizing.
+    MainWindow window;
+    Config config = createServerSelectionConfig();
+    config.ui().mainLocationX = 40;
+    config.ui().mainLocationY = 30;
+    config.ui().mainSizeWidth = 900;
+    config.ui().mainSizeHeight = 600;
+    config.ui().mainMaximized = true;
+
+    window.setConfig(config);
+    window.restoreUiState(config);
+    QVERIFY(window.windowState() & Qt::WindowMaximized);
+
+    Config captured;
+    window.captureUiState(captured);
+    QVERIFY(captured.ui().mainMaximized);
 }
 
 void MainWindowTests::subscriptionViewSupportMapsTabKeysAndLabels()

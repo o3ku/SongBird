@@ -269,12 +269,16 @@ bool AppBootstrap::run()
     StartupSequencer sequencer;
     sequencer.addStep(QStringLiteral("cleanup-orphan-core-processes"), [this]() { cleanupOrphanCoreProcesses(); });
     sequencer.addStep(QStringLiteral("wire-main-window"), [this]() { wireMainWindow(); });
-    sequencer.addStep(QStringLiteral("log-startup-banner"), [this]() { logStartupBanner(); });
     sequencer.addStep(QStringLiteral("initialize-tray"), [this]() { initializeTray(); });
     sequencer.addStep(QStringLiteral("refresh-existing-core-types"), [this]() { refreshExistingCoreTypes(); });
     sequencer.addStep(QStringLiteral("watch-system-theme"), [this]() { setupSystemThemeWatcher(); });
     sequencer.addStep(QStringLiteral("watch-system-proxy-changes"), [this]() { setupSystemProxyChangeWatcher(); });
     sequencer.addGate(QStringLiteral("reload-config"), [this]() { return reloadConfig(); });
+    // After the reload gate, not before: the banner names the log file, and
+    // whether there is one depends on the loaded logToFileEnabled
+    // preference. Reload warnings therefore precede the banner in the
+    // panel; a load failure aborts startup with its dialog either way.
+    sequencer.addStep(QStringLiteral("log-startup-banner"), [this]() { logStartupBanner(); });
     sequencer.addStep(QStringLiteral("backup-config"), [this]() { autoBackupCurrentConfig(); });
     sequencer.addStep(QStringLiteral("adopt-managed-system-proxy"), [this]() { adoptManagedSystemProxyOnStartup(); });
     sequencer.addStep(QStringLiteral("present-main-window"), [this]() { presentMainWindowOnStartup(); });
@@ -297,8 +301,9 @@ void AppBootstrap::initializeTray()
 // assert; this method only supplies what only the running process knows.
 void AppBootstrap::logStartupBanner()
 {
-    const QString logFilePath =
-        objects_->logFileWriter == nullptr ? QString() : objects_->logFileWriter->currentFilePath();
+    const QString logFilePath = !config_.ui().logToFileEnabled || objects_->logFileWriter == nullptr
+        ? QString()
+        : objects_->logFileWriter->currentFilePath();
     const QStringList lines = startupBannerLines(
         QCoreApplication::applicationVersion(),
         QString::fromLatin1(qVersion()),
@@ -327,7 +332,8 @@ void AppBootstrap::logStartupBanner()
     // is not being written looks exactly like one that is, and the user who is
     // about to be asked for it has no other way to find out -- which is the whole
     // failure this feature exists to prevent.
-    if (objects_->logFileWriter == nullptr || !objects_->logFileWriter->isEnabled()) {
+    if (config_.ui().logToFileEnabled
+        && (objects_->logFileWriter == nullptr || !objects_->logFileWriter->isEnabled())) {
         appendResult(
             OperationResult::fail(QCoreApplication::translate(
                 "AppBootstrap",
@@ -804,6 +810,7 @@ bool AppBootstrap::reloadConfig()
     }
 
     config_ = loadedConfig;
+    applyLogToFilePreference();
     // A secret-store problem is a warning, not a load failure: the config in
     // memory is complete, but the file may still hold plaintext credentials
     // (no store on this platform, a failed protect/decrypt, or a failed
@@ -1509,6 +1516,17 @@ void AppBootstrap::removeGeneratedRuntimeConfigs()
     GeneratedRuntimeConfigCleanup::removeGeneratedConfigs(preservedPaths);
 }
 
+void AppBootstrap::applyLogToFilePreference()
+{
+    // Detaching the writer stops file writes from the next line on;
+    // re-attaching resumes them. Lines logged while detached stay
+    // panel-only, which is the point of the opt-out.
+    if (objects_->mainWindow != nullptr && objects_->logFileWriter != nullptr) {
+        objects_->mainWindow->setLogFileWriter(
+            config_.ui().logToFileEnabled ? objects_->logFileWriter.get() : nullptr);
+    }
+}
+
 void AppBootstrap::applyTerminalProxyPreference()
 {
     if (objects_->terminalProxyService == nullptr) {
@@ -1792,6 +1810,8 @@ void AppBootstrap::applySettingsDialogResult(const Config& updatedConfig)
     if (config_.ui().terminalProxyEnabled != terminalProxyWasEnabled) {
         applyTerminalProxyPreference();
     }
+    // Same immediate shape for on-disk logging.
+    applyLogToFilePreference();
     // Same for the LAN warning: enabling LAN (or clearing the inbound
     // credentials) in settings warns at save time.
     warnIfLanWithoutPassword();
