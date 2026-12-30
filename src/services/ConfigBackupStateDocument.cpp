@@ -79,6 +79,7 @@ const QStringList& stateUiKeys()
         QStringLiteral("showRealtimeTraffic"),
         QStringLiteral("logToFileEnabled"),
         QStringLiteral("autoBackupConfig"),
+        QStringLiteral("autoBackupCount"),
         QStringLiteral("coreSetupPromptShown"),
         QStringLiteral("udpRelayNoticeShown"),
         QStringLiteral("mainColumnWidths")

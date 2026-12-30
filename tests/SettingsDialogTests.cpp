@@ -579,8 +579,34 @@ void SettingsDialogTests::autoBackupCheckboxAndButtonRoundTripConfig()
     QVERIFY(backupInfoLabel != nullptr);
     QVERIFY(backupInfoLabel->text().contains(QStringLiteral("/tmp/backups")));
 
+    // The keep-count defaults to 10, is editable while backup is on, and
+    // round-trips through the dialog config.
+    auto* autoBackupCountSpin = dialog.findChild<QSpinBox*>(
+        QStringLiteral("settingsAutoBackupCountSpin"));
+    QVERIFY(autoBackupCountSpin != nullptr);
+    QCOMPARE(autoBackupCountSpin->value(), 10);
+    QCOMPARE(autoBackupCountSpin->minimum(), kMinAutoBackupCount);
+    QCOMPARE(autoBackupCountSpin->maximum(), kMaxAutoBackupCount);
+    QVERIFY(autoBackupCountSpin->isEnabled());
+    autoBackupCountSpin->setValue(3);
+    QCOMPARE(dialog.config().ui().autoBackupCount, 3);
+
+    // The in-section restore entry takes the same path as the bottom
+    // button: requested flag set, dialog accepted. (Edits above make it
+    // dirty, so reset to a clean config first -- no discard prompt.)
+    dialog.setConfig(config);
+    auto* restoreBackupButton = dialog.findChild<QPushButton*>(
+        QStringLiteral("settingsBackupRestoreButton"));
+    QVERIFY(restoreBackupButton != nullptr);
+    restoreBackupButton->click();
+    QVERIFY(dialog.wasRestoreBackupRequested());
+    QCOMPARE(dialog.result(), static_cast<int>(QDialog::Accepted));
+
     autoBackupCheck->setChecked(false);
     QVERIFY(!dialog.config().ui().autoBackupConfig);
+    QVERIFY(!autoBackupCountSpin->isEnabled());
+    autoBackupCheck->setChecked(true);
+    QVERIFY(autoBackupCountSpin->isEnabled());
 }
 
 void SettingsDialogTests::themeComboRoundTripsConfig()

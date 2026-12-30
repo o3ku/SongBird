@@ -23,15 +23,13 @@
 
 namespace {
 
-constexpr int kMaxBackupFileCount = 10;
-
-OperationResult pruneBackupDirectory(const QString& directoryPath)
+OperationResult pruneBackupDirectory(const QString& directoryPath, int maxBackupFileCount)
 {
     QDir directory(directoryPath);
     QFileInfoList backupFiles = directory.entryInfoList(
         QStringList{QStringLiteral("songbird_*.json")},
         QDir::Files | QDir::NoDotAndDotDot);
-    if (backupFiles.size() <= kMaxBackupFileCount) {
+    if (backupFiles.size() <= maxBackupFileCount) {
         return OperationResult::ok(QString());
     }
 
@@ -42,7 +40,7 @@ OperationResult pruneBackupDirectory(const QString& directoryPath)
         return left.lastModified() > right.lastModified();
     });
 
-    for (int i = kMaxBackupFileCount; i < backupFiles.size(); ++i) {
+    for (int i = maxBackupFileCount; i < backupFiles.size(); ++i) {
         if (!QFile::remove(backupFiles.at(i).absoluteFilePath())) {
             return OperationResult::fail(QCoreApplication::translate("ConfigBackupService", "Failed to remove an old backup file."));
         }
@@ -135,11 +133,19 @@ OperationResult ConfigBackupService::backupCurrentConfig(const Config& fallbackC
     if (!previousNewest.isEmpty() && previousNewest != targetPath
         && sameJsonDocument(previousNewest, targetPath)) {
         QFile::remove(targetPath);
+        // A lowered keep-count still takes effect on this backup attempt,
+        // even though no new file was written.
+        const OperationResult pruneResult = pruneBackupDirectory(
+            directoryPath, clampedAutoBackupCount(fallbackConfig.ui().autoBackupCount));
+        if (!pruneResult.success) {
+            return pruneResult;
+        }
         return OperationResult::ok(QCoreApplication::translate(
             "ConfigBackupService", "Configuration unchanged since the last backup; no new backup written."));
     }
 
-    const OperationResult pruneResult = pruneBackupDirectory(directoryPath);
+    const OperationResult pruneResult = pruneBackupDirectory(
+        directoryPath, clampedAutoBackupCount(fallbackConfig.ui().autoBackupCount));
     if (!pruneResult.success) {
         return pruneResult;
     }

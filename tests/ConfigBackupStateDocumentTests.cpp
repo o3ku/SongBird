@@ -27,6 +27,7 @@ private slots:
     void backupRoundTripPreservesEveryStateField();
     void restoreRejectsEmptyBackup();
     void identicalBackupDoesNotConsumeRotationSlot();
+    void rotationHonoursConfiguredKeepCount();
     void restoreWritesThroughRepository();
     void restoreIgnoresAndCleansStagingResidue();
     void restoreBackupWithoutStatePreservesCurrentState();
@@ -539,6 +540,38 @@ void ConfigBackupStateDocumentTests::identicalBackupDoesNotConsumeRotationSlot()
     const QFileInfoList backups = QDir(service.backupDirectoryPath()).entryInfoList(
         QStringList{QStringLiteral("songbird_*.json")}, QDir::Files);
     QCOMPARE(backups.size(), 1);
+}
+
+void ConfigBackupStateDocumentTests::rotationHonoursConfiguredKeepCount()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString configPath = QDir(directory.path()).filePath(QStringLiteral("songbird.json"));
+    QVERIFY(writeTextFile(configPath, "{\"servers\":[{\"indexId\":\"a\"}]}"));
+
+    ConfigBackupService service(configPath);
+    QVERIFY(service.backupCurrentConfig(Config()).success);
+
+    // Four older backups from earlier sessions.
+    for (int i = 0; i < 4; ++i) {
+        const QString oldPath = QDir(service.backupDirectoryPath()).filePath(
+            QStringLiteral("songbird_2020010%1_000000.json").arg(i + 1));
+        QVERIFY(writeTextFile(oldPath, "{\"servers\":[{\"indexId\":\"old\"}]}"));
+        QFile oldFile(oldPath);
+        QVERIFY(oldFile.open(QIODevice::ReadWrite));
+        QVERIFY(oldFile.setFileTime(
+            QDateTime(QDate(2020, 1, i + 1), QTime(0, 0)), QFileDevice::FileModificationTime));
+    }
+
+    // Lowering the keep-count prunes on the next backup attempt, even when
+    // the content is unchanged and no new file is written.
+    Config config;
+    config.ui().autoBackupCount = 2;
+    QVERIFY(service.backupCurrentConfig(config).success);
+
+    const QFileInfoList backups = QDir(service.backupDirectoryPath()).entryInfoList(
+        QStringList{QStringLiteral("songbird_*.json")}, QDir::Files);
+    QCOMPARE(backups.size(), 2);
 }
 
 void ConfigBackupStateDocumentTests::restoreWritesThroughRepository()

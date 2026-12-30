@@ -14,6 +14,18 @@
 #include "domain/models/TunModeItem.h"
 #include "domain/models/VmessItem.h"
 
+// Backup rotation bounds, shared by the settings spin box, the state
+// reader's clamp and ConfigBackupService's pruning.
+inline constexpr int kMinAutoBackupCount = 1;
+inline constexpr int kMaxAutoBackupCount = 50;
+inline constexpr int kDefaultAutoBackupCount = 10;
+inline int clampedAutoBackupCount(int count)
+{
+    return count < kMinAutoBackupCount ? kMinAutoBackupCount
+        : count > kMaxAutoBackupCount ? kMaxAutoBackupCount
+                                      : count;
+}
+
 struct DefaultsConfigState {
     QString speedPingTestUrl;
     QString defIeProxyExceptions;
@@ -141,6 +153,10 @@ struct UiConfigState {
     // only skips the startup backup -- "Back Up Now" in Settings and the
     // pre-restore backup still run (issue #27).
     bool autoBackupConfig = true;
+    // How many rotating backups are kept; older ones are pruned on the next
+    // backup after this is lowered. Only editable while autoBackupConfig is
+    // on, but manual and pre-restore backups honour it too.
+    int autoBackupCount = kDefaultAutoBackupCount;
     QString autoSelectionStrategy = QStringLiteral("lowestLatency");
     // One-shot flag for the startup prompt that offers to download a core when
     // none was found anywhere. Persisted so the offer is spent after the first

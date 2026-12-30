@@ -21,6 +21,7 @@ private slots:
     void treatsALoneTerminalProxyToggleAsDirtyWithoutRuntimeChange();
     void treatsALoneLogToFileToggleAsDirtyWithoutRuntimeChange();
     void treatsALoneAutoBackupToggleAsDirtyWithoutRuntimeChange();
+    void treatsALoneAutoBackupCountChangeAsDirtyWithoutRuntimeChange();
     void treatsAnUnsetLocalPortAsTheDefaultItStandsFor();
     void treatsARealLocalPortEditAsAProxyAndRuntimeChange();
     void treatsAnOutOfRangeLocalPortAsUnset();
@@ -318,6 +319,20 @@ void SettingsDialogApplyPlanTests::treatsALoneAutoBackupToggleAsDirtyWithoutRunt
 
     Config updated = previous;
     updated.ui().autoBackupConfig = false;
+
+    const SettingsDialogApplyPlan plan =
+        evaluateSettingsDialogApplyPlan(previous, updated, true, true, true);
+
+    QVERIFY(plan.dirty);
+    QVERIFY(!plan.runtimeSettingsChanged);
+}
+
+void SettingsDialogApplyPlanTests::treatsALoneAutoBackupCountChangeAsDirtyWithoutRuntimeChange()
+{
+    Config previous;
+
+    Config updated = previous;
+    updated.ui().autoBackupCount = 3;
 
     const SettingsDialogApplyPlan plan =
         evaluateSettingsDialogApplyPlan(previous, updated, true, true, true);

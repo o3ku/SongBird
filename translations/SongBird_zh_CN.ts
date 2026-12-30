@@ -2290,6 +2290,22 @@ The running core will be stopped before installation if needed.</source>
         <source>Configuration Backup</source>
         <translation>配置备份</translation>
     </message>
+    <message>
+        <source>Backups to keep</source>
+        <translation>保留备份数量</translation>
+    </message>
+    <message>
+        <source>How many rotating backups are kept. Older backups beyond this count are removed on the next backup.</source>
+        <translation>保留的轮转备份数量。超出此数量的旧备份会在下次备份时删除。</translation>
+    </message>
+    <message>
+        <source>Restore Backup</source>
+        <translation>恢复备份</translation>
+    </message>
+    <message>
+        <source>Closes Settings and restores a backup. Unsaved edits here are discarded; you will be asked first if there are any.</source>
+        <translation>关闭设置并恢复备份。此处未保存的修改会被丢弃；如有未保存修改会先询问你。</translation>
+    </message>
 </context>
 <context>
     <name>GeoResourceUpdateService</name>

@@ -327,6 +327,38 @@ void CoreControlApiTests::autoBackupDefaultsOnAndOptOutRoundTripsThroughState()
     Config legacy;
     JsonConfigStateSerialization::read(QJsonObject(), legacy);
     QVERIFY(legacy.ui().autoBackupConfig);
+    QCOMPARE(legacy.ui().autoBackupCount, kDefaultAutoBackupCount);
+
+    // The keep-count defaults to 10 and is only written when changed;
+    // out-of-range values from a hand-edited state file are clamped.
+    QCOMPARE(config.ui().autoBackupCount, 10);
+    JsonConfigStateSerialization::write(state, config);
+    QVERIFY(!state.value(QStringLiteral("ui"))
+                 .toObject()
+                 .contains(QStringLiteral("autoBackupCount")));
+    config.ui().autoBackupCount = 3;
+    JsonConfigStateSerialization::write(state, config);
+    QCOMPARE(state.value(QStringLiteral("ui"))
+                 .toObject()
+                 .value(QStringLiteral("autoBackupCount"))
+                 .toInt(),
+             3);
+    Config countRestored;
+    JsonConfigStateSerialization::read(state, countRestored);
+    QCOMPARE(countRestored.ui().autoBackupCount, 3);
+
+    QJsonObject ui;
+    ui.insert(QStringLiteral("autoBackupCount"), 999);
+    QJsonObject oversized;
+    oversized.insert(QStringLiteral("ui"), ui);
+    Config clampedHigh;
+    JsonConfigStateSerialization::read(oversized, clampedHigh);
+    QCOMPARE(clampedHigh.ui().autoBackupCount, kMaxAutoBackupCount);
+    ui.insert(QStringLiteral("autoBackupCount"), 0);
+    oversized.insert(QStringLiteral("ui"), ui);
+    Config clampedLow;
+    JsonConfigStateSerialization::read(oversized, clampedLow);
+    QCOMPARE(clampedLow.ui().autoBackupCount, kMinAutoBackupCount);
 }
 
 void CoreControlApiTests::clientRefusesInvalidBaseUrlAndStopsCleanly()

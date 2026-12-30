@@ -283,6 +283,8 @@ void SettingsDialog::setupUi()
     generalSettingsPage_ = new GeneralSettingsPageWidget(this);
     connect(generalSettingsPage_, &GeneralSettingsPageWidget::backupNowRequested,
         this, &SettingsDialog::backupNowRequested);
+    connect(generalSettingsPage_, &GeneralSettingsPageWidget::restoreBackupRequested,
+        this, [this]() { requestRestoreBackup(); });
     subscriptionSettingsPage_ = new SubscriptionSettingsPageWidget(this);
     routingSettingsPage_ = new RoutingSettingsPageWidget(this);
     coreSettingsPage_ = new CoreSettingsPageWidget(this);
@@ -363,11 +365,7 @@ void SettingsDialog::setupUi()
         "you will be asked first if there are any."));
     AppTheme::applyCompactFont(restoreBackupButton_);
     connect(restoreBackupButton_, &QPushButton::clicked, this, [this]() {
-        if (!confirmDiscardEdits(tr("Restore Backup"))) {
-            return;
-        }
-        restoreBackupRequested_ = true;
-        accept();
+        requestRestoreBackup();
     });
 
     buttonBox_ = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -506,6 +504,17 @@ void SettingsDialog::updateDirtyPresentation()
         dirtyStatusLabel_->setText(statusText);
         dirtyStatusLabel_->setToolTip(statusText);
     }
+}
+
+// Both restore entries (the bottom button and the one in the backup
+// section) go through here so the discard-edits semantics cannot drift.
+void SettingsDialog::requestRestoreBackup()
+{
+    if (!confirmDiscardEdits(tr("Restore Backup"))) {
+        return;
+    }
+    restoreBackupRequested_ = true;
+    accept();
 }
 
 bool SettingsDialog::confirmDiscardEdits(const QString& actionText)

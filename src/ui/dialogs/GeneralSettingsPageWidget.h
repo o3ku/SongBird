@@ -30,6 +30,7 @@ public:
 
 signals:
     void backupNowRequested();
+    void restoreBackupRequested();
 
 public:
     // Marks every invalid field and focuses the first one. False blocks OK.
@@ -62,7 +63,9 @@ private:
     QCheckBox* logToFileCheck_ = nullptr;
     // Startup config backup opt-out; see UiConfigState::autoBackupConfig.
     QCheckBox* autoBackupCheck_ = nullptr;
+    QSpinBox* autoBackupCountSpin_ = nullptr;
     QPushButton* backupNowButton_ = nullptr;
+    QPushButton* restoreBackupButton_ = nullptr;
     QLabel* backupInfoLabel_ = nullptr;
     QLabel* backupResultLabel_ = nullptr;
     QString backupDirectoryPath_;

@@ -123,6 +123,9 @@ QJsonObject toUiStateObject(const Config& config)
     writeIfFalse(ui, QStringLiteral("logToFileEnabled"), config.ui().logToFileEnabled);
     // Default on, so only the opt-out is written.
     writeIfFalse(ui, QStringLiteral("autoBackupConfig"), config.ui().autoBackupConfig);
+    // Default count is not written, so existing state files stay identical.
+    writeIfNotDefault(ui, QStringLiteral("autoBackupCount"),
+                      clampedAutoBackupCount(config.ui().autoBackupCount), kDefaultAutoBackupCount);
     writeIfTrue(ui, QStringLiteral("coreSetupPromptShown"), config.ui().coreSetupPromptShown);
     // Spent notice: written only once shown, so a state file from before the prompt existed reads
     // back as unspent. Same one-shot shape as coreSetupPromptShown above.
@@ -276,6 +279,8 @@ void readUserState(const QJsonObject& root, Config& config)
             readBool(ui, QStringLiteral("logToFileEnabled"), config.ui().logToFileEnabled);
         config.ui().autoBackupConfig =
             readBool(ui, QStringLiteral("autoBackupConfig"), config.ui().autoBackupConfig);
+        config.ui().autoBackupCount = clampedAutoBackupCount(
+            readInt(ui, QStringLiteral("autoBackupCount"), config.ui().autoBackupCount));
         config.ui().coreSetupPromptShown =
             readBool(ui, QStringLiteral("coreSetupPromptShown"), config.ui().coreSetupPromptShown);
         config.ui().udpRelayNoticeShown =

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Feature: the Configuration Backup section gains a "Backups to keep" count (default 10, range 1-50, editable while startup backup is on; lowering it prunes older backups on the next backup, manual and pre-restore backups included) and a Restore Backup button beside Back Up Now, so manual backup and restore sit together (the bottom Restore Backup button remains).
+
 - Fix: subscription label nodes survive deduplication. Providers publish remaining-traffic and expiry-date labels that share one endpoint and credentials and differ only in remarks; the import dedupe key now includes the remarks, so the labels are kept while exact repeats are still removed (issue #29).
 - Change: configuration backups no longer carry volatile state. Speed-test results, the selected tab/location, panel splits, prompt flags and the window position are left out of both the embedded state document and the merged fields, and are stripped when restoring an older backup that still contains them; favorites, location overrides and preference switches still travel. A startup backup now only appears when the configuration or a preference actually changed, instead of after almost every session (issue #30).
 - Fix: Clash subscriptions written in JSON style import again. Providers that quote every flow key (`- {"name": ..., "type": ...}`) had every node rejected as a malformed flow item, so the import came back with zero servers; the flow reader now accepts a colon after a quoted mapping key.

@@ -4,6 +4,7 @@
 #include <QColor>
 #include <QComboBox>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QFont>
 #include <QLabel>
 #include <QLineEdit>
@@ -128,6 +129,7 @@ void GeneralSettingsPageWidget::setConfig(const Config& config)
     showRealtimeTrafficCheck_->setChecked(config.ui().showRealtimeTraffic);
     logToFileCheck_->setChecked(config.ui().logToFileEnabled);
     autoBackupCheck_->setChecked(config.ui().autoBackupConfig);
+    autoBackupCountSpin_->setValue(clampedAutoBackupCount(config.ui().autoBackupCount));
 
     const QString normalizedLanguage = config.ui().languageCode.trimmed();
     const int languageIndex = languageCombo_->findData(normalizedLanguage);
@@ -158,6 +160,7 @@ void GeneralSettingsPageWidget::applyToConfig(Config& config) const
     config.ui().showRealtimeTraffic = showRealtimeTrafficCheck_->isChecked();
     config.ui().logToFileEnabled = logToFileCheck_->isChecked();
     config.ui().autoBackupConfig = autoBackupCheck_->isChecked();
+    config.ui().autoBackupCount = autoBackupCountSpin_->value();
     config.ui().languageCode = languageCombo_->currentData().toString().trimmed();
     const QString selectedTheme = themeCombo_->currentData().toString();
     config.ui().themeName = AppTheme::isSystemThemeName(selectedTheme)
@@ -258,6 +261,14 @@ void GeneralSettingsPageWidget::setupUi()
         "Turning it off only skips the startup backup; Back Up Now and the backup "
         "taken before a restore still run."));
 
+    autoBackupCountSpin_ = new QSpinBox(this);
+    autoBackupCountSpin_->setObjectName(QStringLiteral("settingsAutoBackupCountSpin"));
+    autoBackupCountSpin_->setRange(kMinAutoBackupCount, kMaxAutoBackupCount);
+    autoBackupCountSpin_->setValue(kDefaultAutoBackupCount);
+    autoBackupCountSpin_->setToolTip(tr(
+        "How many rotating backups are kept. Older backups beyond this count "
+        "are removed on the next backup."));
+
     backupNowButton_ = new QPushButton(tr("Back Up Now"), this);
     backupNowButton_->setObjectName(QStringLiteral("settingsBackupNowButton"));
     backupNowButton_->setToolTip(tr(
@@ -265,6 +276,15 @@ void GeneralSettingsPageWidget::setupUi()
         "not included; press OK first if they should be part of the backup."));
     connect(backupNowButton_, &QPushButton::clicked, this, [this]() {
         emit backupNowRequested();
+    });
+
+    restoreBackupButton_ = new QPushButton(tr("Restore Backup"), this);
+    restoreBackupButton_->setObjectName(QStringLiteral("settingsBackupRestoreButton"));
+    restoreBackupButton_->setToolTip(tr(
+        "Closes Settings and restores a backup. Unsaved edits here are discarded; "
+        "you will be asked first if there are any."));
+    connect(restoreBackupButton_, &QPushButton::clicked, this, [this]() {
+        emit restoreBackupRequested();
     });
 
     backupInfoLabel_ = makeMutedNote(
@@ -329,7 +349,9 @@ void GeneralSettingsPageWidget::setupUi()
         showRealtimeTrafficCheck_,
         logToFileCheck_,
         autoBackupCheck_,
+        autoBackupCountSpin_,
         backupNowButton_,
+        restoreBackupButton_,
         localPortSpin_,
         defaultAllowInsecureCheck_,
         defaultFingerprintCombo_,
@@ -386,11 +408,21 @@ void GeneralSettingsPageWidget::setupUi()
     addSpanning(makeSectionTitle(
         this, tr("Configuration Backup"), QStringLiteral("settingsGeneralBackupTitle")));
     addSpanning(autoBackupCheck_);
+    generalLayout->addRow(tr("Backups to keep"), autoBackupCountSpin_);
     addSpanning(backupInfoLabel_);
-    addSpanning(backupNowButton_);
+    auto* backupButtons = new QWidget(this);
+    auto* backupButtonsLayout = new QHBoxLayout(backupButtons);
+    backupButtonsLayout->setContentsMargins(0, 0, 0, 0);
+    backupButtonsLayout->addWidget(backupNowButton_);
+    backupButtonsLayout->addWidget(restoreBackupButton_);
+    backupButtonsLayout->addStretch();
+    addSpanning(backupButtons);
     addSpanning(backupResultLabel_);
 
     connect(sniffingEnabledCheck_, &QCheckBox::toggled, this, [this](bool) {
+        updateFieldState();
+    });
+    connect(autoBackupCheck_, &QCheckBox::toggled, this, [this](bool) {
         updateFieldState();
     });
 }
@@ -403,5 +435,10 @@ void GeneralSettingsPageWidget::updateFieldState()
     }
     if (routeOnlyDisabledReason_ != nullptr) {
         routeOnlyDisabledReason_->setVisible(!sniffingEnabled);
+    }
+    // The keep-count only means something while startup backup is on.
+    if (autoBackupCountSpin_ != nullptr) {
+        autoBackupCountSpin_->setEnabled(
+            autoBackupCheck_ != nullptr && autoBackupCheck_->isChecked());
     }
 }

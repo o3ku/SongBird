@@ -163,6 +163,8 @@ inline bool areSettingsGeneralFieldsEqual(const Config& previousConfig, const Co
         && previousConfig.ui().showRealtimeTraffic == updatedConfig.ui().showRealtimeTraffic
         && previousConfig.ui().logToFileEnabled == updatedConfig.ui().logToFileEnabled
         && previousConfig.ui().autoBackupConfig == updatedConfig.ui().autoBackupConfig
+        && clampedAutoBackupCount(previousConfig.ui().autoBackupCount)
+            == clampedAutoBackupCount(updatedConfig.ui().autoBackupCount)
         && normalizeSettingsLanguageCode(previousConfig.ui().languageCode)
             == normalizeSettingsLanguageCode(updatedConfig.ui().languageCode)
         && normalizeSettingsThemeName(previousConfig.ui().themeName)

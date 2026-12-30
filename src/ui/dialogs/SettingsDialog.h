@@ -68,6 +68,7 @@ private:
     void markDirty();
     void updateDirtyPresentation();
     bool confirmDiscardEdits(const QString& actionText);
+    void requestRestoreBackup();
     void clampToAvailableGeometry();
 
     QLabel* dirtyStatusLabel_ = nullptr;
