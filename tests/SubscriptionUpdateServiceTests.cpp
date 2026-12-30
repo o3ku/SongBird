@@ -229,6 +229,7 @@ private slots:
     void orphanedRawBackupsArePruned();
     void collapsedServerCountKeepsPreviousServers();
     void duplicateServersAreDedupedOnImport();
+    void labelNodesSharingAnEndpointSurviveDedupe();
     void serverCountIsCappedOnImport();
     void cancellationReasonNamesStartupInsteadOfShutdown();
     void cancellationReasonNamesTheUser();
@@ -915,6 +916,24 @@ void SubscriptionUpdateServiceTests::duplicateServersAreDedupedOnImport()
     QVERIFY2(result.success, qPrintable(result.message));
     QCOMPARE(h.repo.config_.collection().servers.size(), 1);
     QVERIFY(result.message.contains(QStringLiteral("duplicate")));
+}
+
+void SubscriptionUpdateServiceTests::labelNodesSharingAnEndpointSurviveDedupe()
+{
+    // Providers publish label nodes -- remaining traffic, expiry date --
+    // that share one endpoint and credentials and differ only in remarks.
+    // Dedupe must keep them (issue #29) while still removing an exact
+    // repeat of one of them.
+    Harness h;
+    const QString text = QStringLiteral(
+        "trojan://pass@label.example.com:443#Remaining%20100GB\n"
+        "trojan://pass@label.example.com:443#Expires%202027-01-01\n"
+        "trojan://pass@label.example.com:443#Remaining%20100GB\n"
+        "trojan://pass@real.example.com:443#HK%201");
+    const OperationResult result = h.updateService.importFromText(h.repo.config_, text);
+    QVERIFY2(result.success, qPrintable(result.message));
+    QCOMPARE(h.repo.config_.collection().servers.size(), 3);
+    QVERIFY(result.message.contains(QStringLiteral("1 duplicate")));
 }
 
 void SubscriptionUpdateServiceTests::serverCountIsCappedOnImport()

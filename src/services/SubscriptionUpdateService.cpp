@@ -152,10 +152,16 @@ QString appendSkippedSummary(const QString& message, const SubscriptionParseRepo
 
 // Providers sometimes repeat the same node many times, and a hostile or
 // broken payload can carry a hundred thousand entries into the UI, the
-// config file and every speed test. Dedupe on the same key the refresh
-// path uses to re-attach indexIds (serverReuseKey), keeping the first
-// occurrence, so a deduped list still reuses the same ids it would have
-// without dedupe. The cap truncates after dedupe.
+// config file and every speed test. Dedupe on the key the refresh path
+// uses to re-attach indexIds (serverReuseKey) plus the remarks, keeping
+// the first occurrence, so a deduped list still reuses the same ids it
+// would have without dedupe. The remarks belong in the dedupe key but
+// not in serverReuseKey itself: providers publish label nodes --
+// remaining traffic, expiry date -- that share one endpoint and
+// credentials and differ only in remarks, and collapsing those deletes
+// the labels the user reads (issue #29), while a label that changes on
+// every refresh must not change the node's identity. The cap truncates
+// after dedupe.
 constexpr int kMaxSubscriptionServers = 10000;
 
 struct DedupeOutcome {
@@ -175,7 +181,8 @@ DedupeOutcome dedupeAndCapServers(QList<VmessItem>& servers)
             ++outcome.truncated;
             continue;
         }
-        const QString key = SubscriptionService::serverReuseKey(server);
+        const QString key = SubscriptionService::serverReuseKey(server)
+            + QLatin1Char('|') + server.remarks.trimmed();
         if (seenKeys.contains(key)) {
             ++outcome.duplicatesRemoved;
             continue;
