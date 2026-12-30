@@ -27,11 +27,15 @@ namespace {
 // Embedding the document whole makes the backup carry every current and
 // future portable state field by construction; extraction prefers it and
 // only falls back to the whitelist for backups written before it existed.
-// The one exception is machine-local state (the proxy snapshots and the
-// session ui keys listed below): that describes this machine's live
-// session, not the configuration, so it is stripped before embedding and
-// again on extraction, and restore keeps this machine's current values
-// instead (preserveMachineLocalState).
+// The exceptions are machine-local state (the proxy snapshots and the
+// session ui keys listed below) and volatile state (testResult and the
+// ui keys listed below): the first describes this machine's live session,
+// not the configuration, so it is stripped before embedding and again on
+// extraction, and restore keeps this machine's current values instead
+// (preserveMachineLocalState); the second is a stale measurement or a
+// where-you-left-off marker that changes on ordinary use, so carrying it
+// only makes every startup backup differ from the last and crowds the
+// rotation with copies that differ in nothing worth restoring.
 const QString kEmbeddedStateKey = QStringLiteral("_songbirdStateDocument");
 
 // The state-only fields a backup carries inside the merged primary document. These lists are
@@ -49,6 +53,10 @@ const QString kEmbeddedStateKey = QStringLiteral("_songbirdStateDocument");
 //   its update outcome, so they are neither written into a backup nor read back out of
 //   one that already contains them. Restore keeps this machine's current values instead
 //   (preserveMachineLocalState).
+// - testResult and the volatile ui keys below: a stale measurement and where-you-left-off
+//   markers. stateUiKeys still names the volatile keys so extraction takes them out of a
+//   backup that already contains them; portableStateDocument then drops them instead of
+//   handing them back.
 const QStringList& stateUiKeys()
 {
     static const QStringList keys = {
@@ -94,10 +102,52 @@ const QStringList& machineLocalUiKeys()
     return keys;
 }
 
+// Ui keys that record where the user left off rather than a preference:
+// the window position (display-dependent besides), the selected tab and
+// location, panel splits, and one-time prompt flags. They change on
+// ordinary use, so a backup carrying them differs from the previous one
+// after almost every session and the rotation fills with near-identical
+// copies. Window size, sort, column widths and the preference switches
+// stay -- those are choices worth restoring.
+const QStringList& volatileUiKeys()
+{
+    static const QStringList keys = {
+        QStringLiteral("mainLocationX"),
+        QStringLiteral("mainLocationY"),
+        QStringLiteral("mainSelectedSubscriptionId"),
+        QStringLiteral("mainSelectedLocationId"),
+        QStringLiteral("settingsRoutingRuleTabKey"),
+        QStringLiteral("mainServerLogSplitPercent"),
+        QStringLiteral("mainServerQrSplitPercent"),
+        QStringLiteral("mainQrPreviewVisible"),
+        QStringLiteral("coreSetupPromptShown"),
+        QStringLiteral("udpRelayNoticeShown")
+    };
+    return keys;
+}
+
+// Every server-state field extraction recognises in a backup, including
+// testResult from backups written before it was excluded: extraction
+// still has to take it out of the merged server object, it just does not
+// hand it back (portableStateDocument strips it).
 const QStringList& serverStateKeys()
 {
     static const QStringList keys = {
         QStringLiteral("testResult"),
+        QStringLiteral("locationOverride"),
+        QStringLiteral("favorite")
+    };
+    return keys;
+}
+
+// The server-state fields a backup still merges into the server object
+// itself, for an older build restoring the parts it knows. testResult is
+// absent on purpose: it is a runtime measurement, stale the moment it is
+// restored, and merging it into every server made each speed test change
+// the backup document.
+const QStringList& mergedServerStateKeys()
+{
+    static const QStringList keys = {
         QStringLiteral("locationOverride"),
         QStringLiteral("favorite")
     };
@@ -116,9 +166,9 @@ const QStringList& machineLocalSnapshotKeys()
     return keys;
 }
 
-// `stateRoot` with every machine-local field removed: what a backup may
-// carry, and what extraction may hand back from a backup that already
-// contains machine-local fields.
+// `stateRoot` with every machine-local and volatile field removed: what
+// a backup may carry, and what extraction may hand back from a backup
+// that already contains such fields.
 QJsonObject portableStateDocument(const QJsonObject& stateRoot)
 {
     QJsonObject portable = stateRoot;
@@ -130,10 +180,34 @@ QJsonObject portableStateDocument(const QJsonObject& stateRoot)
         for (const QString& key : machineLocalUiKeys()) {
             ui.remove(key);
         }
+        for (const QString& key : volatileUiKeys()) {
+            ui.remove(key);
+        }
         if (ui.isEmpty()) {
             portable.remove(QStringLiteral("ui"));
         } else {
             portable.insert(QStringLiteral("ui"), ui);
+        }
+    }
+    if (portable.contains(QStringLiteral("serverStates"))) {
+        QJsonArray keptStates;
+        for (const QJsonValue& value : portable.value(QStringLiteral("serverStates")).toArray()) {
+            if (!value.isObject()) {
+                continue;
+            }
+            QJsonObject stateObject = value.toObject();
+            stateObject.remove(QStringLiteral("testResult"));
+            // An entry left with only its indexId records nothing.
+            if (stateObject.size() > 1
+                || (stateObject.size() == 1
+                    && !stateObject.contains(QStringLiteral("indexId")))) {
+                keptStates.append(stateObject);
+            }
+        }
+        if (keptStates.isEmpty()) {
+            portable.remove(QStringLiteral("serverStates"));
+        } else {
+            portable.insert(QStringLiteral("serverStates"), keptStates);
         }
     }
     return portable;
@@ -238,20 +312,21 @@ void ConfigBackupStateDocument::mergeStateIntoPrimary(QJsonObject& primaryRoot, 
     if (!portableState.isEmpty()) {
         primaryRoot.insert(kEmbeddedStateKey, portableState);
     }
-    if (stateRoot.contains(QStringLiteral("ui")) && stateRoot.value(QStringLiteral("ui")).isObject()) {
+    // The merged fields come from the portable document, not the raw
+    // state root, so machine-local and volatile keys stay out of both
+    // copies a backup carries.
+    if (portableState.contains(QStringLiteral("ui"))) {
         QJsonObject ui = primaryRoot.value(QStringLiteral("ui")).toObject();
-        const QJsonObject stateUi = stateRoot.value(QStringLiteral("ui")).toObject();
+        const QJsonObject stateUi = portableState.value(QStringLiteral("ui")).toObject();
         for (auto it = stateUi.constBegin(); it != stateUi.constEnd(); ++it) {
-            if (!machineLocalUiKeys().contains(it.key())) {
-                ui.insert(it.key(), it.value());
-            }
+            ui.insert(it.key(), it.value());
         }
         if (!ui.isEmpty()) {
             primaryRoot.insert(QStringLiteral("ui"), ui);
         }
     }
 
-    const QJsonArray serverStates = stateRoot.value(QStringLiteral("serverStates")).toArray();
+    const QJsonArray serverStates = portableState.value(QStringLiteral("serverStates")).toArray();
     if (serverStates.isEmpty()) {
         return;
     }
@@ -278,10 +353,10 @@ void ConfigBackupStateDocument::mergeStateIntoPrimary(QJsonObject& primaryRoot, 
                 continue;
             }
 
-            // Only the known server-state fields merge into the server
+            // Only the merged server-state fields go into the server
             // object itself; anything newer rides in the embedded
             // document above instead of masquerading as a server field.
-            for (const QString& key : serverStateKeys()) {
+            for (const QString& key : mergedServerStateKeys()) {
                 if (stateObject.contains(key)) {
                     server.insert(key, stateObject.value(key));
                 }
@@ -368,8 +443,9 @@ QJsonObject ConfigBackupStateDocument::extractStateFromMergedRoot(QJsonObject& p
 
     if (embeddedState.isEmpty()) {
         // Backup written before the embedded document existed: the
-        // whitelist extraction above is all there is.
-        return stateRoot;
+        // whitelist extraction above is all there is, minus the volatile
+        // fields it may still carry.
+        return portableStateDocument(stateRoot);
     }
 
     // The embedded document is authoritative. The whitelist pass above
