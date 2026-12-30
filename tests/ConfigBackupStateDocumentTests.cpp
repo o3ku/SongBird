@@ -125,9 +125,12 @@ void ConfigBackupStateDocumentTests::mergeStateIntoPrimaryCopiesUiAndMatchingSer
     stateUi.insert(QStringLiteral("pendingAppUpdateVersion"), QStringLiteral("v9.9.9"));
     stateUi.insert(QStringLiteral("pendingAppUpdateStartedAtMs"), 123456789);
 
+    stateUi.insert(QStringLiteral("mainSelectedSubscriptionId"), QStringLiteral("sub-1"));
+
     QJsonObject serverState;
     serverState.insert(QStringLiteral("indexId"), QStringLiteral("server-b"));
     serverState.insert(QStringLiteral("testResult"), QStringLiteral("42ms"));
+    serverState.insert(QStringLiteral("favorite"), true);
 
     QJsonObject snapshot;
     snapshot.insert(QStringLiteral("enabled"), true);
@@ -150,12 +153,23 @@ void ConfigBackupStateDocumentTests::mergeStateIntoPrimaryCopiesUiAndMatchingSer
     QVERIFY(!mergedUi.contains(QStringLiteral("pendingAppUpdateVersion")));
     QVERIFY(!mergedUi.contains(QStringLiteral("pendingAppUpdateStartedAtMs")));
     QVERIFY(!primaryRoot.contains(QStringLiteral("systemProxySnapshot")));
+    // Volatile state stays out of both copies: the selected tab is a
+    // where-you-left-off marker and testResult a stale measurement, and
+    // carrying either makes every startup backup differ from the last.
+    QVERIFY(!mergedUi.contains(QStringLiteral("mainSelectedSubscriptionId")));
+    const QJsonObject embedded =
+        primaryRoot.value(QStringLiteral("_songbirdStateDocument")).toObject();
+    QVERIFY(!embedded.value(QStringLiteral("ui")).toObject()
+                 .contains(QStringLiteral("mainSelectedSubscriptionId")));
+    const QJsonArray embeddedStates = embedded.value(QStringLiteral("serverStates")).toArray();
+    QCOMPARE(embeddedStates.size(), 1);
+    QVERIFY(!embeddedStates.at(0).toObject().contains(QStringLiteral("testResult")));
+    QCOMPARE(embeddedStates.at(0).toObject().value(QStringLiteral("favorite")).toBool(), true);
 
     const QJsonArray mergedServers = primaryRoot.value(QStringLiteral("servers")).toArray();
     QVERIFY(!mergedServers.at(0).toObject().contains(QStringLiteral("testResult")));
-    QCOMPARE(
-        mergedServers.at(1).toObject().value(QStringLiteral("testResult")).toString(),
-        QStringLiteral("42ms"));
+    QVERIFY(!mergedServers.at(1).toObject().contains(QStringLiteral("testResult")));
+    QCOMPARE(mergedServers.at(1).toObject().value(QStringLiteral("favorite")).toBool(), true);
 }
 
 void ConfigBackupStateDocumentTests::extractStateFromMergedRootRemovesStateOnlyFields()
@@ -194,10 +208,12 @@ void ConfigBackupStateDocumentTests::extractStateFromMergedRootRemovesStateOnlyF
     QVERIFY(!primaryRoot.contains(QStringLiteral("systemProxySnapshot")));
 
     const QJsonObject stateUi = stateRoot.value(QStringLiteral("ui")).toObject();
-    QCOMPARE(stateUi.value(QStringLiteral("mainLocationX")).toInt(), 12);
     QVERIFY(stateUi.value(QStringLiteral("mainColumnWidths")).isObject());
     // A backup that already contains session state or a snapshot does not import them:
     // they are stripped from the primary document and never reach the state root.
+    // Volatile fields an older backup carries (window position, testResult)
+    // are stripped the same way instead of being restored stale.
+    QVERIFY(!stateUi.contains(QStringLiteral("mainLocationX")));
     QVERIFY(!stateUi.contains(QStringLiteral("mainProxyEnabled")));
     QVERIFY(!stateUi.contains(QStringLiteral("activeLocationGroupId")));
     QVERIFY(!stateRoot.contains(QStringLiteral("systemProxySnapshot")));
@@ -205,20 +221,17 @@ void ConfigBackupStateDocumentTests::extractStateFromMergedRootRemovesStateOnlyF
     const QJsonObject restoredServer = primaryRoot.value(QStringLiteral("servers")).toArray().at(0).toObject();
     QVERIFY(!restoredServer.contains(QStringLiteral("testResult")));
 
-    const QJsonArray serverStates = stateRoot.value(QStringLiteral("serverStates")).toArray();
-    QCOMPARE(serverStates.size(), 1);
-    QCOMPARE(
-        serverStates.at(0).toObject().value(QStringLiteral("testResult")).toString(),
-        QStringLiteral("88ms"));
+    QVERIFY(!stateRoot.contains(QStringLiteral("serverStates")));
 }
 
 void ConfigBackupStateDocumentTests::mergeExtractRoundTripsPortableStateFields()
 {
     // Every portable field the state file writes must survive backup -> restore: favorite,
     // locationOverride and six ui keys used to be dropped on the way through the merged
-    // backup document. The snapshot and the session keys are the deliberate exception --
-    // they describe this machine's live session and must not travel -- so the state root
-    // below carries them too and expects them left behind.
+    // backup document. The snapshot, the session keys and the volatile fields are the
+    // deliberate exceptions -- they describe this machine's live session or where the
+    // user left off and must not travel -- so the state root below carries them too and
+    // expects them left behind.
     QJsonObject ui;
     ui.insert(QStringLiteral("themeName"), QStringLiteral("Dark"));
 
@@ -289,7 +302,24 @@ void ConfigBackupStateDocumentTests::mergeExtractRoundTripsPortableStateFields()
     QJsonObject expectedUi = expectedStateRoot.value(QStringLiteral("ui")).toObject();
     expectedUi.remove(QStringLiteral("activeLocationGroupId"));
     expectedUi.remove(QStringLiteral("mainProxyEnabled"));
+    // Volatile fields do not travel either: window position, selections,
+    // panel splits and prompt flags change on ordinary use.
+    for (const QString& key : {QStringLiteral("mainLocationX"), QStringLiteral("mainLocationY"),
+                               QStringLiteral("mainSelectedSubscriptionId"),
+                               QStringLiteral("mainSelectedLocationId"),
+                               QStringLiteral("settingsRoutingRuleTabKey"),
+                               QStringLiteral("mainServerLogSplitPercent"),
+                               QStringLiteral("mainServerQrSplitPercent"),
+                               QStringLiteral("mainQrPreviewVisible"),
+                               QStringLiteral("coreSetupPromptShown"),
+                               QStringLiteral("udpRelayNoticeShown")}) {
+        expectedUi.remove(key);
+    }
     expectedStateRoot.insert(QStringLiteral("ui"), expectedUi);
+    QJsonObject expectedServerState =
+        expectedStateRoot.value(QStringLiteral("serverStates")).toArray().at(0).toObject();
+    expectedServerState.remove(QStringLiteral("testResult"));
+    expectedStateRoot.insert(QStringLiteral("serverStates"), QJsonArray{expectedServerState});
     QCOMPARE(extractedStateRoot, expectedStateRoot);
     QCOMPARE(primaryRoot, originalPrimaryRoot);
 }
@@ -370,14 +400,16 @@ void ConfigBackupStateDocumentTests::extractStateFromMergedRootHandlesBackupsWri
     QVERIFY(!stateRoot.contains(QStringLiteral("systemProxySnapshot")));
 
     const QJsonObject stateUi = stateRoot.value(QStringLiteral("ui")).toObject();
-    QCOMPARE(stateUi.size(), 5);
+    // Only the preference switches are recovered; the selection and the
+    // prompt flags an older backup merged are volatile and dropped.
+    QCOMPARE(stateUi.size(), 2);
+    QCOMPARE(stateUi.value(QStringLiteral("mainGroupByLocation")).toBool(), true);
+    QCOMPARE(stateUi.value(QStringLiteral("autoSwitchInGroup")).toBool(), true);
     QVERIFY(!stateUi.contains(QStringLiteral("activeLocationGroupId")));
 
-    const QJsonArray serverStates = stateRoot.value(QStringLiteral("serverStates")).toArray();
-    QCOMPARE(serverStates.size(), 1);
-    QCOMPARE(serverStates.at(0).toObject().value(QStringLiteral("testResult")).toString(),
-             QStringLiteral("88ms"));
-    QVERIFY(!serverStates.at(0).toObject().contains(QStringLiteral("favorite")));
+    // The stale measurement is not restored, and with nothing else in the
+    // entry there is no server state to hand back.
+    QVERIFY(!stateRoot.contains(QStringLiteral("serverStates")));
 }
 
 void ConfigBackupStateDocumentTests::backupRoundTripPreservesEveryStateField()
@@ -418,12 +450,16 @@ void ConfigBackupStateDocumentTests::backupRoundTripPreservesEveryStateField()
 
     // The whole portable state document survives, including fields no
     // whitelist knows about yet. The deliberate exceptions are the two
-    // session snapshots (system proxy and terminal proxy): both captured
-    // this machine's live session, so neither travels in a backup
-    // (restore preserves the current ones).
+    // session snapshots (system proxy and terminal proxy), which captured
+    // this machine's live session so neither travels in a backup (restore
+    // preserves the current ones), and testResult, a stale measurement.
     QJsonObject expectedState = stateRoot;
     expectedState.remove(QStringLiteral("systemProxySnapshot"));
     expectedState.remove(QStringLiteral("terminalProxySnapshot"));
+    QJsonObject expectedServerState =
+        expectedState.value(QStringLiteral("serverStates")).toArray().at(0).toObject();
+    expectedServerState.remove(QStringLiteral("testResult"));
+    expectedState.insert(QStringLiteral("serverStates"), QJsonArray{expectedServerState});
     QCOMPARE(restoredState, expectedState);
     QVERIFY(!primaryRoot.contains(QStringLiteral("systemProxySnapshot")));
 
