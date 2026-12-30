@@ -1043,13 +1043,15 @@ void JsonConfigRepositoryTests::loadRestoresOldFormatBackupAndRecoversStateKeysL
     const QJsonObject stateRoot = readJsonFile(makeStatePath(tempDir));
     QVERIFY(!stateRoot.value(QStringLiteral("ui")).toObject()
                  .contains(QStringLiteral("activeLocationGroupId")));
-    // testResult is runtime state: the recovered value lands in the
-    // runtime state file, not the user state file beside the config.
+    // testResult is a stale measurement, not user data: backups no longer
+    // carry it, and restoring an older backup that still merged it does
+    // not resurrect it into the runtime state file either.
     QVERIFY(!stateRoot.contains(QStringLiteral("systemProxySnapshot")));
     const QJsonObject runtimeRoot = readJsonFile(repository.runtimeStateConfigPath());
-    QCOMPARE(runtimeRoot.value(QStringLiteral("serverStates")).toArray().at(0).toObject()
-                 .value(QStringLiteral("testResult")).toString(),
-             QStringLiteral("42ms"));
+    const QJsonArray runtimeServerStates =
+        runtimeRoot.value(QStringLiteral("serverStates")).toArray();
+    QVERIFY(runtimeServerStates.isEmpty()
+            || !runtimeServerStates.at(0).toObject().contains(QStringLiteral("testResult")));
 
     const QJsonObject restoredPrimary = readJsonFile(configPath);
     QVERIFY(!restoredPrimary.value(QStringLiteral("ui")).toObject()
