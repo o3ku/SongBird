@@ -224,8 +224,13 @@ void StartupOverlayWidget::rebuildItems(const QStringList& items)
         label->setTextInteractionFlags(Qt::TextSelectableByMouse);
         label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         label->setWordWrap(true);
-        label->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-        rowLayout->addWidget(label, 0, Qt::AlignLeft | Qt::AlignVCenter);
+        // Preferred, not Expanding: an expanding item label claims the row's
+        // spare width for itself and starves the detail column down to a
+        // narrow strip, where the detail (elided for up to
+        // ChecklistDetailMaximumWidth) wraps into more lines than the row
+        // height allows and is clipped.
+        label->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+        rowLayout->addWidget(label, 0, Qt::AlignVCenter);
 
         auto* detailLabel = new QLabel(row);
         detailLabel->setObjectName(QStringLiteral("loadingChecklistDetail"));
@@ -235,9 +240,13 @@ void StartupOverlayWidget::rebuildItems(const QStringList& items)
         // overflows a narrow window; the text is still elided to the
         // maximum width first, with the full detail in the tooltip.
         detailLabel->setWordWrap(true);
-        detailLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        QSizePolicy detailPolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        // The row height must follow the wrapped line count at the width the
+        // layout actually grants, not the single-line size hint.
+        detailPolicy.setHeightForWidth(true);
+        detailLabel->setSizePolicy(detailPolicy);
         detailLabel->setMaximumWidth(ChecklistDetailMaximumWidth);
-        rowLayout->addWidget(detailLabel, 1, Qt::AlignRight | Qt::AlignVCenter);
+        rowLayout->addWidget(detailLabel, 1, Qt::AlignVCenter);
 
         updateChecklistRow(row, item);
         itemsLayout_->addWidget(row);

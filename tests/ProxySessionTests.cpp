@@ -91,6 +91,7 @@ private slots:
     void stopRestoresThroughTheCapturedSnapshotWhenWired();
     void stopOnAnIdleSessionLeavesAnUnownedProxyAlone();
     void plainStopForgetsOwnershipEvenWhenTheUndoWriteFails();
+    void plainStopClearsAVisibleChecklistOverlay();
     void immediateStopStaysSingleLayeredWhenTheRestoreFails();
     void stopEmitsUndoFailedAndDoesNotRetryTheRegistryWrite();
     void stopEmitsUndoFailedWhenTheClearBranchFails();
@@ -2218,6 +2219,29 @@ void ProxySessionTests::plainStopForgetsOwnershipEvenWhenTheUndoWriteFails()
     // whose restore only spends on success.
     QVERIFY(harness.snapshot == before);
     QVERIFY(!harness.session->isManagedProxyActive());
+}
+
+// A plain stop -- toolbar or tray menu -- dismisses a checklist overlay
+// still on the main window instead of leaving it over a stopped session.
+// The failure overlay is kept for user dismissal after an internal failure
+// stop; the user's own stop is that dismissal.
+void ProxySessionTests::plainStopClearsAVisibleChecklistOverlay()
+{
+    ProxySessionHarness harness;
+    QVERIFY(harness.tempDir.isValid());
+
+    QSignalSpy checklistSpy(harness.session.get(), SIGNAL(checklistUpdated(QStringList)));
+    QSignalSpy clearedSpy(harness.session.get(), SIGNAL(checklistCleared()));
+
+    ProxySession::StartRequest request = harness.launchableRequest();
+    request.showOverlay = true;
+    harness.session->start(request);
+    QVERIFY(checklistSpy.count() > 0);
+    QCOMPARE(clearedSpy.count(), 0);
+
+    harness.session->stop(false);
+
+    QCOMPARE(clearedSpy.count(), 1);
 }
 
 // An immediate stop performs exactly one registry operation, and a failed restore is not

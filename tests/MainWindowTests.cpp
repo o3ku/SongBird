@@ -145,6 +145,7 @@ private slots:
     void reorderSubscriptionsMenuReachesAHiddenSubscription();
     void rebuiltTabsAreNotReportedAsAUserReorder();
     void coreStartupChecklistOverlayCoversMainWindowUntilCleared();
+    void subscriptionUpdateOverlayDoesNotStealTheChecklistOverlay();
     void coreStartupChecklistOverlayUpdatesExistingRows();
     void coreStartupChecklistOverlayShowsCoreDownloadProgress();
     void coreStartupChecklistOverlayShowsGeoDownloadProgress();
@@ -1116,18 +1117,18 @@ void MainWindowTests::compactMainWindowShowsMobileToolbarAccordionAndTaskStatusO
     QVERIFY(overflowTexts.contains(QStringLiteral("Share")));
     QVERIFY(overflowTexts.contains(QStringLiteral("Help")));
 
-    // Location/subscription switching and auto-switch keep visible
-    // entries in the compact header row instead of hiding with the tabs.
+    // Location/subscription switching keeps a visible entry in the compact
+    // header row instead of hiding with the tabs. The resident Auto/Refresh
+    // tab-row buttons are gone; auto-switch lives in the grouping toggle's
+    // menu and subscription refresh in the Subscriptions menu.
     auto* groupByLocationButton = window.findChild<QToolButton*>(QStringLiteral("groupByLocationButton"));
-    auto* autoSwitchToggleButton = window.findChild<QToolButton*>(QStringLiteral("autoSwitchToggleButton"));
     auto* compactHeaderRow = window.findChild<QWidget*>(QStringLiteral("compactHeaderRow"));
     QVERIFY(groupByLocationButton != nullptr);
-    QVERIFY(autoSwitchToggleButton != nullptr);
     QVERIFY(compactHeaderRow != nullptr);
     QVERIFY(groupByLocationButton->isVisible());
-    QVERIFY(autoSwitchToggleButton->isVisible());
     QCOMPARE(groupByLocationButton->parentWidget(), compactHeaderRow);
-    QCOMPARE(autoSwitchToggleButton->parentWidget(), compactHeaderRow);
+    QVERIFY(window.findChild<QToolButton*>(QStringLiteral("autoSwitchToggleButton")) == nullptr);
+    QVERIFY(window.findChild<QToolButton*>(QStringLiteral("subscriptionRefreshButton")) == nullptr);
 
     auto* currentServerStatusLabel = window.findChild<QLabel*>(QStringLiteral("currentServerStatusLabel"));
     auto* routingStatusLabel = window.findChild<QLabel*>(QStringLiteral("routingStatusLabel"));
@@ -1263,20 +1264,18 @@ void MainWindowTests::compactMainWindowRestoresDesktopLayoutAtThreshold()
     auto* overflowButton = window.findChild<QToolButton*>(QStringLiteral("toolbarOverflowButton"));
     auto* settingsButton = window.findChild<QToolButton*>(QStringLiteral("settingButton"));
     auto* groupByLocationButton = window.findChild<QToolButton*>(QStringLiteral("groupByLocationButton"));
-    auto* autoSwitchToggleButton = window.findChild<QToolButton*>(QStringLiteral("autoSwitchToggleButton"));
     auto* tabBarContainer =
         window.findChild<QWidget*>(QStringLiteral("subscriptionTabBarContainer"));
     QVERIFY(overflowButton != nullptr);
     QVERIFY(settingsButton != nullptr);
     QVERIFY(groupByLocationButton != nullptr);
-    QVERIFY(autoSwitchToggleButton != nullptr);
     QVERIFY(tabBarContainer != nullptr);
     QVERIFY(!overflowButton->isVisible());
     QVERIFY(settingsButton->toolButtonStyle() == Qt::ToolButtonTextBesideIcon);
     QVERIFY(groupByLocationButton->isVisible());
-    QVERIFY(autoSwitchToggleButton->isVisible());
     QCOMPARE(groupByLocationButton->parentWidget(), tabBarContainer);
-    QCOMPARE(autoSwitchToggleButton->parentWidget(), tabBarContainer);
+    QVERIFY(window.findChild<QToolButton*>(QStringLiteral("autoSwitchToggleButton")) == nullptr);
+    QVERIFY(window.findChild<QToolButton*>(QStringLiteral("subscriptionRefreshButton")) == nullptr);
 
     auto* currentServerStatusLabel = window.findChild<QLabel*>(QStringLiteral("currentServerStatusLabel"));
     auto* routingStatusLabel = window.findChild<QLabel*>(QStringLiteral("routingStatusLabel"));
@@ -3499,6 +3498,51 @@ void MainWindowTests::coreStartupChecklistOverlayCoversMainWindowUntilCleared()
     QCOMPARE(failedLabels.at(0)->mapTo(contentWidget, QPoint(0, 0)).y(), firstItemYBeforeFailure);
 
     dismissButton->click();
+    QCoreApplication::processEvents();
+    QVERIFY(overlay->isHidden());
+}
+
+// One overlay serves the startup checklist and subscription updates. A
+// failure panel kept for dismissal owns it: an update starting and
+// finishing behind it must neither overwrite nor hide it, and clearing the
+// checklist while an update still runs restores the update overlay.
+void MainWindowTests::subscriptionUpdateOverlayDoesNotStealTheChecklistOverlay()
+{
+    MainWindow window;
+    window.setConfig(createServerSelectionConfig());
+    window.resize(900, 600);
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* overlay = window.findChild<QWidget*>(QStringLiteral("loadingOverlay"));
+    QVERIFY(overlay != nullptr);
+    auto* titleLabel = overlay->findChild<QLabel*>(QStringLiteral("loadingTitleLabel"));
+    QVERIFY(titleLabel != nullptr);
+
+    window.setCoreStartupChecklist({
+        checklistItem(0x274C, QStringLiteral("Start core process - executable missing"))
+    });
+    QCoreApplication::processEvents();
+    QVERIFY(!overlay->isHidden());
+    QCOMPARE(titleLabel->text(), QStringLiteral("Proxy startup failed"));
+
+    window.setSubscriptionUpdateRunning(true);
+    QCoreApplication::processEvents();
+    QVERIFY(!overlay->isHidden());
+    QCOMPARE(titleLabel->text(), QStringLiteral("Proxy startup failed"));
+
+    window.setSubscriptionUpdateRunning(false);
+    QCoreApplication::processEvents();
+    QVERIFY(!overlay->isHidden());
+    QCOMPARE(titleLabel->text(), QStringLiteral("Proxy startup failed"));
+
+    window.setSubscriptionUpdateRunning(true);
+    window.clearCoreStartupChecklist();
+    QCoreApplication::processEvents();
+    QVERIFY(!overlay->isHidden());
+    QCOMPARE(titleLabel->text(), QStringLiteral("Updating subscriptions..."));
+
+    window.setSubscriptionUpdateRunning(false);
     QCoreApplication::processEvents();
     QVERIFY(overlay->isHidden());
 }

@@ -281,22 +281,14 @@ private:
         const QString& defaultSuffix);
     void syncStatusBarController();
     void syncProxyToolbarController();
-    // Resident tab-bar-row controls (auto-switch toggle + subscription
-    // refresh) and keyboard focus policy, installed once the workspace
-    // exists. They live in the workspace's tab row layout but are owned
-    // here, where the preference and the update signals already are.
+    // Tab-bar elide mode and keyboard focus policy, installed once the
+    // workspace exists.
     void setupTabBarRowControls();
-    void syncAutoSwitchToggle();
     void setAutoSwitchInGroup(bool enabled);
-    void refreshCurrentSubscriptionFromTabBar();
     void showLogPanel();
     QString currentGroupLabel() const;
     void applyCompactMode(bool compact);
     void applyToolbarCompactMode(bool compact);
-    // Moves the resident auto-switch toggle between the desktop tab row and
-    // the compact header row, so it stays visible below the compact width
-    // instead of hiding with the tab row.
-    void syncCompactHeaderControls(bool compact);
     void applyServerTableCompactMode(bool compact);
 
     ServerTableModel* serverModel_ = nullptr;
@@ -349,8 +341,6 @@ private:
     QAction* tunToggleAction_ = nullptr;
     QAction* toggleQrPanelAction_ = nullptr;
     QComboBox* routingModeCombo_ = nullptr;
-    QToolButton* autoSwitchToggleButton_ = nullptr;
-    QToolButton* subscriptionRefreshButton_ = nullptr;
     QLineEdit* serverFilterEdit_ = nullptr;
     QWidget* mainContentWidget_ = nullptr;
     QVBoxLayout* mainContentLayout_ = nullptr;
@@ -375,6 +365,12 @@ private:
     bool backgroundTaskCancellable_ = false;
     bool coreStartupChecklistVisible_ = false;
     bool coreStartupChecklistFailed_ = false;
+    // One overlay serves both the startup checklist and subscription
+    // updates; the checklist owns it while visible (a failure panel kept
+    // for dismissal must not be overwritten or hidden by an update that
+    // starts and finishes behind it), and the update state is remembered
+    // so its overlay can be restored when the checklist goes away.
+    bool subscriptionUpdateRunning_ = false;
     QString backgroundTaskDescription_;
     QString appVersionStatusText_;
     QString appUpdateStatusText_;
@@ -416,6 +412,11 @@ private:
     bool initialCurrentServerRevealScheduled_ = false;
     bool initialCurrentServerRevealDone_ = false;
     bool compactMode_ = false;
+    // When the window last lost activation (epoch ms, 0 while active). A long
+    // spell in the background can leave the whole client area blank on return
+    // -- title bar painted by the OS, content never repainted -- so a return
+    // after a long absence forces one full repaint. Short switches do not.
+    qint64 inactiveSinceMs_ = 0;
     // The location item selected in location mode, kept so the toggle remembers it while the
     // other mode is active and the capture can write it to the ui state. Subscription view keeps
     // its selection through the controller's own tab key; locations have no controller-side

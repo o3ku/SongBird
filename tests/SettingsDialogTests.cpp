@@ -1455,11 +1455,11 @@ void SettingsDialogTests::settingsDialogUsesCompactUiFontBaseline()
     QCoreApplication::processEvents();
 
     const qreal baseline = dialog.font().pointSizeF();
-    // The compact baseline follows the system font size, not a hard 9pt.
+    // The compact baseline is the 9pt design anchor, scaled up only when
+    // the system font is larger; Qt's 8.25pt Windows system font must not
+    // shrink the whole UI below the design size.
     QCOMPARE(baseline, AppTheme::compactFontPointSizeF());
-    if (QApplication::font().pointSizeF() > 0) {
-        QCOMPARE(baseline, QApplication::font().pointSizeF());
-    }
+    QCOMPARE(baseline, qMax<qreal>(9.0, QApplication::font().pointSizeF()));
 
     auto* settingsTabBar = dialog.findChild<QTabBar*>(QStringLiteral("settingsTabBar"));
     auto* subTable = dialog.findChild<QTableWidget*>();

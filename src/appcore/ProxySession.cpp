@@ -1739,7 +1739,14 @@ void ProxySession::stopInternal(bool immediate, bool clearPostStopAction)
     const bool hasRestartOrSwitchPending = !clearPostStopAction
         && (std::holds_alternative<PostStop::Restart>(postStopAction_)
             || std::holds_alternative<PostStop::SwitchDefaultServer>(postStopAction_));
-    if (!checklistVisible && !hasRestartOrSwitchPending && !keepChecklist) {
+    // A plain stop is the user saying "done with this session" -- from the
+    // toolbar or the tray menu alike -- so a checklist overlay still on the
+    // main window (a startup failure kept for dismissal) goes with it
+    // instead of outliving the session it describes. Restart/switch stops
+    // keep it: the next attempt reuses the overlay. keepChecklist only
+    // guards the internal failure stop, which never reaches this path.
+    if (clearPostStopAction
+        || (!checklistVisible && !hasRestartOrSwitchPending && !keepChecklist)) {
         clearChecklist();
     }
     clearServerLocation();
