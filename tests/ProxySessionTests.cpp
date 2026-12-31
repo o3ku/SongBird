@@ -2241,7 +2241,9 @@ void ProxySessionTests::plainStopClearsAVisibleChecklistOverlay()
 
     harness.session->stop(false);
 
-    QCOMPARE(clearedSpy.count(), 1);
+    // The checklist has a minimum visible time, so the clear can land on a
+    // timer rather than synchronously; wait for it instead of racing it.
+    QTRY_COMPARE_WITH_TIMEOUT(clearedSpy.count(), 1, 3000);
 }
 
 // An immediate stop performs exactly one registry operation, and a failed restore is not
