@@ -863,6 +863,10 @@ target_link_libraries(songbird_app_objs
 if(MSVC)
     target_compile_options(songbird_app_objs PRIVATE /Z7)
 endif()
+
+# Static Qt (the CI bundle) turns Q_IMPORT_PLUGIN into per-target import objects; without
+# this the object library emits the bearer plugins the executable and the tests exclude.
+songbird_exclude_qt_bearer_plugins(songbird_app_objs)
 target_sources(songbird PRIVATE $<TARGET_OBJECTS:songbird_app_objs>)
 target_compile_definitions(songbird
     PRIVATE
