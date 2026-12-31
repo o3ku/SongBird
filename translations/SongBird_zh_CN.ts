@@ -370,6 +370,10 @@
 <context>
     <name>AppBootstrap</name>
     <message>
+        <source>TUN mode requires administrator privileges on Windows. Run SongBird as administrator before starting the core.</source>
+        <translation>TUN 模式在 Windows 上需要管理员权限。请先以管理员身份运行 SongBird 再启动核心。</translation>
+    </message>
+    <message>
         <source>TUN traffic is down</source>
         <translation>TUN 流量已中断</translation>
     </message>

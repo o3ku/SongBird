@@ -29,6 +29,8 @@
 #include "appcore/OutboundLocationProbeService.h"
 #include "appcore/ProxyRuntimeInterfaces.h"
 #include "appcore/ProxySession.h"
+#include "appcore/TunSettingsApplyDecision.h"
+#include "app/TunAdminMessages.h"
 #include "common/AppPaths.h"
 #include "domain/models/RuntimeState.h"
 #include "app/ServerCollectionCoordinator.h"
@@ -1625,6 +1627,36 @@ void AppBootstrap::cleanupTerminalProxyLeftover()
 
 void AppBootstrap::enableSystemProxy(bool showStartupOverlay)
 {
+    // TUN already on in the saved config but this process is not elevated
+    // (the usual case: TUN was left on, SongBird relaunched normally).
+    // Starting would only fail in the session with "Administrator
+    // permission is required for TUN", so offer the same administrator
+    // restart the TUN toggle and the settings save already offer, and
+    // persist the proxy-on intent so the elevated instance resumes it.
+    if (isTunRuntimeBlocked(config_, isWindowsPlatform(), isProcessElevated())) {
+        if (askRestartAsAdministratorForTun()) {
+            persistUiState();
+            config_.ui().mainProxyEnabled = true;
+            config_.sysProxyType = toLegacySystemProxyModeValue(SystemProxyMode::ForcedChange);
+            if (objects_->serverService != nullptr) {
+                const OperationResult saveResult = objects_->serverService->save(config_);
+                if (!saveResult.success) {
+                    appendResult(saveResult);
+                }
+            }
+            if (!restartApplication(true)) {
+                appendResult(OperationResult::fail(tunAdminRestartFailureMessage()));
+                syncStatusIndicators();
+            }
+        } else {
+            appendResult(OperationResult::fail(QCoreApplication::translate(
+                "AppBootstrap",
+                "TUN mode requires administrator privileges on Windows. Run SongBird as administrator before starting the core.")));
+            syncStatusIndicators();
+        }
+        return;
+    }
+
     if (objects_->systemProxyCoordinator != nullptr) {
         objects_->systemProxyCoordinator->enable(showStartupOverlay);
     }

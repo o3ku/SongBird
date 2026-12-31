@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix: starting the proxy with TUN already enabled in the saved config but without administrator privileges now offers the administrator restart (and resumes the proxy after it), instead of only failing with "Administrator permission is required for TUN".
 - Change: Back Up Now joins Restore Backup in the Settings action bar, visible from every tab; the duplicate pair inside the General page's backup section is removed, and the backup outcome now shows in the action bar's status label instead of under the section.
 - Change: short-content fields in Settings and the server dialogs (ports, counts, MTU, language/theme/stack and similar combos) are capped at the width their content needs instead of stretching across the form row; editable and long-option combos keep the full row.
 - Change: the subscription tab bar is tighter and evenly spaced. Tab side padding drops from 16px to 10px, and the gap between the Group servers toggle and the first tab now matches the bar's 4px edge margin instead of 8px.
