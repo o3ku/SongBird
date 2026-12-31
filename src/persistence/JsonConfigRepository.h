@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include "platform/ISecretStore.h"
 
 #include <QByteArray>
 #include <QJsonObject>
@@ -9,7 +10,6 @@
 
 #include "common/JsonFile.h"
 #include "persistence/IConfigRepository.h"
-#include "platform/ISecretStore.h"
 
 // Three files: the primary config, the user state beside it
 // (`<base>.state.json`: ui preferences, favorite, locationOverride -- data
@@ -31,10 +31,14 @@
 // Saves are serialized (in-process mutex plus a lock file) and three-way
 // merged against the document this instance loaded, so the UI thread and
 // background subscription workers holding independent snapshots do not
-// revert each other's changes. Credentials in the primary file are
-// protected through the platform secret store on the way out and decoded
-// on the way in; the merge and the unchanged-save skip both work on the
-// decoded plaintext form, never on the stored bytes.
+// revert each other's changes.
+//
+// Credentials (node passwords/UUIDs, WireGuard keys, the inbound password)
+// are stored in plain text: the config travels with a synced portable
+// folder (OneDrive) across machines, and the machine-bound protection a
+// former build applied (DPAPI, Keychain) made every credential unreadable
+// on the next machine. A value that build protected is still decoded once
+// on load, so the file this build writes carries plaintext.
 class JsonConfigRepository final : public IConfigRepository {
 public:
     // `runtimeStateDirectory` empty resolves to AppPaths::runtimeDirectory()
@@ -42,11 +46,6 @@ public:
     // temporary directory so they never touch the real local data. The user
     // state file always sits beside the primary config.
     explicit JsonConfigRepository(QString configPath, QString runtimeStateDirectory = {});
-    // Test seam: a caller that owns a store (a fake in tests, a platform
-    // store in production) passes it in; the constructor above builds the
-    // platform store itself.
-    JsonConfigRepository(QString configPath, std::unique_ptr<const ISecretStore> secretStore,
-                         QString runtimeStateDirectory = {});
 
     Config load() override;
     bool save(const Config& config) override;
@@ -62,12 +61,6 @@ public:
     // way lastLoadError() is read.
     QString lastLoadWarning() const override;
     QString lastSaveError() const override;
-    // The last secret-store outcome, if it needs the user's attention: no
-    // store on this platform, a protect/decrypt failure, or a failed
-    // migration. Empty when credentials are protected or there are none.
-    // Set by load() and save(); read it right after the call that produced
-    // it, the way lastLoadError()/lastSaveError() are read.
-    QString lastSecretStoreWarning() const;
 
 private:
     QString stateConfigPath() const;
@@ -122,14 +115,12 @@ private:
 
     QString configPath_;
     QString runtimeStateDirectory_;
+    // Decode-only: unprotects the credentials a former build stored protected (see the
+    // class comment). Nothing is protected on the way out any more.
     std::unique_ptr<const ISecretStore> secretStore_;
     QString lastLoadError_;
     QString lastLoadWarning_;
     QString lastSaveError_;
-    QString lastSecretStoreWarning_;
-    // Set by loadPrimaryConfig when legacy plaintext credentials were found
-    // while a store is available: load() re-saves them protected.
-    bool secretMigrationPending_ = false;
     // Set by loadPrimaryConfig when the file's schemaVersion is newer than this build
     // understands: the config loads, but save() refuses to overwrite it.
     bool schemaTooNew_ = false;

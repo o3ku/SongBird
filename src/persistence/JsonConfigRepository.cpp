@@ -21,11 +21,9 @@
 #include "common/JsonFile.h"
 #include "common/JsonThreeWayMerge.h"
 #include "common/LocalInboundPorts.h"
-#include "persistence/CachingSecretStore.h"
 #include "persistence/JsonConfigRootSerialization.h"
 #include "persistence/JsonConfigSerialization.h"
 #include "persistence/JsonConfigStateSerialization.h"
-#include "persistence/SecretFieldCodec.h"
 #include "platform/SecretStoreFactory.h"
 // The backup fallback uses ConfigBackupService, included here in the .cpp only: the
 // service's header does not include this header, so the include graph stays acyclic
@@ -116,22 +114,58 @@ QMutex& configSaveMutex()
     return mutex;
 }
 
+
+// Credentials a former build protected through the platform store are still decoded on load,
+// so the file this build writes carries plaintext (see the class comment). A value that cannot
+// be decoded -- it was protected for another machine or user -- is left as the stored form:
+// writing an empty field over it is what destroyed the credential for good.
+bool decodeLegacySecrets(QJsonObject& root, const ISecretStore* store)
+{
+    bool decodedAny = false;
+    const auto decode = [store, &decodedAny](QJsonObject& object, const QString& key) {
+        const QString stored = object.value(key).toString();
+        if (!SecretStoreFormat::isProtectedValue(stored) || store == nullptr || !store->available()) {
+            return;
+        }
+        const QString plaintext = store->unprotect(stored);
+        if (!plaintext.isEmpty()) {
+            object.insert(key, plaintext);
+            decodedAny = true;
+        }
+    };
+
+    QJsonArray servers = root.value(QStringLiteral("servers")).toArray();
+    for (int index = 0; index < servers.size(); ++index) {
+        QJsonObject server = servers.at(index).toObject();
+        for (const QString& key : {QStringLiteral("id"), QStringLiteral("obfsPassword"), QStringLiteral("privateKey")}) {
+            if (server.contains(key)) {
+                decode(server, key);
+            }
+        }
+        servers[index] = server;
+    }
+    if (!servers.isEmpty()) {
+        root.insert(QStringLiteral("servers"), servers);
+    }
+
+    QJsonArray inbounds = root.value(QStringLiteral("inbound")).toArray();
+    if (!inbounds.isEmpty()) {
+        QJsonObject inbound = inbounds.at(0).toObject();
+        if (inbound.contains(QStringLiteral("pass"))) {
+            decode(inbound, QStringLiteral("pass"));
+            inbounds[0] = inbound;
+            root.insert(QStringLiteral("inbound"), inbounds);
+        }
+    }
+    return decodedAny;
+}
+
 } // namespace
 
 JsonConfigRepository::JsonConfigRepository(QString configPath, QString runtimeStateDirectory)
-    : JsonConfigRepository(std::move(configPath), createSecretStore(),
-                           std::move(runtimeStateDirectory))
-{
-}
-
-JsonConfigRepository::JsonConfigRepository(QString configPath,
-                                           std::unique_ptr<const ISecretStore> secretStore,
-                                           QString runtimeStateDirectory)
     : configPath_(std::move(configPath))
     , runtimeStateDirectory_(std::move(runtimeStateDirectory))
-    // Wrapped so a credential is protected/decrypted by the platform store once per process
-    // rather than on every save (see CachingSecretStore).
-    , secretStore_(std::make_unique<CachingSecretStore>(std::move(secretStore)))
+    , secretStore_(createSecretStore())
 {
 }
 
@@ -139,8 +173,6 @@ Config JsonConfigRepository::load()
 {
     lastLoadError_.clear();
     lastLoadWarning_.clear();
-    lastSecretStoreWarning_.clear();
-    secretMigrationPending_ = false;
     schemaTooNew_ = false;
     loadedSchemaVersion_ = -1;
     preservedCorruptPrimaryPath_.clear();
@@ -197,21 +229,6 @@ Config JsonConfigRepository::load()
     hasBaseStateDocument_ = true;
     hasBaseRuntimeStateDocument_ = true;
 
-    // Migration: legacy plaintext credentials found while a store is available
-    // are re-saved protected. A failed re-save is not a failed load -- the
-    // config in memory is complete -- but it is recorded, because the file
-    // still holds plaintext. On a successful re-save, save() has already
-    // recorded the encode outcome in lastSecretStoreWarning_, so nothing is
-    // cleared here. A file from a newer build is never re-saved at all: save()
-    // refuses it, and the refusal must not surface as a failed migration.
-    if (secretMigrationPending_ && !schemaTooNew_) {
-        secretMigrationPending_ = false;
-        if (!save(config)) {
-            lastSecretStoreWarning_ = QCoreApplication::translate(
-                "JsonConfigRepository",
-                "Stored proxy credentials could not be re-saved encrypted; they remain in plain text in the configuration file.");
-        }
-    }
 
     return config;
 }
@@ -378,10 +395,6 @@ QString JsonConfigRepository::lastSaveError() const
     return lastSaveError_;
 }
 
-QString JsonConfigRepository::lastSecretStoreWarning() const
-{
-    return lastSecretStoreWarning_;
-}
 
 QString JsonConfigRepository::stateConfigPath() const
 {
@@ -483,34 +496,16 @@ Config JsonConfigRepository::loadPrimaryConfig()
             : lastLoadWarning_ + QLatin1Char(' ') + schemaWarning;
     }
 
-    forgetPrimary();
-    const SecretFieldCodec::LoadReport secretReport =
-        SecretFieldCodec::decodeSecrets(root, secretStore_.get());
-    if (secretReport.secretDecryptFailed) {
-        lastSecretStoreWarning_ = QCoreApplication::translate(
-            "JsonConfigRepository",
-            "Some stored proxy credentials could not be decrypted and were ignored. Re-enter the credentials for the affected servers or re-import them.");
-    } else if (secretReport.storeUnavailable) {
-        lastSecretStoreWarning_ = QCoreApplication::translate(
-            "JsonConfigRepository",
-            "No secret store is available on this platform, so proxy credentials are stored in plain text in the configuration file.");
-    }
-    // A decrypt failure forbids the migration: re-saving would write the
-    // undecryptable value away as an empty field.
-    secretMigrationPending_ = secretReport.legacyPlaintextSecretsFound && !secretReport.secretDecryptFailed;
-
-    // The merge base is the decoded form: save() merges in plaintext space
-    // and protects only the merged result, so a concurrent writer's
-    // protected credentials are never compared against plaintext.
+    // A file that still held protected credentials is not what this build writes: it is
+    // rewritten as plaintext by the next save, which the unchanged-save skip must not block.
+    const bool decodedLegacy = decodeLegacySecrets(root, secretStore_.get());
+    // The merge base is the decoded form, so a concurrent writer's document is compared
+    // in the same space.
     basePrimaryDocument_ = root;
-
-    // A cleanly decoded, fully protected file is a known baseline for the save skip. Legacy
-    // plaintext (it must be migrated) and decrypt failures (the in-memory form is not what the
-    // file holds) are not.
-    if (!secretReport.legacyPlaintextSecretsFound && !secretReport.secretDecryptFailed) {
-        rememberPrimary(root);
-    } else {
+    if (decodedLegacy) {
         forgetPrimary();
+    } else {
+        rememberPrimary(root);
     }
 
     return JsonConfigSerialization::parseConfig(root);
@@ -645,15 +640,10 @@ JsonFile::WriteResult JsonConfigRepository::savePrimaryConfig(const Config& conf
     QJsonObject root;
     JsonConfigSerialization::applyConfig(root, config);
 
-    // The logical form, before credentials are protected: the stored bytes
-    // change on every save when the store re-protects with fresh randomness,
-    // so only the plaintext form is a stable comparison for the skip below
-    // and for the three-way merge.
     const QJsonObject plaintextRoot = root;
 
     // Nothing changed since this repository last loaded or wrote the file, and nobody else has
-    // written it since: done, before a single credential is protected or a byte is read. The
-    // secret-store warning from that load/save still describes the file, so it is kept.
+    // written it since: done, before a byte is read.
     if (!lastPrimaryPlaintext_.isEmpty() && plaintextRoot == lastPrimaryPlaintext_
         && stampOf(configPath_) == lastPrimaryStamp_) {
         // The caller's document is still the merge base for the next save.
@@ -667,68 +657,32 @@ JsonFile::WriteResult JsonConfigRepository::savePrimaryConfig(const Config& conf
         return {false, JsonFile::WriteFailureStage::Open};
     }
 
-    // Merge in plaintext space. The disk copy is decoded first: comparing
-    // its protected credentials against the plaintext base and caller
-    // document would read every credential as changed by both sides. A
-    // disk copy whose credentials cannot be decoded is not merged at all
-    // -- its decoded form has holes where the credentials were, and
-    // merging against it could pick a hole over a real value; the
-    // caller's document is written as before, and the decrypt failure has
-    // already been reported at load.
+    // Merge in plaintext space: the disk copy is decoded first, so a credential another
+    // writer left as a protected value (a still-running older build) compares equal to the
+    // same credential in plaintext here instead of reading as changed by both sides.
     QJsonObject merged = plaintextRoot;
     QJsonObject onDisk;
     bool diskIsCurrent = false;
     if (readDocumentOnDisk(configPath_, &onDisk)) {
-        const SecretFieldCodec::LoadReport diskReport =
-            SecretFieldCodec::decodeSecrets(onDisk, secretStore_.get());
-        if (!diskReport.secretDecryptFailed) {
-            if (hasBasePrimaryDocument_ && onDisk != basePrimaryDocument_) {
-                merged = JsonThreeWayMerge::mergeDocument(
-                    basePrimaryDocument_, plaintextRoot, onDisk);
-            }
-            // The stored bytes are not comparable (a store that re-protects
-            // with fresh randomness produces different bytes on every save),
-            // so equality is decided on the decoded form: if the merged
-            // document is what the disk already holds, there is nothing to
-            // write. Legacy plaintext on disk is never skipped -- it still
-            // needs its migration to protected form.
-            diskIsCurrent = merged == onDisk && !diskReport.legacyPlaintextSecretsFound;
+        const bool diskHeldProtected = decodeLegacySecrets(onDisk, secretStore_.get());
+        if (hasBasePrimaryDocument_ && onDisk != basePrimaryDocument_) {
+            merged = JsonThreeWayMerge::mergeDocument(
+                basePrimaryDocument_, plaintextRoot, onDisk);
         }
-    }
-
-    // Credentials are protected on the way out. A value that cannot be
-    // protected stays plaintext and is reported -- dropping it would lose the
-    // credential, and failing the save would lose the whole config.
-    QJsonObject storedRoot = merged;
-    const SecretFieldCodec::SaveReport secretReport =
-        SecretFieldCodec::encodeSecrets(storedRoot, secretStore_.get());
-    if (secretReport.secretProtectFailed) {
-        lastSecretStoreWarning_ = QCoreApplication::translate(
-            "JsonConfigRepository",
-            "Some proxy credentials could not be encrypted and are stored in plain text in the configuration file.");
-    } else if (secretReport.storeUnavailable) {
-        lastSecretStoreWarning_ = QCoreApplication::translate(
-            "JsonConfigRepository",
-            "No secret store is available on this platform, so proxy credentials are stored in plain text in the configuration file.");
-    } else {
-        lastSecretStoreWarning_.clear();
+        // Equality is decided on the decoded form: if the merged document is what the disk
+        // already holds, there is nothing to write. A disk copy that still held protected
+        // credentials is not current even then -- its bytes are not this build's form.
+        diskIsCurrent = !diskHeldProtected && merged == onDisk;
     }
 
     if (diskIsCurrent) {
         basePrimaryDocument_ = plaintextRoot;
         hasBasePrimaryDocument_ = true;
-        // A value that stayed plaintext (no store, or protect failed) is
-        // retried by the next save, which the skip above would otherwise
-        // prevent.
-        if (!secretReport.secretProtectFailed && !secretReport.storeUnavailable) {
-            rememberPrimary(plaintextRoot);
-        } else {
-            forgetPrimary();
-        }
+        rememberPrimary(plaintextRoot);
         return {true, JsonFile::WriteFailureStage::None};
     }
 
-    const QJsonDocument document(storedRoot);
+    const QJsonDocument document(merged);
     const JsonFile::WriteResult result = JsonFile::writeFileAtomically(
         configPath_,
         document.toJson(QJsonDocument::Compact),
@@ -741,8 +695,6 @@ JsonFile::WriteResult JsonConfigRepository::savePrimaryConfig(const Config& conf
         // a base equal to the disk copy, they read as a deliberate revert.
         basePrimaryDocument_ = plaintextRoot;
         hasBasePrimaryDocument_ = true;
-    }
-    if (result.ok && !secretReport.secretProtectFailed && !secretReport.storeUnavailable) {
         rememberPrimary(plaintextRoot);
     } else {
         forgetPrimary();

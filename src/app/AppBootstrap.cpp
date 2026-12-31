@@ -811,15 +811,6 @@ bool AppBootstrap::reloadConfig()
 
     config_ = loadedConfig;
     applyLogToFilePreference();
-    // A secret-store problem is a warning, not a load failure: the config in
-    // memory is complete, but the file may still hold plaintext credentials
-    // (no store on this platform, a failed protect/decrypt, or a failed
-    // migration), and that must reach the log panel instead of staying in a
-    // flag only a test reads.
-    const QString secretStoreWarning = objects_->repository->lastSecretStoreWarning().trimmed();
-    if (!secretStoreWarning.isEmpty()) {
-        appendResult(OperationResult::ok(secretStoreWarning), LogSeverity::Warning);
-    }
     // Same channel for a load that succeeded with a caveat: the primary file was corrupt
     // and a backup was restored, or the file came from a newer build and will not be
     // overwritten. Either way the user should see it in the log, not only in a flag.

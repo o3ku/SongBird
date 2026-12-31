@@ -202,10 +202,8 @@ set(SONGBIRD_SHARED_SOURCES
     runtime/QtCoreProcessHost.h
     runtime/QtCoreProcessHost.cpp
     persistence/IConfigRepository.h
-    persistence/CachingSecretStore.h
     persistence/JsonConfigRepository.h
     persistence/JsonConfigRepository.cpp
-    persistence/SecretFieldCodec.h
     persistence/JsonConfigCollectionSerialization.h
     persistence/JsonConfigCollectionSerialization.cpp
     persistence/JsonConfigServerSerialization.h

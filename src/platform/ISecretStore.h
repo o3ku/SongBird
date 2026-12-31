@@ -2,23 +2,17 @@
 
 #include <QString>
 
-// Protects short credential strings at rest.
+// Decodes credentials a former build protected at rest.
 //
-// The configuration file holds proxy credentials (node UUIDs and passwords,
-// WireGuard private keys, the local inbound password). Writing them verbatim
-// makes a config backup a credential backup too, so the persistence layer
-// stores them through this interface instead: protect() turns a plaintext
-// credential into an opaque stored form, unprotect() reverses it. The stored
-// form is only meaningful on the machine and user account that created it --
-// moving the file to another machine does not move the credentials with it,
-// which is the point.
+// Builds up to 2.13 stored proxy credentials (node UUIDs and passwords, WireGuard
+// private keys, the local inbound password) through this interface: protect() turned a
+// plaintext credential into a form only the machine and user account that created it can
+// read. The config travels with a synced portable folder across machines, so that made
+// every credential unreadable on the next machine; credentials are stored in plain text
+// now and nothing calls protect(). The store stays for one job: unprotect() decodes the
+// protected values a file from such a build still holds, once, on load.
 //
-// The interface is deliberately narrow: the repository never asks how a value
-// is protected, only whether a store exists and whether a round trip works.
-// A platform without a store reports available() == false, and the caller
-// keeps the plaintext value while recording that it did so (see
-// JsonConfigRepository::lastSecretStoreWarning()); a store must never fail
-// silently into plaintext.
+// A platform without a store reports available() == false and the value is left as stored.
 class ISecretStore {
 public:
     virtual ~ISecretStore() = default;

@@ -1,4 +1,5 @@
 ﻿#include <QtTest>
+#include "platform/SecretStoreFactory.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -18,7 +19,7 @@
 #include "common/CorePidFile.h"
 #include "common/GeneratedRuntimeConfigCleanup.h"
 #include "persistence/JsonConfigRepository.h"
-#include "platform/null/NullSecretStore.h"
+#include "persistence/JsonConfigRootSerialization.h"
 #include "domain/models/RoutingProfiles.h"
 #include "services/SubscriptionService.h"
 #include "services/SubscriptionUpdateService.h"
@@ -363,6 +364,9 @@ private slots:
     void saveSkipsRewritingFilesWhoseContentDidNotChange();
     void saveRemovesEmptyStateFile();
     void saveReplacesExistingRootInsteadOfMerging();
+    void saveKeepsCredentialItCannotDecode();
+    void saveWritesCredentialsInPlainText();
+    void saveRewritesDecodedCredentialAsPlainText();
     void textImportFailureNamesTheProtocolsItCouldNotUse();
     void subscriptionFetchFailureNamesTheProtocolsItCouldNotUse();
     void locationStateRoundTripsThroughTheStateFile();
@@ -1704,6 +1708,114 @@ void JsonConfigRepositoryTests::saveReplacesExistingRootInsteadOfMerging()
     QCOMPARE(savedState.value(QStringLiteral("ui")).toObject().value(QStringLiteral("mainProxyEnabled")).toBool(), true);
 }
 
+// A credential a former build protected for another machine or user cannot be decoded here.
+// Load hands it on as the stored form, and save must write that back: writing the empty
+// in-memory value over it is what destroyed the credential for good.
+void JsonConfigRepositoryTests::saveKeepsCredentialItCannotDecode()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString configPath = makeConfigPath(tempDir);
+    // Not a payload any platform store can decode, so the case behaves the same everywhere.
+    const QString foreignSecret = QStringLiteral("enc:v1:AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAA");
+
+    QJsonObject server = QJsonObject{
+        {QStringLiteral("indexId"), QStringLiteral("server-1")},
+        {QStringLiteral("remarks"), QStringLiteral("foreign")},
+        {QStringLiteral("address"), QStringLiteral("1.2.3.4")},
+        {QStringLiteral("port"), 443},
+        {QStringLiteral("configType"), static_cast<int>(ConfigType::Trojan)},
+        {QStringLiteral("id"), foreignSecret},
+        {QStringLiteral("security"), QStringLiteral("tls")},
+        {QStringLiteral("network"), QStringLiteral("tcp")},
+        {QStringLiteral("headerType"), QStringLiteral("none")},
+    };
+    QJsonObject root;
+    root.insert(QStringLiteral("schemaVersion"), JsonConfigRootSerialization::kSongBirdJsonConfigSchemaVersion);
+    root.insert(QStringLiteral("indexId"), QStringLiteral("server-1"));
+    root.insert(QStringLiteral("servers"), QJsonArray{server});
+    QVERIFY(writeJsonFile(configPath, root));
+
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
+    Config config = repository.load();
+    QCOMPARE(config.collection().servers.size(), 1);
+    QCOMPARE(config.collection().servers.first().id, foreignSecret);
+
+    config.ui().languageCode = QStringLiteral("en-US");
+    QVERIFY(repository.save(config));
+
+    const QJsonObject savedRoot = readJsonFile(configPath);
+    const QJsonArray savedServers = savedRoot.value(QStringLiteral("servers")).toArray();
+    QCOMPARE(savedServers.size(), 1);
+    QCOMPARE(savedServers.first().toObject().value(QStringLiteral("id")).toString(), foreignSecret);
+}
+
+// Credentials are stored in plain text: the config travels with a synced folder across
+// machines, and a machine-bound protection made every credential unreadable on the next one.
+void JsonConfigRepositoryTests::saveWritesCredentialsInPlainText()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString configPath = makeConfigPath(tempDir);
+
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
+    Config config;
+    config.collection().servers.append(makeServer());
+    QVERIFY(repository.save(config));
+
+    const QJsonObject savedRoot = readJsonFile(configPath);
+    const QJsonArray savedServers = savedRoot.value(QStringLiteral("servers")).toArray();
+    QCOMPARE(savedServers.size(), 1);
+    QCOMPARE(savedServers.first().toObject().value(QStringLiteral("id")).toString(), makeServer().id);
+}
+
+// A file a former build protected is rewritten as plaintext on the first save, even when
+// nothing else changed: otherwise the unchanged-save skip keeps the protected form on disk
+// for as long as the user changes nothing.
+void JsonConfigRepositoryTests::saveRewritesDecodedCredentialAsPlainText()
+{
+    const std::unique_ptr<ISecretStore> store = createSecretStore();
+    if (!store->available()) {
+        QSKIP("No platform secret store on this platform");
+    }
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString configPath = makeConfigPath(tempDir);
+    const QString plainSecret = QStringLiteral("22222222-2222-2222-2222-222222222222");
+    const QString protectedSecret = store->protect(plainSecret);
+    QVERIFY(protectedSecret.startsWith(QStringLiteral("enc:v1:")));
+
+    QJsonObject server = QJsonObject{
+        {QStringLiteral("indexId"), QStringLiteral("server-1")},
+        {QStringLiteral("remarks"), QStringLiteral("legacy")},
+        {QStringLiteral("address"), QStringLiteral("1.2.3.4")},
+        {QStringLiteral("port"), 443},
+        {QStringLiteral("configType"), static_cast<int>(ConfigType::Trojan)},
+        {QStringLiteral("id"), protectedSecret},
+        {QStringLiteral("security"), QStringLiteral("tls")},
+        {QStringLiteral("network"), QStringLiteral("tcp")},
+        {QStringLiteral("headerType"), QStringLiteral("none")},
+    };
+    QJsonObject root;
+    root.insert(QStringLiteral("schemaVersion"), JsonConfigRootSerialization::kSongBirdJsonConfigSchemaVersion);
+    root.insert(QStringLiteral("indexId"), QStringLiteral("server-1"));
+    root.insert(QStringLiteral("servers"), QJsonArray{server});
+    QVERIFY(writeJsonFile(configPath, root));
+
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
+    const Config config = repository.load();
+    QCOMPARE(config.collection().servers.first().id, plainSecret);
+
+    // Unchanged config: the skip would normally apply, but the file is not in this build's form.
+    QVERIFY(repository.save(config));
+
+    const QJsonArray savedServers = readJsonFile(configPath).value(QStringLiteral("servers")).toArray();
+    QCOMPARE(savedServers.first().toObject().value(QStringLiteral("id")).toString(), plainSecret);
+}
+
 void JsonConfigRepositoryTests::saveReportsPrimaryConfigWriteFailure()
 {
     QTemporaryDir tempDir;
@@ -2004,18 +2116,9 @@ void JsonConfigRepositoryTests::legacySplitKeepsLegacyCopyWhenRuntimeWriteFails(
     legacyRoot.insert(QStringLiteral("systemProxySnapshot"), legacySnapshot);
     QVERIFY(writeJsonFile(makeStatePath(tempDir), legacyRoot));
 
-    // NullSecretStore on purpose: the canonical root carries plaintext
-    // credentials, and with a real platform store (Windows DPAPI, macOS
-    // Keychain) load() would immediately re-save to migrate them -- a save
-    // that also performs the state split, writing the runtime file and
-    // rewriting the beside-config document before this case can block
-    // anything. That made the mkpath below fail on Windows/macOS CI (the
-    // runtime path already existed as a file) while Linux, whose factory
-    // already returns the null store, passed. With no store there is no
-    // migration save, so the explicit save below is the first split
-    // attempt on every platform.
-    JsonConfigRepository repository(configPath, std::make_unique<NullSecretStore>(),
-                                    makeRuntimeStateDirectory(tempDir));
+    // load() performs no save any more (no credential migration), so the
+    // explicit save below is the first split attempt on every platform.
+    JsonConfigRepository repository(configPath, makeRuntimeStateDirectory(tempDir));
     const Config config = repository.load();
     QCOMPARE(config.collection().servers[0].testResult, QStringLiteral("999 ms"));
     QVERIFY(config.systemProxySnapshot().valid);
