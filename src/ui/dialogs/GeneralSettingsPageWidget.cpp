@@ -358,6 +358,10 @@ void GeneralSettingsPageWidget::setupUi()
         speedPingTestUrlEdit_,
         languageCombo_,
         themeCombo_});
+    AppTheme::capSpinBoxWidth(autoBackupCountSpin_);
+    AppTheme::capSpinBoxWidth(localPortSpin_);
+    AppTheme::capComboBoxWidth(languageCombo_);
+    AppTheme::capComboBoxWidth(themeCombo_);
 
     const auto addSpanning = [generalLayout](QWidget* widget) {
         generalLayout->setWidget(generalLayout->rowCount(), QFormLayout::SpanningRole, widget);

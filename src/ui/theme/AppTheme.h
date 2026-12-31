@@ -5,7 +5,9 @@
 #include <QString>
 
 class QApplication;
+class QComboBox;
 class QLineEdit;
+class QSpinBox;
 class QStringView;
 class QTableView;
 class QWidget;
@@ -67,5 +69,12 @@ int textControlMinimumWidth(
     int minimumCharacters,
     int chromeWidth);
 void configureContentSizedLineEdit(QLineEdit* edit, int minimumCharacters);
+// Caps a short-content field at the width its content needs, so a form row
+// does not stretch a five-digit port or a two-word combo across the dialog.
+// Measured from the compact font, so the cap follows the system text size.
+// Call after the range/items are set; editable combos and long-option combos
+// keep the full row and are not capped.
+void capSpinBoxWidth(QSpinBox* spin);
+void capComboBoxWidth(QComboBox* combo);
 
 } // namespace AppTheme

@@ -1471,6 +1471,13 @@ void SettingsDialogTests::settingsDialogUsesCompactUiFontBaseline()
     QVERIFY(settingsTabBar->font().pointSizeF() <= baseline);
     QVERIFY(subTable->font().pointSizeF() <= baseline);
     QVERIFY(languageCombo->font().pointSizeF() <= baseline);
+
+    // Short-content fields are capped at their content width instead of
+    // stretching across the form row.
+    auto* localPortSpin = dialog.findChild<QSpinBox*>(QStringLiteral("settingsLocalPortSpin"));
+    QVERIFY(localPortSpin != nullptr);
+    QVERIFY(localPortSpin->maximumWidth() < 200);
+    QVERIFY(languageCombo->maximumWidth() < 300);
 }
 
 void SettingsDialogTests::fakeIpToggleControlsGlobalFakeIpCheckbox()

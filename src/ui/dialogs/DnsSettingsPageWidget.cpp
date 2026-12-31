@@ -292,6 +292,8 @@ void DnsSettingsPageWidget::setupUi()
         addCommonHostsCheck_,
         fakeIpCheck_,
         dnsHostsEdit_});
+    AppTheme::capComboBoxWidth(domainStrategyForFreedomCombo_);
+    AppTheme::capComboBoxWidth(domainStrategyForProxyCombo_);
 
     const auto addSpanning = [dnsLayout](QWidget* widget) {
         dnsLayout->setWidget(dnsLayout->rowCount(), QFormLayout::SpanningRole, widget);

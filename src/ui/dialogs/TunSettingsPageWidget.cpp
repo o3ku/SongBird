@@ -278,6 +278,10 @@ void TunSettingsPageWidget::setupUi()
         tunRouteExcludeEdit_,
         tunRouteExcludeHintLabel_,
         tunRouteExcludeWarningLabel_});
+    AppTheme::capSpinBoxWidth(tunMtuSpin_);
+    AppTheme::capComboBoxWidth(tunStackCombo_);
+    AppTheme::capComboBoxWidth(tunIcmpRoutingCombo_);
+    AppTheme::capComboBoxWidth(tunUdpRoutingCombo_);
 
     const auto addSpanning = [tunLayout](QWidget* widget) {
         tunLayout->setWidget(tunLayout->rowCount(), QFormLayout::SpanningRole, widget);

@@ -1,6 +1,7 @@
 #include "ui/theme/AppTheme.h"
 
 #include <QApplication>
+#include <QComboBox>
 #include <QFile>
 #include <QFont>
 #include <QFontMetrics>
@@ -13,6 +14,7 @@
 #include <QPixmap>
 #include <QRegularExpression>
 #include <QSizePolicy>
+#include <QSpinBox>
 #include <QStringView>
 #include <QStyle>
 #include <QSvgRenderer>
@@ -350,4 +352,49 @@ void AppTheme::configureContentSizedLineEdit(QLineEdit* edit, int minimumCharact
 
     edit->setMinimumWidth(textControlMinimumWidth(edit, edit->placeholderText(), minimumCharacters, 40));
     edit->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+}
+
+namespace {
+
+// The compact font the field will actually render in, whether or not
+// applyCompactFont has run on it yet.
+QFontMetrics compactMetrics(const QWidget* widget)
+{
+    QFont font = widget->font();
+    font.setPointSizeF(AppTheme::compactFontPointSizeF());
+    return QFontMetrics(font);
+}
+
+} // namespace
+
+void AppTheme::capSpinBoxWidth(QSpinBox* spin)
+{
+    if (spin == nullptr) {
+        return;
+    }
+    const QFontMetrics metrics = compactMetrics(spin);
+    const QString widest = spin->prefix() + QString::number(spin->maximum()) + spin->suffix();
+    // The special value text ("Auto (core default)") can be the widest
+    // thing the field ever shows, wider than the maximum's digits.
+    const int textWidth = qMax(
+        metrics.horizontalAdvance(widest),
+        metrics.horizontalAdvance(spin->specialValueText()));
+    // Chrome: frame, padding and the up/down buttons.
+    spin->setMaximumWidth(textWidth + 40);
+    spin->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+}
+
+void AppTheme::capComboBoxWidth(QComboBox* combo)
+{
+    if (combo == nullptr || combo->isEditable()) {
+        return;
+    }
+    const QFontMetrics metrics = compactMetrics(combo);
+    int widest = 0;
+    for (int index = 0; index < combo->count(); ++index) {
+        widest = qMax(widest, metrics.horizontalAdvance(combo->itemText(index)));
+    }
+    // Chrome: frame, padding and the drop-down arrow.
+    combo->setMaximumWidth(widest + 40);
+    combo->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
 }
