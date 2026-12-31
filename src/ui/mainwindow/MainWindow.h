@@ -281,22 +281,14 @@ private:
         const QString& defaultSuffix);
     void syncStatusBarController();
     void syncProxyToolbarController();
-    // Resident tab-bar-row controls (auto-switch toggle + subscription
-    // refresh) and keyboard focus policy, installed once the workspace
-    // exists. They live in the workspace's tab row layout but are owned
-    // here, where the preference and the update signals already are.
+    // Tab-bar elide mode and keyboard focus policy, installed once the
+    // workspace exists.
     void setupTabBarRowControls();
-    void syncAutoSwitchToggle();
     void setAutoSwitchInGroup(bool enabled);
-    void refreshCurrentSubscriptionFromTabBar();
     void showLogPanel();
     QString currentGroupLabel() const;
     void applyCompactMode(bool compact);
     void applyToolbarCompactMode(bool compact);
-    // Moves the resident auto-switch toggle between the desktop tab row and
-    // the compact header row, so it stays visible below the compact width
-    // instead of hiding with the tab row.
-    void syncCompactHeaderControls(bool compact);
     void applyServerTableCompactMode(bool compact);
 
     ServerTableModel* serverModel_ = nullptr;
@@ -349,8 +341,6 @@ private:
     QAction* tunToggleAction_ = nullptr;
     QAction* toggleQrPanelAction_ = nullptr;
     QComboBox* routingModeCombo_ = nullptr;
-    QToolButton* autoSwitchToggleButton_ = nullptr;
-    QToolButton* subscriptionRefreshButton_ = nullptr;
     QLineEdit* serverFilterEdit_ = nullptr;
     QWidget* mainContentWidget_ = nullptr;
     QVBoxLayout* mainContentLayout_ = nullptr;

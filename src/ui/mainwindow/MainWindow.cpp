@@ -654,7 +654,6 @@ void MainWindow::restoreUiState(const Config& config)
         // shows, and the saved location item only exists to be selected in that mode.
         persistedLocationSelectionId_ = config.ui().mainSelectedLocationId;
         autoSwitchInGroup_ = config.ui().autoSwitchInGroup;
-        syncAutoSwitchToggle();
         if (serverWorkspace_ != nullptr && serverWorkspace_->groupByLocationButton() != nullptr) {
             // Set without emitting: the toggle's handler rebuilds through the controller, and the
             // controller's rebuild below is the one that must win here (it runs on the model that
@@ -814,9 +813,6 @@ void MainWindow::updateActionState()
     // grey while the app is idle again.
     if (serverWorkspace_ != nullptr && serverWorkspace_->emptyState() != nullptr) {
         serverWorkspace_->emptyState()->refreshActionEnablement();
-    }
-    if (subscriptionRefreshButton_ != nullptr) {
-        subscriptionRefreshButton_->setEnabled(canStartTask);
     }
 
     syncProxyToolbarController();
@@ -1404,9 +1400,10 @@ void MainWindow::setupSubscriptionViewController()
         // the value (see autoSwitchInGroupChanged wiring).
         serverWorkspace_->setGroupByLocationContextMenu(
             [this]() { return autoSwitchInGroup_; },
-            // Through setAutoSwitchInGroup so the resident tab-row toggle
-            // stays in sync with the menu; the availability gate disables
-            // the menu item while a core auto-select group session runs.
+            // Through setAutoSwitchInGroup so the change is persisted and
+            // reflected in the status presentation; the availability gate
+            // disables the menu item while a core auto-select group session
+            // runs.
             [this](bool enabled) { setAutoSwitchInGroup(enabled); },
             [this]() { return activeLocationGroupId_.isEmpty(); });
     }
@@ -2236,84 +2233,16 @@ void MainWindow::setupTabBarRowControls()
         }
     }
 
-    // The resident auto-switch toggle and the tab-bar refresh sit in the
-    // workspace's tab row, right of the tabs and left of the filter. They
-    // are inserted from here because the preference, the update signals and
-    // the background-task gate all live in the window; the workspace layout
-    // itself is untouched.
-    QWidget* tabRow = subscriptionTabBar_->parentWidget();
-    auto* tabRowLayout = tabRow == nullptr ? nullptr : qobject_cast<QHBoxLayout*>(tabRow->layout());
-    if (tabRowLayout == nullptr) {
-        return;
-    }
-    const int insertIndex = tabRowLayout->indexOf(subscriptionTabBar_) + 1;
-
-    autoSwitchToggleButton_ = new QToolButton(tabRow);
-    autoSwitchToggleButton_->setObjectName(QStringLiteral("autoSwitchToggleButton"));
-    autoSwitchToggleButton_->setText(tr("Auto"));
-    autoSwitchToggleButton_->setCheckable(true);
-    autoSwitchToggleButton_->setAutoRaise(true);
-    autoSwitchToggleButton_->setFocusPolicy(Qt::StrongFocus);
-    autoSwitchToggleButton_->setToolTip(tr("Auto Switch in Group on Failure"));
-    autoSwitchToggleButton_->setAccessibleName(tr("Auto Switch in Group on Failure"));
-    AppTheme::applyCompactFont(autoSwitchToggleButton_);
-    connect(autoSwitchToggleButton_, &QToolButton::toggled, this, [this](bool checked) {
-        setAutoSwitchInGroup(checked);
-    });
-    tabRowLayout->insertWidget(insertIndex, autoSwitchToggleButton_, 0, Qt::AlignVCenter);
-
-    subscriptionRefreshButton_ = new QToolButton(tabRow);
-    subscriptionRefreshButton_->setObjectName(QStringLiteral("subscriptionRefreshButton"));
-    subscriptionRefreshButton_->setText(tr("Refresh"));
-    subscriptionRefreshButton_->setAutoRaise(true);
-    subscriptionRefreshButton_->setFocusPolicy(Qt::StrongFocus);
-    subscriptionRefreshButton_->setToolTip(tr("Update the current subscription"));
-    subscriptionRefreshButton_->setAccessibleName(tr("Update the current subscription"));
-    AppTheme::applyCompactFont(subscriptionRefreshButton_);
-    connect(subscriptionRefreshButton_, &QToolButton::clicked, this, [this]() {
-        refreshCurrentSubscriptionFromTabBar();
-    });
-    tabRowLayout->insertWidget(insertIndex + 1, subscriptionRefreshButton_, 0, Qt::AlignVCenter);
-
-    syncAutoSwitchToggle();
-}
-
-void MainWindow::syncAutoSwitchToggle()
-{
-    if (autoSwitchToggleButton_ == nullptr) {
-        return;
-    }
-    const QSignalBlocker blocker(autoSwitchToggleButton_);
-    autoSwitchToggleButton_->setChecked(autoSwitchInGroup_);
 }
 
 void MainWindow::setAutoSwitchInGroup(bool enabled)
 {
     if (autoSwitchInGroup_ == enabled) {
-        syncAutoSwitchToggle();
         return;
     }
     autoSwitchInGroup_ = enabled;
-    syncAutoSwitchToggle();
     emit autoSwitchInGroupChanged(enabled);
     updateStatusPresentation();
-}
-
-void MainWindow::refreshCurrentSubscriptionFromTabBar()
-{
-    if (!ensureCanStartBackgroundTask()) {
-        return;
-    }
-    // Location mode has no single subscription to refresh, and neither does
-    // the Ungrouped tab: both refresh everything, matching the empty-state
-    // panel's refresh button.
-    if (subscriptionViewController_ != nullptr
-        && !subscriptionViewController_->groupByLocation()
-        && !isUngroupedSubscriptionTabSelected()) {
-        triggerCurrentSubscriptionUpdate();
-        return;
-    }
-    emit updateSubscriptionsRequested();
 }
 
 void MainWindow::showLogPanel()
@@ -2363,7 +2292,6 @@ void MainWindow::applyCompactMode(bool compact)
     if (serverWorkspace_ != nullptr) {
         serverWorkspace_->setCompactMode(compactMode_);
     }
-    syncCompactHeaderControls(compactMode_);
     if (statusBarController_ != nullptr) {
         statusBarController_->setCompactMode(compactMode_);
     }
@@ -2403,30 +2331,6 @@ void MainWindow::applyToolbarCompactMode(bool compact)
     if (settingsButton_ != nullptr) {
         settingsButton_->setToolButtonStyle(
             compact ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
-    }
-}
-
-void MainWindow::syncCompactHeaderControls(bool compact)
-{
-    if (autoSwitchToggleButton_ == nullptr || serverWorkspace_ == nullptr) {
-        return;
-    }
-    if (compact) {
-        // The tab row hides with the desktop server panel, so the resident
-        // auto-switch toggle moves into the compact header row (next to
-        // the grouping toggle and the filter) instead of hiding with it.
-        if (QHBoxLayout* headerLayout = serverWorkspace_->compactHeaderLayout()) {
-            headerLayout->insertWidget(1, autoSwitchToggleButton_, 0, Qt::AlignVCenter);
-            autoSwitchToggleButton_->show();
-        }
-        return;
-    }
-    QWidget* tabRow = subscriptionTabBar_ == nullptr ? nullptr : subscriptionTabBar_->parentWidget();
-    auto* tabRowLayout = tabRow == nullptr ? nullptr : qobject_cast<QHBoxLayout*>(tabRow->layout());
-    if (tabRowLayout != nullptr) {
-        const int insertIndex = tabRowLayout->indexOf(subscriptionTabBar_) + 1;
-        tabRowLayout->insertWidget(insertIndex, autoSwitchToggleButton_, 0, Qt::AlignVCenter);
-        autoSwitchToggleButton_->show();
     }
 }
 

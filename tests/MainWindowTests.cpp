@@ -1116,18 +1116,18 @@ void MainWindowTests::compactMainWindowShowsMobileToolbarAccordionAndTaskStatusO
     QVERIFY(overflowTexts.contains(QStringLiteral("Share")));
     QVERIFY(overflowTexts.contains(QStringLiteral("Help")));
 
-    // Location/subscription switching and auto-switch keep visible
-    // entries in the compact header row instead of hiding with the tabs.
+    // Location/subscription switching keeps a visible entry in the compact
+    // header row instead of hiding with the tabs. The resident Auto/Refresh
+    // tab-row buttons are gone; auto-switch lives in the grouping toggle's
+    // menu and subscription refresh in the Subscriptions menu.
     auto* groupByLocationButton = window.findChild<QToolButton*>(QStringLiteral("groupByLocationButton"));
-    auto* autoSwitchToggleButton = window.findChild<QToolButton*>(QStringLiteral("autoSwitchToggleButton"));
     auto* compactHeaderRow = window.findChild<QWidget*>(QStringLiteral("compactHeaderRow"));
     QVERIFY(groupByLocationButton != nullptr);
-    QVERIFY(autoSwitchToggleButton != nullptr);
     QVERIFY(compactHeaderRow != nullptr);
     QVERIFY(groupByLocationButton->isVisible());
-    QVERIFY(autoSwitchToggleButton->isVisible());
     QCOMPARE(groupByLocationButton->parentWidget(), compactHeaderRow);
-    QCOMPARE(autoSwitchToggleButton->parentWidget(), compactHeaderRow);
+    QVERIFY(window.findChild<QToolButton*>(QStringLiteral("autoSwitchToggleButton")) == nullptr);
+    QVERIFY(window.findChild<QToolButton*>(QStringLiteral("subscriptionRefreshButton")) == nullptr);
 
     auto* currentServerStatusLabel = window.findChild<QLabel*>(QStringLiteral("currentServerStatusLabel"));
     auto* routingStatusLabel = window.findChild<QLabel*>(QStringLiteral("routingStatusLabel"));
@@ -1263,20 +1263,18 @@ void MainWindowTests::compactMainWindowRestoresDesktopLayoutAtThreshold()
     auto* overflowButton = window.findChild<QToolButton*>(QStringLiteral("toolbarOverflowButton"));
     auto* settingsButton = window.findChild<QToolButton*>(QStringLiteral("settingButton"));
     auto* groupByLocationButton = window.findChild<QToolButton*>(QStringLiteral("groupByLocationButton"));
-    auto* autoSwitchToggleButton = window.findChild<QToolButton*>(QStringLiteral("autoSwitchToggleButton"));
     auto* tabBarContainer =
         window.findChild<QWidget*>(QStringLiteral("subscriptionTabBarContainer"));
     QVERIFY(overflowButton != nullptr);
     QVERIFY(settingsButton != nullptr);
     QVERIFY(groupByLocationButton != nullptr);
-    QVERIFY(autoSwitchToggleButton != nullptr);
     QVERIFY(tabBarContainer != nullptr);
     QVERIFY(!overflowButton->isVisible());
     QVERIFY(settingsButton->toolButtonStyle() == Qt::ToolButtonTextBesideIcon);
     QVERIFY(groupByLocationButton->isVisible());
-    QVERIFY(autoSwitchToggleButton->isVisible());
     QCOMPARE(groupByLocationButton->parentWidget(), tabBarContainer);
-    QCOMPARE(autoSwitchToggleButton->parentWidget(), tabBarContainer);
+    QVERIFY(window.findChild<QToolButton*>(QStringLiteral("autoSwitchToggleButton")) == nullptr);
+    QVERIFY(window.findChild<QToolButton*>(QStringLiteral("subscriptionRefreshButton")) == nullptr);
 
     auto* currentServerStatusLabel = window.findChild<QLabel*>(QStringLiteral("currentServerStatusLabel"));
     auto* routingStatusLabel = window.findChild<QLabel*>(QStringLiteral("routingStatusLabel"));
