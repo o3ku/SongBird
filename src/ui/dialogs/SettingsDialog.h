@@ -81,6 +81,7 @@ private:
     Config config_;
     GeneralSettingsPageWidget* generalSettingsPage_ = nullptr;
     TunSettingsPageWidget* tunSettingsPage_ = nullptr;
+    QPushButton* backupNowButton_ = nullptr;
     QPushButton* restoreBackupButton_ = nullptr;
     QDialogButtonBox* buttonBox_ = nullptr;
     bool restoreBackupRequested_ = false;

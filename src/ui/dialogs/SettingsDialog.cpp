@@ -213,8 +213,12 @@ void SettingsDialog::setBackupInfo(const QString& directoryPath, const QDateTime
 
 void SettingsDialog::showBackupResult(const QString& message)
 {
-    if (generalSettingsPage_ != nullptr) {
-        generalSettingsPage_->showBackupResult(message);
+    // The bottom status label, not a page: Back Up Now lives in the action
+    // bar and can be clicked from any tab, so its outcome has to be visible
+    // from any tab too. The next edit's dirty presentation replaces it.
+    if (dirtyStatusLabel_ != nullptr && !message.trimmed().isEmpty()) {
+        dirtyStatusLabel_->setText(message);
+        dirtyStatusLabel_->setToolTip(message);
     }
 }
 
@@ -281,10 +285,6 @@ void SettingsDialog::setupUi()
     AppTheme::applyCompactFont(this);
 
     generalSettingsPage_ = new GeneralSettingsPageWidget(this);
-    connect(generalSettingsPage_, &GeneralSettingsPageWidget::backupNowRequested,
-        this, &SettingsDialog::backupNowRequested);
-    connect(generalSettingsPage_, &GeneralSettingsPageWidget::restoreBackupRequested,
-        this, [this]() { requestRestoreBackup(); });
     subscriptionSettingsPage_ = new SubscriptionSettingsPageWidget(this);
     routingSettingsPage_ = new RoutingSettingsPageWidget(this);
     coreSettingsPage_ = new CoreSettingsPageWidget(this);
@@ -357,7 +357,20 @@ void SettingsDialog::setupUi()
     settingsTabBarLayout->setSpacing(0);
     settingsTabBarLayout->addWidget(settingsTabBar_);
 
-    // === Button Box with Restore ===
+    // === Button Box with Backup / Restore ===
+    // Both backup actions live in the action bar: they act on the saved
+    // configuration as a whole, not on the General page's fields, and one
+    // entry each beats a duplicate pair inside the backup section.
+    backupNowButton_ = new QPushButton(tr("Back Up Now"), this);
+    backupNowButton_->setObjectName(QStringLiteral("settingsBackupNowButton"));
+    backupNowButton_->setToolTip(tr(
+        "Backs up the last saved configuration. Unsaved edits in this dialog are "
+        "not included; press OK first if they should be part of the backup."));
+    AppTheme::applyCompactFont(backupNowButton_);
+    connect(backupNowButton_, &QPushButton::clicked, this, [this]() {
+        emit backupNowRequested();
+    });
+
     restoreBackupButton_ = new QPushButton(tr("Restore Backup"), this);
     restoreBackupButton_->setObjectName(QStringLiteral("settingsRestoreBackupButton"));
     restoreBackupButton_->setToolTip(tr(
@@ -388,6 +401,7 @@ void SettingsDialog::setupUi()
     auto* settingsActionBar = new QWidget(this);
     settingsActionBar->setObjectName(QStringLiteral("settingsActionBar"));
     auto* bottomLayout = new QHBoxLayout(settingsActionBar);
+    bottomLayout->addWidget(backupNowButton_);
     bottomLayout->addWidget(restoreBackupButton_);
     bottomLayout->addWidget(dirtyStatusLabel_);
     bottomLayout->addStretch();
@@ -506,8 +520,8 @@ void SettingsDialog::updateDirtyPresentation()
     }
 }
 
-// Both restore entries (the bottom button and the one in the backup
-// section) go through here so the discard-edits semantics cannot drift.
+// The one restore entry goes through here so the discard-edits semantics
+// stay in one place.
 void SettingsDialog::requestRestoreBackup()
 {
     if (!confirmDiscardEdits(tr("Restore Backup"))) {

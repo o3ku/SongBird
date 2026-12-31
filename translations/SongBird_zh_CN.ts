@@ -2267,14 +2267,6 @@ The running core will be stopped before installation if needed.</source>
         <translation>在配置旁的 backups 文件夹中保留轮转的配置副本，改坏配置或更新失败时可用「恢复备份」回滚。关闭后仅跳过启动备份；「立即备份」和恢复前自动备份仍会执行。</translation>
     </message>
     <message>
-        <source>Back Up Now</source>
-        <translation>立即备份</translation>
-    </message>
-    <message>
-        <source>Backs up the last saved configuration. Unsaved edits in this dialog are not included; press OK first if they should be part of the backup.</source>
-        <translation>备份上次已保存的配置。本对话框中未保存的修改不包含在内；如需包含，请先点「确定」保存。</translation>
-    </message>
-    <message>
         <source>Backup directory is unavailable.</source>
         <translation>备份目录不可用。</translation>
     </message>
@@ -4287,6 +4279,14 @@ This setting still controls the fallback when the whole group fails.</source>
 </context>
 <context>
     <name>SettingsDialog</name>
+    <message>
+        <source>Back Up Now</source>
+        <translation>立即备份</translation>
+    </message>
+    <message>
+        <source>Backs up the last saved configuration. Unsaved edits in this dialog are not included; press OK first if they should be part of the backup.</source>
+        <translation>备份上次已保存的配置。本对话框中未保存的修改不包含在内；如需包含，请先点「确定」保存。</translation>
+    </message>
     <message>
         <source>Cancel</source>
         <translation>取消</translation>

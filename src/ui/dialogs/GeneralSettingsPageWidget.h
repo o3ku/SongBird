@@ -10,7 +10,6 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
-class QPushButton;
 class QSpinBox;
 
 class GeneralSettingsPageWidget final : public QWidget
@@ -25,13 +24,6 @@ public:
     // Backup directory and newest backup time for the info line; an invalid
     // time means no backup exists yet.
     void setBackupInfo(const QString& directoryPath, const QDateTime& latestBackup);
-    // Shows the outcome of a manual backup under the button.
-    void showBackupResult(const QString& message);
-
-signals:
-    void backupNowRequested();
-    void restoreBackupRequested();
-
 public:
     // Marks every invalid field and focuses the first one. False blocks OK.
     bool validate(QString* errorMessage);
@@ -64,10 +56,7 @@ private:
     // Startup config backup opt-out; see UiConfigState::autoBackupConfig.
     QCheckBox* autoBackupCheck_ = nullptr;
     QSpinBox* autoBackupCountSpin_ = nullptr;
-    QPushButton* backupNowButton_ = nullptr;
-    QPushButton* restoreBackupButton_ = nullptr;
     QLabel* backupInfoLabel_ = nullptr;
-    QLabel* backupResultLabel_ = nullptr;
     QString backupDirectoryPath_;
     QDateTime latestBackup_;
     QLabel* routeOnlyDisabledReason_ = nullptr;

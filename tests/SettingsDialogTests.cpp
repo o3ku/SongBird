@@ -591,12 +591,12 @@ void SettingsDialogTests::autoBackupCheckboxAndButtonRoundTripConfig()
     autoBackupCountSpin->setValue(3);
     QCOMPARE(dialog.config().ui().autoBackupCount, 3);
 
-    // The in-section restore entry takes the same path as the bottom
-    // button: requested flag set, dialog accepted. (Edits above make it
-    // dirty, so reset to a clean config first -- no discard prompt.)
+    // The bottom-bar restore entry: requested flag set, dialog accepted.
+    // (Edits above make it dirty, so reset to a clean config first -- no
+    // discard prompt.)
     dialog.setConfig(config);
     auto* restoreBackupButton = dialog.findChild<QPushButton*>(
-        QStringLiteral("settingsBackupRestoreButton"));
+        QStringLiteral("settingsRestoreBackupButton"));
     QVERIFY(restoreBackupButton != nullptr);
     restoreBackupButton->click();
     QVERIFY(dialog.wasRestoreBackupRequested());

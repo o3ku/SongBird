@@ -9,7 +9,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPalette>
-#include <QPushButton>
 #include <QSpinBox>
 #include <QUrl>
 
@@ -188,14 +187,6 @@ void GeneralSettingsPageWidget::setBackupInfo(
     }
 }
 
-void GeneralSettingsPageWidget::showBackupResult(const QString& message)
-{
-    if (backupResultLabel_ != nullptr) {
-        backupResultLabel_->setText(message);
-        backupResultLabel_->setVisible(!message.trimmed().isEmpty());
-    }
-}
-
 bool GeneralSettingsPageWidget::validate(QString* errorMessage)
 {
     const QString speedUrl = speedPingTestUrlEdit_->text().trimmed();
@@ -269,29 +260,8 @@ void GeneralSettingsPageWidget::setupUi()
         "How many rotating backups are kept. Older backups beyond this count "
         "are removed on the next backup."));
 
-    backupNowButton_ = new QPushButton(tr("Back Up Now"), this);
-    backupNowButton_->setObjectName(QStringLiteral("settingsBackupNowButton"));
-    backupNowButton_->setToolTip(tr(
-        "Backs up the last saved configuration. Unsaved edits in this dialog are "
-        "not included; press OK first if they should be part of the backup."));
-    connect(backupNowButton_, &QPushButton::clicked, this, [this]() {
-        emit backupNowRequested();
-    });
-
-    restoreBackupButton_ = new QPushButton(tr("Restore Backup"), this);
-    restoreBackupButton_->setObjectName(QStringLiteral("settingsBackupRestoreButton"));
-    restoreBackupButton_->setToolTip(tr(
-        "Closes Settings and restores a backup. Unsaved edits here are discarded; "
-        "you will be asked first if there are any."));
-    connect(restoreBackupButton_, &QPushButton::clicked, this, [this]() {
-        emit restoreBackupRequested();
-    });
-
     backupInfoLabel_ = makeMutedNote(
         this, QString(), QStringLiteral("settingsBackupInfoLabel"));
-    backupResultLabel_ = makeMutedNote(
-        this, QString(), QStringLiteral("settingsBackupResultLabel"));
-    backupResultLabel_->setVisible(false);
 
     skipOutboundCheck_ = new QCheckBox(tr("Skip the outbound check on startup"), this);
     skipOutboundCheck_->setObjectName(QStringLiteral("settingsSkipOutboundCheck"));
@@ -350,8 +320,6 @@ void GeneralSettingsPageWidget::setupUi()
         logToFileCheck_,
         autoBackupCheck_,
         autoBackupCountSpin_,
-        backupNowButton_,
-        restoreBackupButton_,
         localPortSpin_,
         defaultAllowInsecureCheck_,
         defaultFingerprintCombo_,
@@ -414,15 +382,6 @@ void GeneralSettingsPageWidget::setupUi()
     addSpanning(autoBackupCheck_);
     generalLayout->addRow(tr("Backups to keep"), autoBackupCountSpin_);
     addSpanning(backupInfoLabel_);
-    auto* backupButtons = new QWidget(this);
-    auto* backupButtonsLayout = new QHBoxLayout(backupButtons);
-    backupButtonsLayout->setContentsMargins(0, 0, 0, 0);
-    backupButtonsLayout->addWidget(backupNowButton_);
-    backupButtonsLayout->addWidget(restoreBackupButton_);
-    backupButtonsLayout->addStretch();
-    addSpanning(backupButtons);
-    addSpanning(backupResultLabel_);
-
     connect(sniffingEnabledCheck_, &QCheckBox::toggled, this, [this](bool) {
         updateFieldState();
     });
