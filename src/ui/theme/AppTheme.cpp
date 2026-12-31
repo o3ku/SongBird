@@ -81,9 +81,13 @@ qreal AppTheme::compactFontPointSizeF()
     // already carry the compact size, and re-deriving from it would compound
     // on every re-apply. A pixel-sized or absent system font has no point
     // size to scale from, so the 9pt design anchor stands in for it.
+    // The anchor is a floor, not a target: Qt's Windows system font is
+    // 8.25pt, and following it down shrank the whole UI below the 9pt the
+    // stylesheet was designed (and previously hard-coded) at. A larger
+    // system font (macOS, accessibility text sizes) still scales up.
     if (QApplication::instance() != nullptr) {
         const qreal systemPointSize = QApplication::font().pointSizeF();
-        if (systemPointSize > 0) {
+        if (systemPointSize > 9.0) {
             return systemPointSize;
         }
     }
