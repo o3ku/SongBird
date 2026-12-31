@@ -8,6 +8,7 @@
 #include "subscription/SubscriptionJsonSupport.h"
 #include "subscription/SubscriptionSkippedNode.h"
 
+using SubscriptionJsonSupport::firstCredential;
 using SubscriptionJsonSupport::firstNonEmpty;
 using SubscriptionJsonSupport::joinStringList;
 using SubscriptionJsonSupport::objectField;
@@ -86,7 +87,7 @@ void applyTransportOptions(const QJsonObject& proxy, VmessItem* item)
 void applyVmessOptions(const QJsonObject& proxy, VmessItem* item)
 {
     item->configType = ConfigType::VMess;
-    item->id = firstNonEmpty(proxy, {"uuid"});
+    item->id = firstCredential(proxy, {"uuid"});
     item->alterId = firstNonEmpty(proxy, {"alterId"}).toInt();
     item->security = firstNonEmpty(proxy, {"cipher"});
     if (item->security.isEmpty()) {
@@ -116,7 +117,7 @@ void applyVmessOptions(const QJsonObject& proxy, VmessItem* item)
 void applyVlessOptions(const QJsonObject& proxy, VmessItem* item)
 {
     item->configType = ConfigType::VLESS;
-    item->id = firstNonEmpty(proxy, {"uuid"});
+    item->id = firstCredential(proxy, {"uuid"});
     item->flow = firstNonEmpty(proxy, {"flow"});
     item->security = QStringLiteral("none");
     item->streamSecurity = firstNonEmpty(proxy, {"tls"}) == QStringLiteral("true")
@@ -131,7 +132,7 @@ void applyVlessOptions(const QJsonObject& proxy, VmessItem* item)
 void applyTrojanOptions(const QJsonObject& proxy, VmessItem* item)
 {
     item->configType = ConfigType::Trojan;
-    item->id = firstNonEmpty(proxy, {"password"});
+    item->id = firstCredential(proxy, {"password"});
     item->streamSecurity = QStringLiteral("tls");
     item->sni = firstNonEmpty(proxy, {"sni", "servername"});
     item->allowInsecure = firstNonEmpty(proxy, {"skip-cert-verify"});
@@ -143,7 +144,7 @@ void applySocksOrHttpOptions(const QJsonObject& proxy, VmessItem* item, ConfigTy
 {
     item->configType = type;
     item->id = firstNonEmpty(proxy, {"username"});
-    item->security = firstNonEmpty(proxy, {"password"});
+    item->security = firstCredential(proxy, {"password"});
     item->streamSecurity = firstNonEmpty(proxy, {"tls"}) == QStringLiteral("true")
         ? QStringLiteral("tls")
         : QString();
@@ -158,18 +159,18 @@ void applySocksOrHttpOptions(const QJsonObject& proxy, VmessItem* item, ConfigTy
 void applyHysteria2Options(const QJsonObject& proxy, VmessItem* item)
 {
     item->configType = ConfigType::Hysteria2;
-    item->id = firstNonEmpty(proxy, {"password"});
+    item->id = firstCredential(proxy, {"password"});
     item->streamSecurity = QStringLiteral("tls");
     item->sni = firstNonEmpty(proxy, {"sni"});
     item->allowInsecure = firstNonEmpty(proxy, {"skip-cert-verify"});
-    item->obfsPassword = firstNonEmpty(proxy, {"obfs-password"});
+    item->obfsPassword = firstCredential(proxy, {"obfs-password"});
 }
 
 void applyTuicOptions(const QJsonObject& proxy, VmessItem* item)
 {
     item->configType = ConfigType::TUIC;
-    item->id = firstNonEmpty(proxy, {"uuid"});
-    item->security = firstNonEmpty(proxy, {"password"});
+    item->id = firstCredential(proxy, {"uuid"});
+    item->security = firstCredential(proxy, {"password"});
     item->streamSecurity = QStringLiteral("tls");
     item->sni = firstNonEmpty(proxy, {"sni"});
     item->allowInsecure = firstNonEmpty(proxy, {"skip-cert-verify"});
@@ -179,7 +180,7 @@ void applyTuicOptions(const QJsonObject& proxy, VmessItem* item)
 void applyAnytlsOptions(const QJsonObject& proxy, VmessItem* item)
 {
     item->configType = ConfigType::AnyTLS;
-    item->id = firstNonEmpty(proxy, {"password"});
+    item->id = firstCredential(proxy, {"password"});
     item->streamSecurity = QStringLiteral("tls");
     item->sni = firstNonEmpty(proxy, {"sni", "servername"});
     item->allowInsecure = firstNonEmpty(proxy, {"skip-cert-verify"});
@@ -193,7 +194,7 @@ void applyAnytlsOptions(const QJsonObject& proxy, VmessItem* item)
 void applyWireguardOptions(const QJsonObject& proxy, VmessItem* item)
 {
     item->configType = ConfigType::WireGuard;
-    item->privateKey = firstNonEmpty(proxy, {"private-key", "private_key"});
+    item->privateKey = firstCredential(proxy, {"private-key", "private_key"});
     item->peerPublicKey = firstNonEmpty(proxy, {"public-key", "public_key"});
     item->reserved = joinStringList(stringListValue(proxy.value(QStringLiteral("reserved"))));
     item->localAddress = joinStringList(
@@ -219,7 +220,7 @@ bool applyProtocolOptions(const QJsonObject& proxy, const QString& type, VmessIt
         applyTrojanOptions(proxy, item);
     } else if (type == QStringLiteral("ss")) {
         item->configType = ConfigType::Shadowsocks;
-        item->id = firstNonEmpty(proxy, {"password"});
+        item->id = firstCredential(proxy, {"password"});
         item->security = firstNonEmpty(proxy, {"cipher"});
     } else if (type == QStringLiteral("socks5") || type == QStringLiteral("socks")) {
         applySocksOrHttpOptions(proxy, item, ConfigType::Socks);

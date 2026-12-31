@@ -27,6 +27,7 @@ private slots:
     void subscriptionJsonStringArrayOfShareUrls();
     void subscriptionNestedBase64DecodesRepeatedly();
     void subscriptionSingBoxOutboundsJson();
+    void subscriptionCredentialFieldsAreReadVerbatim();
     void subscriptionSingBoxRejectsOutOfRangePort();
     void subscriptionClashYamlProxies();
     void subscriptionClashRejectsOutOfRangePort();
@@ -368,6 +369,26 @@ void SubscriptionParserTests::subscriptionSingBoxOutboundsJson()
     QCOMPARE(items[0].address, QStringLiteral("vmess.example.com"));
     QCOMPARE(items[1].configType, ConfigType::Trojan);
     QCOMPARE(items[1].remarks, QStringLiteral("sb-trojan"));
+}
+
+void SubscriptionParserTests::subscriptionCredentialFieldsAreReadVerbatim()
+{
+    // A credential is not a label: surrounding spaces are part of it, and an
+    // all-digit password carried as a JSON number must not be truncated to
+    // 32 bits. Either change is invisible in the UI and surfaces only as a
+    // handshake the server drops.
+    const QString json = QStringLiteral(
+        "{\"proxies\":["
+        "{\"name\":\"spaced\",\"type\":\"trojan\",\"server\":\"a.example.com\",\"port\":443,"
+        "\"password\":\" pass word \"},"
+        "{\"name\":\"numeric\",\"type\":\"trojan\",\"server\":\"b.example.com\",\"port\":443,"
+        "\"password\":123456789012}"
+        "]}");
+
+    const QList<VmessItem> items = SubscriptionContentParser::parseMany(json);
+    QCOMPARE(items.size(), 2);
+    QCOMPARE(items[0].id, QStringLiteral(" pass word "));
+    QCOMPARE(items[1].id, QStringLiteral("123456789012"));
 }
 
 void SubscriptionParserTests::subscriptionSingBoxRejectsOutOfRangePort()

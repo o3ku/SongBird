@@ -8,6 +8,7 @@
 #include "subscription/SubscriptionSkippedNode.h"
 
 using SubscriptionJsonSupport::compactJson;
+using SubscriptionJsonSupport::firstCredential;
 using SubscriptionJsonSupport::firstNonEmpty;
 using SubscriptionJsonSupport::joinStringList;
 using SubscriptionJsonSupport::parsePortValue;
@@ -66,7 +67,7 @@ QList<VmessItem> SubscriptionSingBoxParser::parseOutboundObject(
 
     if (type == QStringLiteral("vmess")) {
         item.configType = ConfigType::VMess;
-        item.id = firstNonEmpty(object, {"uuid", "id"});
+        item.id = firstCredential(object, {"uuid", "id"});
         item.security = firstNonEmpty(object, {"security"});
         if (item.security.isEmpty()) {
             item.security = QStringLiteral("auto");
@@ -74,7 +75,7 @@ QList<VmessItem> SubscriptionSingBoxParser::parseOutboundObject(
         item.alterId = firstNonEmpty(object, {"alter_id", "alterId"}).toInt();
     } else if (type == QStringLiteral("vless")) {
         item.configType = ConfigType::VLESS;
-        item.id = firstNonEmpty(object, {"uuid"});
+        item.id = firstCredential(object, {"uuid"});
         item.flow = firstNonEmpty(object, {"flow"});
         item.security = firstNonEmpty(object, {"encryption"});
         if (item.security.isEmpty()) {
@@ -82,31 +83,31 @@ QList<VmessItem> SubscriptionSingBoxParser::parseOutboundObject(
         }
     } else if (type == QStringLiteral("trojan")) {
         item.configType = ConfigType::Trojan;
-        item.id = firstNonEmpty(object, {"password"});
+        item.id = firstCredential(object, {"password"});
     } else if (type == QStringLiteral("shadowsocks")) {
         item.configType = ConfigType::Shadowsocks;
-        item.id = firstNonEmpty(object, {"password"});
+        item.id = firstCredential(object, {"password"});
         item.security = firstNonEmpty(object, {"method"});
     } else if (type == QStringLiteral("socks")) {
         item.configType = ConfigType::Socks;
-        item.id = firstNonEmpty(object, {"username"});
-        item.security = firstNonEmpty(object, {"password"});
+        item.id = firstCredential(object, {"username"});
+        item.security = firstCredential(object, {"password"});
     } else if (type == QStringLiteral("http")) {
         item.configType = ConfigType::HTTP;
-        item.id = firstNonEmpty(object, {"username"});
-        item.security = firstNonEmpty(object, {"password"});
+        item.id = firstCredential(object, {"username"});
+        item.security = firstCredential(object, {"password"});
     } else if (type == QStringLiteral("hysteria2")) {
         item.configType = ConfigType::Hysteria2;
-        item.id = firstNonEmpty(object, {"password"});
+        item.id = firstCredential(object, {"password"});
         item.streamSecurity = QStringLiteral("tls");
         item.sni = firstNonEmpty(object, {"server_name", "sni"});
-        item.obfsPassword = firstNonEmpty(object, {"obfs-password", "obfs_password"});
+        item.obfsPassword = firstCredential(object, {"obfs-password", "obfs_password"});
         item.upMbps = firstNonEmpty(object, {"up_mbps", "upmbps"});
         item.downMbps = firstNonEmpty(object, {"down_mbps", "downmbps"});
     } else if (type == QStringLiteral("tuic")) {
         item.configType = ConfigType::TUIC;
-        item.id = firstNonEmpty(object, {"uuid"});
-        item.security = firstNonEmpty(object, {"password"});
+        item.id = firstCredential(object, {"uuid"});
+        item.security = firstCredential(object, {"password"});
         item.streamSecurity = QStringLiteral("tls");
         item.sni = firstNonEmpty(object, {"server_name", "sni"});
         item.alpn = stringListValue(object.value(QStringLiteral("alpn")));
@@ -121,15 +122,15 @@ QList<VmessItem> SubscriptionSingBoxParser::parseOutboundObject(
         item.reserved = joinStringList(stringListValue(object.value(QStringLiteral("reserved"))));
     } else if (type == QStringLiteral("anytls")) {
         item.configType = ConfigType::AnyTLS;
-        item.id = firstNonEmpty(object, {"password"});
+        item.id = firstCredential(object, {"password"});
         item.streamSecurity = QStringLiteral("tls");
         item.sni = firstNonEmpty(object, {"server_name", "sni"});
         item.fingerprint = firstNonEmpty(object, {"utls", "fingerprint"});
         item.alpn = stringListValue(object.value(QStringLiteral("alpn")));
     } else if (type == QStringLiteral("naive")) {
         item.configType = ConfigType::Naive;
-        item.username = firstNonEmpty(object, {"username"});
-        item.id = firstNonEmpty(object, {"password"});
+        item.username = firstCredential(object, {"username"});
+        item.id = firstCredential(object, {"password"});
         item.streamSecurity = QStringLiteral("tls");
     } else {
         recordSkipped(skippedTypes, type, object);

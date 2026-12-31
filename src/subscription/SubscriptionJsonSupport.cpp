@@ -33,6 +33,25 @@ QString firstNonEmpty(const QJsonObject& object, std::initializer_list<const cha
     return {};
 }
 
+QString firstCredential(const QJsonObject& object, std::initializer_list<const char*> keys)
+{
+    for (const char* rawKey : keys) {
+        const QString key = QString::fromLatin1(rawKey);
+        const QJsonValue value = object.value(key);
+        if (value.isString() && !value.toString().isEmpty()) {
+            return value.toString();
+        }
+        if (value.isDouble()) {
+            // A JSON subscription can carry an all-digit password as a
+            // number. Format the full double, not toInt(): leading zeros
+            // are already gone in the source, but truncation past 32 bits
+            // would change what is left.
+            return QString::number(value.toDouble(), 'f', 0);
+        }
+    }
+    return {};
+}
+
 QStringList stringListValue(const QJsonValue& value)
 {
     QStringList values;
