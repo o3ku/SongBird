@@ -96,7 +96,7 @@ QTabBar#settingsTabBar, QTabBar#subscriptionTabBar, QTabWidget#routingCustomRule
    here: the arrow then comes from the base style and picks up `color` through QPalette::ButtonText. */
 QTabBar QToolButton { padding: 0px; }
 QTabBar#settingsTabBar::tab, QTabBar#subscriptionTabBar::tab { background: transparent; color: @textMuted@; font-weight: 600; padding: 6px 18px; margin: 0px 0px 1px 0px; border: none; outline: none; }
-QTabBar#subscriptionTabBar::tab { background: @surface@; border: 1px solid @border@; padding: 5px 16px; margin: 0px 2px 0px 0px; }
+QTabBar#subscriptionTabBar::tab { background: @surface@; border: 1px solid @border@; padding: 5px 10px; margin: 0px 2px 0px 0px; }
 /* Location items: a flag icon plus a short code plus a count, up to nine of them, so the tab is
    drawn as one tight flag+label token by LocationTabBar (the stylesheet tab layout's fixed
    icon/text gap cannot produce the 2px the token needs). The token is 12px (flag) + 2px + label
@@ -131,7 +131,7 @@ QTabBar#subscriptionTabBar[locationMode="true"]::tab:hover:!selected { backgroun
    icon buttons do; checked turns the accent ground on and the window swaps to the white glyph
    (ServerWorkspaceWidget wires the icon swap -- QSS cannot change a QIcon). The height pinning
    is in code too: QSS height rules do not reach QToolButton's size hint. */
-QToolButton#groupByLocationButton { background: transparent; border: none; padding: 5px; margin: 0px 2px 0px 0px; }
+QToolButton#groupByLocationButton { background: transparent; border: none; padding: 5px; margin: 0px; }
 QToolButton#groupByLocationButton:hover { background: @controlHover@; }
 QToolButton#groupByLocationButton:pressed { background: @accentPressed@; }
 QToolButton#groupByLocationButton:checked { background: @accent@; }

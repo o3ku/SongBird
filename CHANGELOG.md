@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Change: the subscription tab bar is tighter and evenly spaced. Tab side padding drops from 16px to 10px, and the gap between the Group servers toggle and the first tab now matches the bar's 4px edge margin instead of 8px.
 - Fix: credential fields in a subscription (passwords, UUIDs, keys) are now read verbatim. They went through the label reader, which trimmed surrounding spaces and converted an all-digit JSON password through a 32-bit integer, silently changing the secret; the node then failed its handshake with no visible cause.
 - Fix: the UI font is back to its designed size on Windows. The stylesheet sizes scale with the system font, and Qt's 8.25pt Windows system font shrank the whole interface below the 9pt it was designed (and previously hard-coded) at; the 9pt anchor is now a floor, while a larger system font still scales the UI up.
 - Fix: stopping the proxy from the tray menu (or the toolbar) now dismisses a startup checklist overlay still on the main window, instead of leaving the failure panel over a stopped session. Restart and server-switch stops keep the overlay for the next attempt. The shared overlay also has one owner at a time now: a subscription update starting and finishing behind a failure panel no longer overwrites or hides it, clearing the checklist mid-update restores the update overlay, and a superseded update completion no longer strands its overlay.
