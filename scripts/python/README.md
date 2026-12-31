@@ -1,20 +1,20 @@
 # Python guards
 
 Every rule in `scripts/check-*.ps1` has a port here, written against the standard library
-only. The ports are what the CNB PR gate runs; the PowerShell originals are what Windows
-developers and the GitHub release job run.
+only. Both halves are registered under ctest (`check-*.ps1` where pwsh exists, the ports
+everywhere), so the Windows release job and the macOS verify job each run one of them.
 
 ## Why two implementations
 
-PowerShell cannot be installed on Debian any more: it lives only in Microsoft's apt source,
-and that source's `InRelease` is signed with the same SHA1 self-signed key as its own package
+PowerShell cannot be installed on Debian: it lives only in Microsoft's apt source, and that
+source's `InRelease` is signed with the same SHA1 self-signed key as its own package
 metadata, which `sqv` rejects since 2026-02-01 — `apt-get update` exits 100. Adding the
 source's key to `trusted.gpg.d` does not help, because the signature it would trust carries
-the same rejected self-signature. So the PR gate ran none of these rules while the file
-`.cnb.yml` had to say so in a comment.
+the same rejected self-signature. A Linux gate therefore cannot run the `.ps1` rules at all.
 
-Porting the rules costs a second implementation. Not running them costs the gate its only
-static layer. The port was the cheaper of the two, and it does not touch the OS trust store.
+Porting the rules costs a second implementation. Not running them on Linux costs the gate
+its only static layer. The port was the cheaper of the two, and it does not touch the OS
+trust store.
 
 ## Keeping the two in step
 
@@ -28,7 +28,7 @@ each implementation can fail, the equivalence run proves the two implementations
 For every rule it runs the `.ps1` and the `.py` against the same clean tree and the same
 mutations, and requires identical violation lists (path spellings normalized). It needs
 both pwsh and python, so `py-guard-equivalence` is registered only where pwsh exists —
-the GitHub Windows runners qualify, the Linux PR gate does not. Its first run already paid
+the GitHub Windows runners qualify, a Linux runner does not. Its first run already paid
 for itself: `check-backend-boundaries.ps1` compared front-end directories by string, and
 `Resolve-Path`'s 8.3 short-path form made every front end look uncovered on a temp-tree
 copy — invisible while the guard only ever scanned `src` by relative path.

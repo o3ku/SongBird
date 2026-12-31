@@ -26,7 +26,7 @@ A shared `appcore/` class must not grow a seam that exists for one host only. Th
 - `cmake --preset msvc-debug` / `cmake --build --preset msvc-debug --parallel` (same for `msvc-release`).
 - Tests: `cmake --preset msvc-debug -DBUILD_TEST=ON`, rebuild, `ctest --test-dir build/msvc-debug --output-on-failure`. Run before submitting unless told otherwise.
 - Requirements: CMake 3.24+, Ninja, MSVC C++20, Qt 5, `QT5_PREFIX_PATH`, vcpkg at `D:/vcpkg`.
-- Releases are GitHub-Actions-only (`v*` tag → `.github/workflows/release.yml`, publishes `SongBird.exe` only). `.cnb.yml` is the Linux PR gate; guard rules are ported to `scripts/python/` there — keep both halves in step.
+- Releases are GitHub-Actions-only (`v*` tag → `.github/workflows/release.yml`, publishes `SongBird.exe` only). Guard rules have a PowerShell original (`scripts/check-*.ps1`) and a Python port (`scripts/python/`); both run under ctest — keep both halves in step.
 - Linux builds use `platform/null/` stand-ins for auto-run/system-proxy; macOS keeps real ones. A new platform service needs more than a Windows class.
 
 ## Coding Style & Naming Conventions
