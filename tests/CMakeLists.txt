@@ -274,7 +274,7 @@ endif()
 function(songbird_add_qt_test target_name test_name)
     cmake_parse_arguments(
         SONGBIRD_TEST
-        ""
+        "TEST_RUN_SERIAL"
         "TEST_ENVIRONMENT;TEST_LABELS;TEST_TIMEOUT"
         "SOURCES;LIBRARIES"
         ${ARGN}
@@ -297,6 +297,7 @@ function(songbird_add_qt_test target_name test_name)
     target_link_libraries(${target_name}
         PRIVATE
             songbird_shared_objs
+            songbird_app_objs
             ${SONGBIRD_TEST_LIBRARIES}
     )
     # Same plugin set as the app (see src/CMakeLists.txt), so a test exercises the
@@ -312,6 +313,9 @@ function(songbird_add_qt_test target_name test_name)
         set_tests_properties(${test_name} PROPERTIES
             LABELS "${SONGBIRD_TEST_TEST_LABELS}"
         )
+    endif()
+    if(SONGBIRD_TEST_TEST_RUN_SERIAL)
+        set_tests_properties(${test_name} PROPERTIES RUN_SERIAL TRUE)
     endif()
     if(SONGBIRD_TEST_TEST_TIMEOUT)
         set_tests_properties(${test_name} PROPERTIES
@@ -331,12 +335,6 @@ endfunction()
 
 set(SONGBIRD_SHARE_URL_TEST_SOURCES
     ShareUrlTests.cpp
-    ../src/subscription/ShareUrlBuilder.h
-    ../src/subscription/ShareUrlBuilder.cpp
-    ../src/subscription/ShareUrlProtocolBuilders.h
-    ../src/subscription/ShareUrlProtocolBuilders.cpp
-    ../src/subscription/ShareUrlBuilderSupport.h
-    ../src/subscription/ShareUrlBuilderSupport.cpp
 )
 
 songbird_add_qt_test(songbird_share_url_tests share-url-transports
@@ -350,12 +348,6 @@ songbird_add_qt_test(songbird_share_url_tests share-url-transports
 
 set(SONGBIRD_ADD_SERVER_DIALOG_TEST_SOURCES
     AddServerDialogTests.cpp
-    ../src/ui/dialogs/AddServerDialog.h
-    ../src/ui/dialogs/AddServerDialog.cpp
-    ../src/ui/dialogs/AddServerDialogServerMapping.cpp
-    ../src/ui/dialogs/AddServerDialogUi.cpp
-    ../src/ui/dialogs/AddServerDialogOptions.h
-    ../src/ui/dialogs/AddServerDialogOptions.cpp
 )
 
 songbird_add_qt_test(songbird_add_server_dialog_tests add-server-dialog-roundtrip
@@ -376,12 +368,6 @@ set(SONGBIRD_UWP_LOOPBACK_DIALOG_TEST_SOURCES
     UwpLoopbackDialogTests.cpp
     ../src/common/DialogUtils.h
     ../src/common/UiLanguage.h
-    ../src/platform/IUwpLoopbackService.h
-    ../src/platform/UwpPackageInfo.h
-    ../src/ui/dialogs/UwpLoopbackDialog.h
-    ../src/ui/dialogs/UwpLoopbackDialog.cpp
-    ../src/ui/dialogs/UwpLoopbackDialogSupport.h
-    ../src/ui/dialogs/UwpLoopbackDialogSupport.cpp
 )
 
 songbird_add_qt_test(songbird_uwp_loopback_dialog_tests uwp-loopback-dialog-apply
@@ -394,21 +380,6 @@ songbird_add_qt_test(songbird_uwp_loopback_dialog_tests uwp-loopback-dialog-appl
 
 set(SONGBIRD_SETTINGS_DIALOG_TEST_SOURCES
     SettingsDialogTests.cpp
-    ../src/ui/dialogs/CoreSettingsPageWidget.h
-    ../src/ui/dialogs/CoreSettingsPageWidget.cpp
-    ../src/ui/dialogs/CoreSettingsPageWidgetUi.cpp
-    ../src/ui/dialogs/CoreSettingsPageSupport.h
-    ../src/ui/dialogs/CoreSettingsPageSupport.cpp
-    ../src/ui/dialogs/DnsSettingsPageWidget.h
-    ../src/ui/dialogs/DnsSettingsPageWidget.cpp
-    ../src/ui/dialogs/GeneralSettingsPageWidget.h
-    ../src/ui/dialogs/GeneralSettingsPageWidget.cpp
-    ../src/ui/dialogs/SubscriptionSettingsPageWidget.h
-    ../src/ui/dialogs/SubscriptionSettingsPageWidget.cpp
-    ../src/ui/dialogs/SettingsDialog.h
-    ../src/ui/dialogs/SettingsDialog.cpp
-    ../src/ui/dialogs/TunSettingsPageWidget.h
-    ../src/ui/dialogs/TunSettingsPageWidget.cpp
 )
 
 songbird_add_qt_test(songbird_settings_dialog_tests settings-dialog-download
@@ -425,8 +396,6 @@ set(SONGBIRD_UI_PRESENTATION_LOGIC_TEST_SOURCES
     # CoreSettingsPageSupport lives in SONGBIRD_SOURCES, not the shared object
     # library, so the one production file it needs is compiled in here -- the same
     # pattern SettingsDialogTests uses for the rest of the settings pages.
-    ../src/ui/dialogs/CoreSettingsPageSupport.h
-    ../src/ui/dialogs/CoreSettingsPageSupport.cpp
 )
 
 # ServerTableResultStyle.h and AppTheme's theme resolution are pure, I/O-free
@@ -486,11 +455,7 @@ songbird_add_qt_test(songbird_settings_dialog_apply_plan_tests settings-dialog-a
 
 set(SONGBIRD_SETTINGS_APPLY_COORDINATOR_TEST_SOURCES
     SettingsApplyCoordinatorTests.cpp
-    ../src/app/SettingsApplyCoordinator.h
-    ../src/app/SettingsApplyCoordinator.cpp
     ../src/app/SettingsDialogApplyPlan.h
-    ../src/app/TunAdminMessages.h
-    ../src/platform/IAutoRunService.h
 )
 
 songbird_add_qt_test(songbird_settings_apply_coordinator_tests settings-apply-coordinator
@@ -503,8 +468,6 @@ songbird_add_qt_test(songbird_settings_apply_coordinator_tests settings-apply-co
 
 set(SONGBIRD_SERVER_COLLECTION_COORDINATOR_TEST_SOURCES
     ServerCollectionCoordinatorTests.cpp
-    ../src/app/ServerCollectionCoordinator.h
-    ../src/app/ServerCollectionCoordinator.cpp
 )
 
 # Pins the coordinator's reaction to a removal that was applied but leaked a managed config file:
@@ -524,8 +487,6 @@ songbird_add_qt_test(songbird_server_collection_coordinator_tests server-collect
 # are the coordinator's whole world, so the harness pins the decision without a window or core.
 set(SONGBIRD_DEFAULT_SERVER_SWITCH_COORDINATOR_TEST_SOURCES
     DefaultServerSwitchCoordinatorTests.cpp
-    ../src/app/DefaultServerSwitchCoordinator.h
-    ../src/app/DefaultServerSwitchCoordinator.cpp
 )
 
 songbird_add_qt_test(songbird_default_server_switch_coordinator_tests default-server-switch-coordinator
@@ -567,8 +528,6 @@ songbird_add_qt_test(songbird_startup_admin_elevation_tests startup-admin-elevat
 set(SONGBIRD_APP_BOOTSTRAP_TUN_RUNTIME_TEST_SOURCES
     AppBootstrapTunRuntimeTests.cpp
     TestSupport.h
-    ../src/backends/singbox/SingBoxCoreDescriptor.h
-    ../src/backends/xray/XrayCoreDescriptor.h
 )
 
 songbird_add_qt_test(songbird_app_bootstrap_tun_runtime_tests app-bootstrap-tun-runtime
@@ -583,8 +542,6 @@ songbird_add_qt_test(songbird_app_bootstrap_tun_runtime_tests app-bootstrap-tun-
 # variable of its own so the system-proxy coordinator tests can reuse it rather than copying ~115
 # lines -- a copy would drift the moment either side gains a file.
 set(SONGBIRD_PROXY_RUNTIME_TEST_DEPENDENCIES
-    ../src/backends/singbox/SingBoxCoreDescriptor.h
-    ../src/backends/xray/XrayCoreDescriptor.h
 )
 
 # The host-ordering cases drive the real switch coordinator (where a switch asked for during an
@@ -593,10 +550,6 @@ set(SONGBIRD_PROXY_RUNTIME_TEST_DEPENDENCIES
 set(SONGBIRD_PROXY_SESSION_TEST_SOURCES
     ProxySessionTests.cpp
     ${SONGBIRD_PROXY_RUNTIME_TEST_DEPENDENCIES}
-    ../src/app/DefaultServerSwitchCoordinator.h
-    ../src/app/DefaultServerSwitchCoordinator.cpp
-    ../src/app/SessionFailureFallbackCoordinator.h
-    ../src/app/SessionFailureFallbackCoordinator.cpp
 )
 
 songbird_add_qt_test(songbird_proxy_session_tests proxy-session-state
@@ -660,8 +613,6 @@ songbird_add_qt_test(songbird_system_proxy_exceptions_tests system-proxy-excepti
 # session on the exit paths, even though the tests under test here (updateMode) do not.
 set(SONGBIRD_SYSTEM_PROXY_COORDINATOR_TEST_SOURCES
     SystemProxyCoordinatorTests.cpp
-    ../src/app/SystemProxyCoordinator.h
-    ../src/app/SystemProxyCoordinator.cpp
     ${SONGBIRD_PROXY_RUNTIME_TEST_DEPENDENCIES}
 )
 
@@ -695,6 +646,7 @@ if(WIN32)
             ${SONGBIRD_SYSTEM_PROXY_SERVICE_TEST_SOURCES}
         LIBRARIES
             Qt${QT_VERSION_MAJOR}::Test
+        TEST_RUN_SERIAL
     )
 endif()
 
@@ -709,21 +661,17 @@ endif()
 # Which file this target owns is the exact complement of where the application build takes it
 # from, because on macOS adding it here as well would define its symbols twice:
 #   MacSystemProxyService -> songbird_shared_objs (linked by every test target) under APPLE
-#   MacAutoRunService     -> the songbird executable's own sources under APPLE
+#   MacAutoRunService     -> songbird_app_objs under APPLE
 set(SONGBIRD_MACOS_PLATFORM_SERVICES_TEST_SOURCES
     MacOSPlatformServicesTests.cpp
 )
 
-if(APPLE)
-    list(APPEND SONGBIRD_MACOS_PLATFORM_SERVICES_TEST_SOURCES
-        ../src/platform/macos/MacAutoRunService.h
-        ../src/platform/macos/MacAutoRunService.cpp
-    )
-else()
+# On macOS both files come in through songbird_app_objs / songbird_shared_objs; elsewhere the
+# application does not compile them at all, so this target is what keeps them building.
+if(NOT APPLE)
     list(APPEND SONGBIRD_MACOS_PLATFORM_SERVICES_TEST_SOURCES
         ../src/platform/macos/MacSystemProxyService.h
         ../src/platform/macos/MacSystemProxyService.cpp
-        ../src/platform/macos/MacAutoRunService.h
         ../src/platform/macos/MacAutoRunService.cpp
     )
 endif()
@@ -802,12 +750,6 @@ songbird_add_qt_test(songbird_proxy_ui_state_decision_tests proxy-ui-state-decis
 
 set(SONGBIRD_CORE_UPDATE_COORDINATOR_TEST_SOURCES
     CoreUpdateCoordinatorTests.cpp
-    ../src/app/CoreUpdateCoordinator.h
-    ../src/app/CoreUpdateCoordinator.cpp
-    ../src/app/CoreUpdatePendingState.h
-    ../src/app/CoreUpdatePendingState.cpp
-    ../src/backends/singbox/SingBoxCoreDescriptor.h
-    ../src/backends/xray/XrayCoreDescriptor.h
 )
 
 songbird_add_qt_test(songbird_core_update_coordinator_tests core-update-coordinator
@@ -821,8 +763,6 @@ songbird_add_qt_test(songbird_core_update_coordinator_tests core-update-coordina
 
 set(SONGBIRD_RUNTIME_STATE_TEST_SOURCES
     RuntimeStateTests.cpp
-    ../src/app/RuntimeStateSnapshotBuilder.h
-    ../src/app/RuntimeStateSnapshotBuilder.cpp
 )
 
 songbird_add_qt_test(songbird_runtime_state_tests runtime-state
@@ -836,9 +776,6 @@ songbird_add_qt_test(songbird_runtime_state_tests runtime-state
 # sources are listed here.
 set(SONGBIRD_AUTO_SWITCH_TEST_SOURCES
     AutoSwitchGroupTests.cpp
-    ../src/app/AutoSwitchGroupLogic.h
-    ../src/app/AutoSwitchCoordinator.h
-    ../src/app/AutoSwitchCoordinator.cpp
 )
 
 songbird_add_qt_test(songbird_auto_switch_tests auto-switch
@@ -853,11 +790,6 @@ songbird_add_qt_test(songbird_auto_switch_tests auto-switch
 # (UdpRelayDiagnosisCoordinator). The fake server is why this target needs Network.
 set(SONGBIRD_UDP_RELAY_DIAGNOSIS_TEST_SOURCES
     UdpRelayDiagnosisTests.cpp
-    ../src/app/UdpRelayDiagnosisLogic.h
-    ../src/app/UdpRelayProbe.h
-    ../src/app/UdpRelayProbe.cpp
-    ../src/app/UdpRelayDiagnosisCoordinator.h
-    ../src/app/UdpRelayDiagnosisCoordinator.cpp
 )
 
 songbird_add_qt_test(songbird_udp_relay_diagnosis_tests udp-relay-diagnosis
@@ -870,19 +802,11 @@ songbird_add_qt_test(songbird_udp_relay_diagnosis_tests udp-relay-diagnosis
 
 # When the process hands memory back: the debounce on finished background jobs and the single
 # working-set trim after the window went to the tray. The platform calls are injected, so the
-# timing is tested here and the real Win32 calls only run in the app; the platform source the
-# test does link is the no-op stand-in on Linux/macOS and the real one on Windows.
+# timing is tested here; the platform source (the no-op stand-in on Linux/macOS, the real one on
+# Windows) comes in with songbird_app_objs.
 set(SONGBIRD_PROCESS_MEMORY_TRIM_TEST_SOURCES
     ProcessMemoryTrimCoordinatorTests.cpp
-    ../src/app/ProcessMemoryTrimCoordinator.h
-    ../src/app/ProcessMemoryTrimCoordinator.cpp
-    ../src/platform/ProcessMemory.h
 )
-if(WIN32)
-    list(APPEND SONGBIRD_PROCESS_MEMORY_TRIM_TEST_SOURCES ../src/platform/windows/ProcessMemory.cpp)
-else()
-    list(APPEND SONGBIRD_PROCESS_MEMORY_TRIM_TEST_SOURCES ../src/platform/null/ProcessMemory.cpp)
-endif()
 
 songbird_add_qt_test(songbird_process_memory_trim_tests process-memory-trim
     SOURCES
@@ -910,7 +834,6 @@ songbird_add_qt_test(songbird_network_check_tests network-check
 
 set(SONGBIRD_SUBSCRIPTION_AUTO_UPDATE_TEST_SOURCES
     SubscriptionAutoUpdateLogicTests.cpp
-    ../src/app/SubscriptionAutoUpdateLogic.h
 )
 
 songbird_add_qt_test(songbird_subscription_auto_update_tests subscription-auto-update
@@ -923,87 +846,7 @@ songbird_add_qt_test(songbird_subscription_auto_update_tests subscription-auto-u
 set(SONGBIRD_MAIN_WINDOW_TEST_SOURCES
     MainWindowTests.cpp
     TestSupport.h
-    ../src/subscription/ShareUrlBuilder.h
-    ../src/subscription/ShareUrlBuilder.cpp
-    ../src/subscription/ShareUrlProtocolBuilders.h
-    ../src/subscription/ShareUrlProtocolBuilders.cpp
-    ../src/subscription/ShareUrlBuilderSupport.h
-    ../src/subscription/ShareUrlBuilderSupport.cpp
     ../src/third_party/qrcodegen/qrcodegen.hpp
-    ../src/third_party/qrcodegen/qrcodegen.cpp
-    ../src/ui/mainwindow/MainWindow.h
-    ../src/ui/mainwindow/MainWindow.cpp
-    ../src/ui/mainwindow/LogPanelWidget.h
-    ../src/ui/mainwindow/LogPanelWidget.cpp
-    ../src/ui/mainwindow/LogPanelSupport.h
-    ../src/ui/mainwindow/LogPanelSupport.cpp
-    ../src/ui/mainwindow/BackgroundTaskActionsController.h
-    ../src/ui/mainwindow/BackgroundTaskActionsController.cpp
-    ../src/ui/mainwindow/RoutingModeController.h
-    ../src/ui/mainwindow/RoutingModeController.cpp
-    ../src/ui/mainwindow/SubscriptionViewSupport.h
-    ../src/ui/mainwindow/SubscriptionViewSupport.cpp
-    ../src/ui/mainwindow/SubscriptionViewController.h
-    ../src/ui/mainwindow/SubscriptionViewController.cpp
-    ../src/ui/mainwindow/LocationTabBar.h
-    ../src/ui/mainwindow/LocationTabBar.cpp
-    ../src/ui/mainwindow/ServerWorkspaceWidget.h
-    ../src/ui/mainwindow/ServerWorkspaceWidget.cpp
-    ../src/ui/mainwindow/ServerEmptyStatePolicy.h
-    ../src/ui/mainwindow/ServerTableEmptyStateWidget.h
-    ../src/ui/mainwindow/ServerTableEmptyStateWidget.cpp
-    ../src/ui/mainwindow/MainWindowShortcutController.h
-    ../src/ui/mainwindow/MainWindowShortcutController.cpp
-    ../src/ui/mainwindow/MainWindowTitleSupport.h
-    ../src/ui/mainwindow/MainWindowTitleSupport.cpp
-    ../src/ui/mainwindow/MainWindowToolbarActions.h
-    ../src/ui/mainwindow/MainWindowToolbarActions.cpp
-    ../src/ui/dialogs/ShortcutsCheatSheetDialog.h
-    ../src/ui/dialogs/ShortcutsCheatSheetDialog.cpp
-    ../src/ui/mainwindow/MainWindowConfigState.h
-    ../src/ui/mainwindow/MainWindowConfigState.cpp
-    ../src/ui/mainwindow/MainWindowServerSelectionSupport.h
-    ../src/ui/mainwindow/MainWindowServerSelectionSupport.cpp
-    ../src/ui/mainwindow/WindowLayoutStateSupport.h
-    ../src/ui/mainwindow/WindowLayoutStateSupport.cpp
-    ../src/ui/mainwindow/WindowLayoutStateController.h
-    ../src/ui/mainwindow/WindowLayoutStateController.cpp
-    ../src/ui/mainwindow/ServerListController.h
-    ../src/ui/mainwindow/ServerListController.cpp
-    ../src/ui/mainwindow/SharePanelWidget.h
-    ../src/ui/mainwindow/SharePanelWidget.cpp
-    ../src/ui/mainwindow/StartupOverlayWidget.h
-    ../src/ui/mainwindow/StartupOverlayWidget.cpp
-    ../src/ui/mainwindow/ProxyToolbarController.h
-    ../src/ui/mainwindow/ProxyToolbarController.cpp
-    ../src/ui/mainwindow/ServerSelectionController.h
-    ../src/ui/mainwindow/ServerSelectionController.cpp
-    ../src/ui/mainwindow/ServerActionsController.h
-    ../src/ui/mainwindow/ServerActionsController.cpp
-    ../src/ui/mainwindow/StatusBarSupport.h
-    ../src/ui/mainwindow/StatusBarSupport.cpp
-    ../src/ui/mainwindow/StatusBarController.h
-    ../src/ui/mainwindow/StatusBarController.cpp
-    ../src/ui/mainwindow/ToolbarWidgets.h
-    ../src/ui/mainwindow/ToolbarWidgets.cpp
-    ../src/ui/mainwindow/LogItemDelegate.h
-    ../src/ui/mainwindow/LogItemDelegate.cpp
-    ../src/ui/mainwindow/ServerTableView.h
-    ../src/ui/mainwindow/ServerTableView.cpp
-    ../src/ui/tray/TrayMenuSupport.h
-    ../src/ui/tray/TrayMenuSupport.cpp
-    ../src/ui/models/LogFilterProxyModel.h
-    ../src/ui/models/LogFilterProxyModel.cpp
-    ../src/ui/models/LogListModel.h
-    ../src/ui/models/LogListModel.cpp
-    ../src/ui/models/ServerFilterProxyModel.h
-    ../src/ui/models/ServerFilterProxyModel.cpp
-    ../src/ui/models/ServerTableModel.h
-    ../src/ui/models/ServerTableModel.cpp
-    ../src/ui/models/ServerTableResultStyle.h
-    ../src/ui/qr/QrCodeRenderer.h
-    ../src/ui/qr/QrCodeRenderer.cpp
-    ../src/resources/toolbar_icons.qrc
 )
 
 songbird_add_qt_test(songbird_main_window_tests main-window-log-scroll
@@ -1014,6 +857,7 @@ songbird_add_qt_test(songbird_main_window_tests main-window-log-scroll
         Qt${QT_VERSION_MAJOR}::Widgets
         Qt${QT_VERSION_MAJOR}::Network
         Qt${QT_VERSION_MAJOR}::Svg
+    TEST_RUN_SERIAL
 )
 
 set(SONGBIRD_BACKEND_STACK_SOURCES
@@ -1101,9 +945,6 @@ songbird_add_qt_test(songbird_tun_compat_core_requirement_tests tun-compat-core-
 # is what a test of this rule should not have to set up.
 set(SONGBIRD_SUBSCRIPTION_IMPORT_FAILURE_TEST_SOURCES
     SubscriptionImportFailureTests.cpp
-    ../src/app/SubscriptionImportFailure.h
-    ../src/app/SubscriptionImportFailure.cpp
-    ../src/subscription/SubscriptionUrlImportService.cpp
 )
 
 songbird_add_qt_test(songbird_subscription_import_failure_tests subscription-import-failure
@@ -1272,14 +1113,6 @@ songbird_add_qt_test(songbird_subscription_order_tests subscription-order
 # so list them explicitly here alongside the test file.
 set(SONGBIRD_EXPORT_SERVICE_TEST_SOURCES
     ExportServiceTests.cpp
-    ../src/services/ExportService.h
-    ../src/services/ExportService.cpp
-    ../src/subscription/ShareUrlBuilder.h
-    ../src/subscription/ShareUrlBuilder.cpp
-    ../src/subscription/ShareUrlBuilderSupport.h
-    ../src/subscription/ShareUrlBuilderSupport.cpp
-    ../src/subscription/ShareUrlProtocolBuilders.h
-    ../src/subscription/ShareUrlProtocolBuilders.cpp
 )
 
 songbird_add_qt_test(songbird_export_service_tests export-service
@@ -1332,6 +1165,7 @@ if(WIN32)
             ${SONGBIRD_WINDOWS_TERMINAL_PROXY_SERVICE_TEST_SOURCES}
         LIBRARIES
             Qt${QT_VERSION_MAJOR}::Test
+        TEST_RUN_SERIAL
     )
 endif()
 
@@ -1354,10 +1188,6 @@ songbird_add_qt_test(songbird_location_catalog_tests location-catalog
 # when cleared.
 set(SONGBIRD_SERVER_FILTER_LOCATION_TEST_SOURCES
     ServerFilterProxyModelLocationTests.cpp
-    ../src/ui/models/ServerFilterProxyModel.h
-    ../src/ui/models/ServerFilterProxyModel.cpp
-    ../src/ui/models/ServerTableModel.h
-    ../src/ui/models/ServerTableModel.cpp
 )
 
 songbird_add_qt_test(songbird_server_filter_location_tests server-filter-location
@@ -1417,11 +1247,6 @@ songbird_add_qt_test(songbird_subscription_update_service_tests subscription-upd
 
 set(SONGBIRD_SUBSCRIPTION_WORKFLOW_COORDINATOR_TEST_SOURCES
     SubscriptionWorkflowCoordinatorTests.cpp
-    ../src/app/SubscriptionWorkflowCoordinator.h
-    ../src/app/SubscriptionWorkflowCoordinator.cpp
-    ../src/app/SubscriptionImportFailure.h
-    ../src/app/SubscriptionImportFailure.cpp
-    ../src/subscription/SubscriptionUrlImportService.cpp
 )
 
 songbird_add_qt_test(songbird_subscription_workflow_coordinator_tests subscription-workflow-coordinator
@@ -1435,8 +1260,6 @@ songbird_add_qt_test(songbird_subscription_workflow_coordinator_tests subscripti
 
 set(SONGBIRD_SUBSCRIPTION_URL_IMPORT_SERVICE_TEST_SOURCES
     SubscriptionUrlImportServiceTests.cpp
-    ../src/subscription/SubscriptionUrlImportService.h
-    ../src/subscription/SubscriptionUrlImportService.cpp
 )
 
 songbird_add_qt_test(songbird_subscription_url_import_service_tests subscription-url-import-service
@@ -1448,8 +1271,6 @@ songbird_add_qt_test(songbird_subscription_url_import_service_tests subscription
 
 set(SONGBIRD_ROUTING_SERVICE_TEST_SOURCES
     RoutingServiceTests.cpp
-    ../src/services/RoutingService.h
-    ../src/services/RoutingService.cpp
 )
 
 songbird_add_qt_test(songbird_routing_service_tests routing-service
@@ -1559,7 +1380,6 @@ songbird_add_qt_test(songbird_download_integrity_tests download-integrity
     SOURCES
         DownloadIntegrityTests.cpp
         ../src/common/DownloadIntegrity.h
-        ../src/common/GitHubMirrorHelper.h
     LIBRARIES
         Qt${QT_VERSION_MAJOR}::Test
 )
@@ -1594,9 +1414,7 @@ songbird_add_qt_test(songbird_json_three_way_merge_tests json-three-way-merge
 set(SONGBIRD_STARTUP_SEQUENCER_TEST_SOURCES
     StartupSequencerTests.cpp
     ../src/common/StartupSequencer.h
-    ../src/app/StartupBanner.h
     ../src/app/StartupCorePromptPolicy.h
-    ../src/app/StartupWindowPolicy.h
 )
 
 songbird_add_qt_test(songbird_startup_sequencer_tests startup-sequencer
@@ -1686,12 +1504,6 @@ songbird_add_qt_test(songbird_ui_language_tests ui-language
 
 set(SONGBIRD_APP_UPDATE_SERVICE_TEST_SOURCES
     AppUpdateServiceTests.cpp
-    ../src/services/AppUpdateService.h
-    ../src/services/AppUpdateService.cpp
-    ../src/services/AppUpdateReleaseMetadata.h
-    ../src/services/AppUpdateReleaseMetadata.cpp
-    ../src/common/GitHubMirrorHelper.h
-    ../src/common/GitHubUrls.h
 )
 
 songbird_add_qt_test(songbird_app_update_service_tests app-update-service
@@ -1705,19 +1517,7 @@ songbird_add_qt_test(songbird_app_update_service_tests app-update-service
 
 set(SONGBIRD_APP_UPDATE_CHECK_COORDINATOR_TEST_SOURCES
     AppUpdateCheckCoordinatorTests.cpp
-    ../src/app/AppUpdateCheckCoordinator.h
-    ../src/app/AppUpdateCheckCoordinator.cpp
-    ../src/app/AppUpdateCheckPresentation.h
-    ../src/app/AppUpdateCheckPresentation.cpp
-    ../src/app/AppUpdateInstallOutcome.h
-    ../src/app/AppUpdateInstallOutcome.cpp
     ../src/services/CoreUpdateVersion.h
-    ../src/services/AppUpdateService.h
-    ../src/services/AppUpdateService.cpp
-    ../src/services/AppUpdateReleaseMetadata.h
-    ../src/services/AppUpdateReleaseMetadata.cpp
-    ../src/common/GitHubMirrorHelper.h
-    ../src/common/GitHubUrls.h
 )
 
 songbird_add_qt_test(songbird_app_update_check_coordinator_tests app-update-check-coordinator
@@ -1810,14 +1610,10 @@ songbird_add_qt_test(songbird_protocol_core_compat_tests protocol-core-compat
 
 set(SONGBIRD_END_TO_END_SMOKE_TEST_SOURCES
     EndToEndSmokeTests.cpp
-    ../src/common/GitHubMirrorHelper.h
-    ../src/common/GitHubUrls.h
     ../src/runtime/CoreLifecycleService.h
     ../src/runtime/CoreLifecycleService.cpp
     ../src/runtime/TunCompatCoreRequirement.h
     ../src/services/SpeedTestServiceInternal.h
-    ../src/ui/dialogs/SubscriptionSettingsPageWidget.h
-    ../src/ui/dialogs/SubscriptionSettingsPageWidget.cpp
 )
 
 songbird_add_qt_test(songbird_end_to_end_smoke_tests end-to-end-smoke
@@ -1845,87 +1641,7 @@ songbird_add_qt_test(songbird_end_to_end_smoke_tests end-to-end-smoke
 # cores; run it manually when a 24-hour memory report lands.
 set(SONGBIRD_MEMORY_SOAK_TEST_SOURCES
     MemorySoakTests.cpp
-    ../src/subscription/ShareUrlBuilder.h
-    ../src/subscription/ShareUrlBuilder.cpp
-    ../src/subscription/ShareUrlProtocolBuilders.h
-    ../src/subscription/ShareUrlProtocolBuilders.cpp
-    ../src/subscription/ShareUrlBuilderSupport.h
-    ../src/subscription/ShareUrlBuilderSupport.cpp
     ../src/third_party/qrcodegen/qrcodegen.hpp
-    ../src/third_party/qrcodegen/qrcodegen.cpp
-    ../src/ui/mainwindow/MainWindow.h
-    ../src/ui/mainwindow/MainWindow.cpp
-    ../src/ui/mainwindow/LogPanelWidget.h
-    ../src/ui/mainwindow/LogPanelWidget.cpp
-    ../src/ui/mainwindow/LogPanelSupport.h
-    ../src/ui/mainwindow/LogPanelSupport.cpp
-    ../src/ui/mainwindow/BackgroundTaskActionsController.h
-    ../src/ui/mainwindow/BackgroundTaskActionsController.cpp
-    ../src/ui/mainwindow/RoutingModeController.h
-    ../src/ui/mainwindow/RoutingModeController.cpp
-    ../src/ui/mainwindow/SubscriptionViewSupport.h
-    ../src/ui/mainwindow/SubscriptionViewSupport.cpp
-    ../src/ui/mainwindow/SubscriptionViewController.h
-    ../src/ui/mainwindow/SubscriptionViewController.cpp
-    ../src/ui/mainwindow/LocationTabBar.h
-    ../src/ui/mainwindow/LocationTabBar.cpp
-    ../src/ui/mainwindow/ServerWorkspaceWidget.h
-    ../src/ui/mainwindow/ServerWorkspaceWidget.cpp
-    ../src/ui/mainwindow/ServerEmptyStatePolicy.h
-    ../src/ui/mainwindow/ServerTableEmptyStateWidget.h
-    ../src/ui/mainwindow/ServerTableEmptyStateWidget.cpp
-    ../src/ui/mainwindow/MainWindowShortcutController.h
-    ../src/ui/mainwindow/MainWindowShortcutController.cpp
-    ../src/ui/mainwindow/MainWindowTitleSupport.h
-    ../src/ui/mainwindow/MainWindowTitleSupport.cpp
-    ../src/ui/mainwindow/MainWindowToolbarActions.h
-    ../src/ui/mainwindow/MainWindowToolbarActions.cpp
-    ../src/ui/dialogs/ShortcutsCheatSheetDialog.h
-    ../src/ui/dialogs/ShortcutsCheatSheetDialog.cpp
-    ../src/ui/mainwindow/MainWindowConfigState.h
-    ../src/ui/mainwindow/MainWindowConfigState.cpp
-    ../src/ui/mainwindow/MainWindowServerSelectionSupport.h
-    ../src/ui/mainwindow/MainWindowServerSelectionSupport.cpp
-    ../src/ui/mainwindow/WindowLayoutStateSupport.h
-    ../src/ui/mainwindow/WindowLayoutStateSupport.cpp
-    ../src/ui/mainwindow/WindowLayoutStateController.h
-    ../src/ui/mainwindow/WindowLayoutStateController.cpp
-    ../src/ui/mainwindow/ServerListController.h
-    ../src/ui/mainwindow/ServerListController.cpp
-    ../src/ui/mainwindow/SharePanelWidget.h
-    ../src/ui/mainwindow/SharePanelWidget.cpp
-    ../src/ui/mainwindow/StartupOverlayWidget.h
-    ../src/ui/mainwindow/StartupOverlayWidget.cpp
-    ../src/ui/mainwindow/ProxyToolbarController.h
-    ../src/ui/mainwindow/ProxyToolbarController.cpp
-    ../src/ui/mainwindow/ServerSelectionController.h
-    ../src/ui/mainwindow/ServerSelectionController.cpp
-    ../src/ui/mainwindow/ServerActionsController.h
-    ../src/ui/mainwindow/ServerActionsController.cpp
-    ../src/ui/mainwindow/StatusBarSupport.h
-    ../src/ui/mainwindow/StatusBarSupport.cpp
-    ../src/ui/mainwindow/StatusBarController.h
-    ../src/ui/mainwindow/StatusBarController.cpp
-    ../src/ui/mainwindow/ToolbarWidgets.h
-    ../src/ui/mainwindow/ToolbarWidgets.cpp
-    ../src/ui/mainwindow/LogItemDelegate.h
-    ../src/ui/mainwindow/LogItemDelegate.cpp
-    ../src/ui/mainwindow/ServerTableView.h
-    ../src/ui/mainwindow/ServerTableView.cpp
-    ../src/ui/tray/TrayMenuSupport.h
-    ../src/ui/tray/TrayMenuSupport.cpp
-    ../src/ui/models/LogFilterProxyModel.h
-    ../src/ui/models/LogFilterProxyModel.cpp
-    ../src/ui/models/LogListModel.h
-    ../src/ui/models/LogListModel.cpp
-    ../src/ui/models/ServerFilterProxyModel.h
-    ../src/ui/models/ServerFilterProxyModel.cpp
-    ../src/ui/models/ServerTableModel.h
-    ../src/ui/models/ServerTableModel.cpp
-    ../src/ui/models/ServerTableResultStyle.h
-    ../src/ui/qr/QrCodeRenderer.h
-    ../src/ui/qr/QrCodeRenderer.cpp
-    ../src/resources/toolbar_icons.qrc
 )
 
 songbird_add_qt_test(songbird_memory_soak_tests memory-soak

@@ -385,8 +385,11 @@ else()
     )
 endif()
 
-set(SONGBIRD_SOURCES
-    app/main.cpp
+# Everything below main() that only the application (and the tests that drive it) compiles:
+# the composition root and the UI. It is an object library so the test targets link the same
+# objects instead of compiling the same files again under each of them -- 136 such references
+# across the suites were more than half of the CI's compile units.
+set(SONGBIRD_APP_SOURCES
     app/AppBootstrap.h
     app/AppBootstrap.cpp
     app/AppBootstrapObjects.h
@@ -611,7 +614,7 @@ set(SONGBIRD_SOURCES
 # other platform does -- so the composition root gates it on Q_OS_WIN instead of an
 # implementation existing here.
 if(WIN32)
-    list(APPEND SONGBIRD_SOURCES
+    list(APPEND SONGBIRD_APP_SOURCES
         platform/windows/ProcessMemory.cpp
         platform/windows/WindowsAutoRunService.h
         platform/windows/WindowsAutoRunService.cpp
@@ -621,14 +624,14 @@ if(WIN32)
         platform/windows/WindowsUwpLoopbackSupport.cpp
     )
 elseif(APPLE)
-    list(APPEND SONGBIRD_SOURCES
+    list(APPEND SONGBIRD_APP_SOURCES
         platform/macos/MacAutoRunService.h
         platform/macos/MacAutoRunService.cpp
         # macOS has no heap or working-set hand-back worth making; it shares the no-op.
         platform/null/ProcessMemory.cpp
     )
 else()
-    list(APPEND SONGBIRD_SOURCES
+    list(APPEND SONGBIRD_APP_SOURCES
         platform/null/ProcessMemory.cpp
     )
 endif()
@@ -645,7 +648,7 @@ if(WIN32 AND MSVC)
         ${CMAKE_CURRENT_BINARY_DIR}/SongBird.rc
         @ONLY
     )
-    list(APPEND SONGBIRD_SOURCES
+    list(APPEND SONGBIRD_APP_SOURCES
         ${CMAKE_CURRENT_BINARY_DIR}/SongBird.rc
     )
 endif()
@@ -741,7 +744,7 @@ if(SONGBIRD_TRANSLATION_QM_FILES OR SONGBIRD_QT_TRANSLATION_QM_FILES)
         OBJECT_DEPENDS "${SONGBIRD_TRANSLATION_QM_FILES}"
     )
 
-    list(APPEND SONGBIRD_SOURCES "${SONGBIRD_TRANSLATIONS_QRC}")
+    list(APPEND SONGBIRD_APP_SOURCES "${SONGBIRD_TRANSLATIONS_QRC}")
 else()
     message(WARNING
         "No translations will be embedded: neither Qt LinguistTools nor any compiled .qm file was "
@@ -805,10 +808,10 @@ if(QT_VERSION_MAJOR GREATER_EQUAL 6)
     qt_add_executable(songbird
         MANUAL_FINALIZATION
         WIN32
-        ${SONGBIRD_SOURCES}
+        app/main.cpp
     )
 else()
-    add_executable(songbird WIN32 ${SONGBIRD_SOURCES})
+    add_executable(songbird WIN32 app/main.cpp)
 endif()
 
 target_include_directories(songbird
@@ -838,6 +841,29 @@ endfunction()
 songbird_exclude_qt_bearer_plugins(songbird)
 songbird_exclude_qt_bearer_plugins(songbird_shared_objs)
 
+add_library(songbird_app_objs OBJECT
+    ${SONGBIRD_APP_SOURCES}
+)
+
+target_include_directories(songbird_app_objs
+    PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+target_link_libraries(songbird_app_objs
+    PUBLIC
+        songbird_shared_objs
+        Qt${QT_VERSION_MAJOR}::Core
+        Qt${QT_VERSION_MAJOR}::Gui
+        Qt${QT_VERSION_MAJOR}::Widgets
+        Qt${QT_VERSION_MAJOR}::Network
+        Qt${QT_VERSION_MAJOR}::Svg
+)
+
+if(MSVC)
+    target_compile_options(songbird_app_objs PRIVATE /Z7)
+endif()
+target_sources(songbird PRIVATE $<TARGET_OBJECTS:songbird_app_objs>)
 target_compile_definitions(songbird
     PRIVATE
         SONGBIRD_APP_VERSION="${SONGBIRD_DISPLAY_VERSION}"

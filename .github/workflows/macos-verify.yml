@@ -109,8 +109,8 @@ jobs:
           # cost four runs before one went through, and the script is deterministic, so a
           # single re-run of the failed tests is the honest answer to an environment that
           # loses a process. A genuine failure still fails the second time.
-          ctest --test-dir build -LE smoke --output-on-failure \
-            || ctest --test-dir build -LE smoke --output-on-failure --rerun-failed
+          ctest --test-dir build -LE smoke --output-on-failure -j 4 \
+            || ctest --test-dir build -LE smoke --output-on-failure -j 4 --rerun-failed
 
       - name: Deploy Qt into the bundle
         run: |
