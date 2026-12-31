@@ -365,6 +365,12 @@ private:
     bool backgroundTaskCancellable_ = false;
     bool coreStartupChecklistVisible_ = false;
     bool coreStartupChecklistFailed_ = false;
+    // One overlay serves both the startup checklist and subscription
+    // updates; the checklist owns it while visible (a failure panel kept
+    // for dismissal must not be overwritten or hidden by an update that
+    // starts and finishes behind it), and the update state is remembered
+    // so its overlay can be restored when the checklist goes away.
+    bool subscriptionUpdateRunning_ = false;
     QString backgroundTaskDescription_;
     QString appVersionStatusText_;
     QString appUpdateStatusText_;

@@ -455,6 +455,13 @@ void SubscriptionWorkflowCoordinator::finishOnUiThread(
     }
     clearActiveWorker(token);
     if (!backgroundTasks_.isCurrent(token)) {
+        // Superseded or cancelled elsewhere: the result is dropped, but if
+        // no newer subscription task took over, the update overlay this
+        // task raised has no other owner left to hide it.
+        if (!backgroundTasks_.isKindActive(BackgroundTaskCoordinator::Kind::SubscriptionUpdate)
+            && uiCallbacks_.setSubscriptionUpdateRunning) {
+            uiCallbacks_.setSubscriptionUpdateRunning(false);
+        }
         return;
     }
 

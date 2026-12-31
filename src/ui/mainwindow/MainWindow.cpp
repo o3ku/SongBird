@@ -498,11 +498,18 @@ bool MainWindow::requestExit()
 
 void MainWindow::setSubscriptionUpdateRunning(bool running)
 {
+    subscriptionUpdateRunning_ = running;
     backgroundTaskDescription_ = running ? tr("Updating subscriptions...") : QString();
-    if (running) {
-        startupOverlay_->showChecklist(tr("Updating subscriptions..."), {});
-    } else {
-        startupOverlay_->hideOverlay();
+    // The startup checklist owns the shared overlay while it is visible:
+    // an update starting behind a failure panel must not overwrite it, and
+    // the update finishing must not hide it (the failure flags and the
+    // Retry/Close actions would be stranded with no panel to act on).
+    if (!coreStartupChecklistVisible_) {
+        if (running) {
+            startupOverlay_->showChecklist(tr("Updating subscriptions..."), {});
+        } else {
+            startupOverlay_->hideOverlay();
+        }
     }
     applyBackgroundTaskRunningState(running);
 }
@@ -523,7 +530,13 @@ void MainWindow::clearCoreStartupChecklist()
 {
     coreStartupChecklistVisible_ = false;
     coreStartupChecklistFailed_ = false;
-    startupOverlay_->hideOverlay();
+    // A subscription update may still be running behind the checklist; its
+    // overlay comes back instead of the window going bare mid-update.
+    if (subscriptionUpdateRunning_) {
+        startupOverlay_->showChecklist(tr("Updating subscriptions..."), {});
+    } else {
+        startupOverlay_->hideOverlay();
+    }
     updateActionState();
 }
 
@@ -998,10 +1011,7 @@ void MainWindow::setupUi()
     connect(startupOverlay_, &StartupOverlayWidget::retryRequested,
             this, &MainWindow::retryCoreStartupRequested);
     connect(startupOverlay_, &StartupOverlayWidget::dismissRequested, this, [this]() {
-        coreStartupChecklistVisible_ = false;
-        coreStartupChecklistFailed_ = false;
-        startupOverlay_->hideOverlay();
-        updateActionState();
+        clearCoreStartupChecklist();
     });
 
     updateWindowTitle();

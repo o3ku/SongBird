@@ -145,6 +145,7 @@ private slots:
     void reorderSubscriptionsMenuReachesAHiddenSubscription();
     void rebuiltTabsAreNotReportedAsAUserReorder();
     void coreStartupChecklistOverlayCoversMainWindowUntilCleared();
+    void subscriptionUpdateOverlayDoesNotStealTheChecklistOverlay();
     void coreStartupChecklistOverlayUpdatesExistingRows();
     void coreStartupChecklistOverlayShowsCoreDownloadProgress();
     void coreStartupChecklistOverlayShowsGeoDownloadProgress();
@@ -3497,6 +3498,51 @@ void MainWindowTests::coreStartupChecklistOverlayCoversMainWindowUntilCleared()
     QCOMPARE(failedLabels.at(0)->mapTo(contentWidget, QPoint(0, 0)).y(), firstItemYBeforeFailure);
 
     dismissButton->click();
+    QCoreApplication::processEvents();
+    QVERIFY(overlay->isHidden());
+}
+
+// One overlay serves the startup checklist and subscription updates. A
+// failure panel kept for dismissal owns it: an update starting and
+// finishing behind it must neither overwrite nor hide it, and clearing the
+// checklist while an update still runs restores the update overlay.
+void MainWindowTests::subscriptionUpdateOverlayDoesNotStealTheChecklistOverlay()
+{
+    MainWindow window;
+    window.setConfig(createServerSelectionConfig());
+    window.resize(900, 600);
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* overlay = window.findChild<QWidget*>(QStringLiteral("loadingOverlay"));
+    QVERIFY(overlay != nullptr);
+    auto* titleLabel = overlay->findChild<QLabel*>(QStringLiteral("loadingTitleLabel"));
+    QVERIFY(titleLabel != nullptr);
+
+    window.setCoreStartupChecklist({
+        checklistItem(0x274C, QStringLiteral("Start core process - executable missing"))
+    });
+    QCoreApplication::processEvents();
+    QVERIFY(!overlay->isHidden());
+    QCOMPARE(titleLabel->text(), QStringLiteral("Proxy startup failed"));
+
+    window.setSubscriptionUpdateRunning(true);
+    QCoreApplication::processEvents();
+    QVERIFY(!overlay->isHidden());
+    QCOMPARE(titleLabel->text(), QStringLiteral("Proxy startup failed"));
+
+    window.setSubscriptionUpdateRunning(false);
+    QCoreApplication::processEvents();
+    QVERIFY(!overlay->isHidden());
+    QCOMPARE(titleLabel->text(), QStringLiteral("Proxy startup failed"));
+
+    window.setSubscriptionUpdateRunning(true);
+    window.clearCoreStartupChecklist();
+    QCoreApplication::processEvents();
+    QVERIFY(!overlay->isHidden());
+    QCOMPARE(titleLabel->text(), QStringLiteral("Updating subscriptions..."));
+
+    window.setSubscriptionUpdateRunning(false);
     QCoreApplication::processEvents();
     QVERIFY(overlay->isHidden());
 }
