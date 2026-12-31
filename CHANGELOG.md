@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Fix: returning to the window after a long spell in the background no longer shows a blank client area. The title bar is painted by the OS while the content's backing store can be discarded while occluded or minimized, and no paint followed on return; a return after at least a minute away now forces one full repaint, while ordinary switching stays repaint-free.
+- Fix: the startup checklist's detail column is no longer clipped. The item label claimed the row's spare width and starved the detail down to a narrow strip, where text elided for a wide column wrapped into more lines than the row height allowed; the label now takes only its own width, the detail gets the rest, and the row height follows the wrapped line count.
 - Feature: the Configuration Backup section gains a "Backups to keep" count (default 10, range 1-50, editable while startup backup is on; lowering it prunes older backups on the next backup, manual and pre-restore backups included) and a Restore Backup button beside Back Up Now, so manual backup and restore sit together (the bottom Restore Backup button remains).
 
 - Fix: subscription label nodes survive deduplication. Providers publish remaining-traffic and expiry-date labels that share one endpoint and credentials and differ only in remarks; the import dedupe key now includes the remarks, so the labels are kept while exact repeats are still removed (issue #29).
