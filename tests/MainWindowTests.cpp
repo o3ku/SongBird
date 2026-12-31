@@ -5383,6 +5383,11 @@ void MainWindowTests::logPanelHeaderOffersCopyClearCountAndScrollbar()
     QVERIFY(copyAllButton != nullptr);
     QVERIFY(clearButton != nullptr);
     QVERIFY(filterEdit != nullptr);
+    // Icon-only squares, exactly the filter box's height.
+    QVERIFY(!copyAllButton->icon().isNull());
+    QVERIFY(!clearButton->icon().isNull());
+    QCOMPARE(copyAllButton->height(), filterEdit->sizeHint().height());
+    QCOMPARE(clearButton->height(), filterEdit->sizeHint().height());
 
     QCOMPARE(logView->verticalScrollBarPolicy(), Qt::ScrollBarAsNeeded);
     // Long lines wrap; there is no horizontal scrollbar to hide behind.

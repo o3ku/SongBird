@@ -4,6 +4,8 @@
         <file alias="logo.svg">logo.svg</file>
         <file alias="logo-fire.svg">logo-fire.svg</file>
 
+        <file alias="copy.svg">copy.svg</file>
+        <file alias="trash.svg">trash.svg</file>
         <file alias="down.svg">down.svg</file>
         <file alias="up.svg">up.svg</file>
         <file alias="chevron-down.svg">chevron-down.svg</file>

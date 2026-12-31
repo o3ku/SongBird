@@ -196,7 +196,7 @@ SubscriptionSettingsPageWidget::SubscriptionSettingsPageWidget(QWidget* parent)
     autoUpdateIntervalSpin_->setRange(
         SubscriptionAutoUpdateInterval::kMinimumHours, SubscriptionAutoUpdateInterval::kMaximumHours);
     autoUpdateIntervalSpin_->setSuffix(tr(" h"));
-    autoUpdateIntervalSpin_->setFixedWidth(72);
+    AppTheme::capSpinBoxWidth(autoUpdateIntervalSpin_);
     autoUpdateCheck_->setToolTip(tr(
         "While enabled, subscriptions older than this interval are refreshed through the same "
         "background path as a manual update (conditional requests, serial batches)."));

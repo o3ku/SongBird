@@ -80,7 +80,6 @@ LogPanelWidget::LogPanelWidget(QWidget* parent)
     logCopyAllButton_ = new QToolButton(logHeaderRow_);
     logCopyAllButton_->setObjectName(QStringLiteral("logCopyAllButton"));
     AppTheme::applyCompactFont(logCopyAllButton_);
-    logCopyAllButton_->setText(tr("Copy All"));
     logCopyAllButton_->setToolTip(tr("Copy All"));
     logCopyAllButton_->setAutoRaise(true);
     logHeaderLayout->addWidget(logCopyAllButton_);
@@ -88,7 +87,6 @@ LogPanelWidget::LogPanelWidget(QWidget* parent)
     logClearButton_ = new QToolButton(logHeaderRow_);
     logClearButton_->setObjectName(QStringLiteral("logClearButton"));
     AppTheme::applyCompactFont(logClearButton_);
-    logClearButton_->setText(tr("Clear"));
     logClearButton_->setToolTip(tr("Clear"));
     logClearButton_->setAutoRaise(true);
     logHeaderLayout->addWidget(logClearButton_);
@@ -111,6 +109,14 @@ LogPanelWidget::LogPanelWidget(QWidget* parent)
     LogUi::configureContentSizedLineEdit(logFilterEdit_, LogUi::HeaderFilterMinimumCharacters);
     const int logFilterHeight = logFilterEdit_->sizeHint().height();
     logStickToBottomButton_->setFixedSize(logFilterHeight, logFilterHeight);
+    // Icon-only squares at the filter's height: text buttons carried the
+    // QToolButton padding and stood taller than the filter box beside them.
+    logCopyAllButton_->setFixedSize(logFilterHeight, logFilterHeight);
+    logClearButton_->setFixedSize(logFilterHeight, logFilterHeight);
+    const int logIconSize = qMax(12, logFilterHeight - 8);
+    logCopyAllButton_->setIconSize(QSize(logIconSize, logIconSize));
+    logClearButton_->setIconSize(QSize(logIconSize, logIconSize));
+    refreshThemeAssets();
     logHeaderLayout->addWidget(logFilterEdit_);
 
     logPanelLayout->addWidget(logHeaderRow_);
@@ -449,6 +455,13 @@ void LogPanelWidget::refreshThemeAssets()
     QPalette countPalette = logCountLabel_->palette();
     countPalette.setColor(QPalette::WindowText, QColor(AppTheme::mutedTextColor()));
     logCountLabel_->setPalette(countPalette);
+
+    if (logCopyAllButton_ != nullptr) {
+        logCopyAllButton_->setIcon(AppTheme::themedSvgIcon(QStringLiteral(":/app/copy.svg")));
+    }
+    if (logClearButton_ != nullptr) {
+        logClearButton_->setIcon(AppTheme::themedSvgIcon(QStringLiteral(":/app/trash.svg")));
+    }
 }
 
 void LogPanelWidget::showLogContextMenu(const QPoint& position)

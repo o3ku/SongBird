@@ -370,6 +370,10 @@
 <context>
     <name>AppBootstrap</name>
     <message>
+        <source>TUN mode requires administrator privileges on Windows. Run SongBird as administrator before starting the core.</source>
+        <translation>TUN 模式在 Windows 上需要管理员权限。请先以管理员身份运行 SongBird 再启动核心。</translation>
+    </message>
+    <message>
         <source>TUN traffic is down</source>
         <translation>TUN 流量已中断</translation>
     </message>
@@ -2265,14 +2269,6 @@ The running core will be stopped before installation if needed.</source>
     <message>
         <source>Keeps rotating copies of the configuration in the backups folder next to it, so a bad edit or a failed update can be rolled back with Restore Backup. Turning it off only skips the startup backup; Back Up Now and the backup taken before a restore still run.</source>
         <translation>在配置旁的 backups 文件夹中保留轮转的配置副本，改坏配置或更新失败时可用「恢复备份」回滚。关闭后仅跳过启动备份；「立即备份」和恢复前自动备份仍会执行。</translation>
-    </message>
-    <message>
-        <source>Back Up Now</source>
-        <translation>立即备份</translation>
-    </message>
-    <message>
-        <source>Backs up the last saved configuration. Unsaved edits in this dialog are not included; press OK first if they should be part of the backup.</source>
-        <translation>备份上次已保存的配置。本对话框中未保存的修改不包含在内；如需包含，请先点「确定」保存。</translation>
     </message>
     <message>
         <source>Backup directory is unavailable.</source>
@@ -4287,6 +4283,14 @@ This setting still controls the fallback when the whole group fails.</source>
 </context>
 <context>
     <name>SettingsDialog</name>
+    <message>
+        <source>Back Up Now</source>
+        <translation>立即备份</translation>
+    </message>
+    <message>
+        <source>Backs up the last saved configuration. Unsaved edits in this dialog are not included; press OK first if they should be part of the backup.</source>
+        <translation>备份上次已保存的配置。本对话框中未保存的修改不包含在内；如需包含，请先点「确定」保存。</translation>
+    </message>
     <message>
         <source>Cancel</source>
         <translation>取消</translation>

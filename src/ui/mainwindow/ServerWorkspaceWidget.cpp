@@ -276,7 +276,9 @@ ServerWorkspaceWidget::ServerWorkspaceWidget(
     subscriptionTabBarContainer->setAttribute(Qt::WA_StyledBackground, true);
     auto* subscriptionTabBarLayout = new QHBoxLayout(subscriptionTabBarContainer);
     subscriptionTabBarLayout->setContentsMargins(4, 4, 4, 4);
-    subscriptionTabBarLayout->setSpacing(6);
+    // Spacing matches the 4px side margins, so the gap between the grouping
+    // toggle and the first tab reads the same as the gap at the bar's edge.
+    subscriptionTabBarLayout->setSpacing(4);
 
     // The grouping toggle, leftmost in the bar so it reads as acting on the tabs to its right.
     // Checkable rather than two buttons: the state is "which mode am I in", and the checked look

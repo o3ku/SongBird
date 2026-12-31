@@ -16,6 +16,7 @@
 #include <QVBoxLayout>
 
 #include "runtime/ProtocolCoreCompat.h"
+#include "ui/theme/AppTheme.h"
 
 CustomServerDialog::CustomServerDialog(QWidget* parent)
     : QDialog(parent)
@@ -110,6 +111,8 @@ void CustomServerDialog::setupUi()
     preSocksPortSpin_ = new QSpinBox(this);
     preSocksPortSpin_->setRange(0, 65535);
     preSocksPortSpin_->setSpecialValueText(tr("Disabled"));
+    AppTheme::capComboBoxWidth(coreCombo_);
+    AppTheme::capSpinBoxWidth(preSocksPortSpin_);
 
     buttonBox_ = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     DialogUtils::localizeStandardDialogButtonBox(buttonBox_);

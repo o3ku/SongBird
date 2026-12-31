@@ -157,6 +157,7 @@ void CoreSettingsPageWidget::setupUi()
         serveStaleCheck_,
         parallelQueryCheck_,
         directExpectedIpsEdit_});
+    AppTheme::capComboBoxWidth(mux4SboxProtocolCombo_);
 
     coreProtocolEntries_ = CoreSettingsPageSupport::coreProtocolEntries();
     const QList<CoreType> allCores = orderedCoreTypes();

@@ -19,6 +19,8 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include "ui/theme/AppTheme.h"
+
 void AddServerDialog::setupUi()
 {
     setWindowTitle(tr("Add Server"));
@@ -225,6 +227,12 @@ void AddServerDialog::setupUi()
     naiveLayout->addRow(naivePasswordLabel_, naivePasswordEdit_);
     naiveLayout->addRow(QString(), naiveQuicCheck_);
     naiveLayout->addRow(naiveInsecureConcurrencyLabel_, naiveInsecureConcurrencySpin_);
+
+    AppTheme::capComboBoxWidth(typeCombo_);
+    AppTheme::capSpinBoxWidth(portSpin_);
+    AppTheme::capSpinBoxWidth(alterIdSpin_);
+    AppTheme::capSpinBoxWidth(wireguardMtuSpin_);
+    AppTheme::capSpinBoxWidth(naiveInsecureConcurrencySpin_);
 
     buttonBox_ = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     DialogUtils::localizeStandardDialogButtonBox(buttonBox_);
