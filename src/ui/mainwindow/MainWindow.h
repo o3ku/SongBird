@@ -416,6 +416,11 @@ private:
     bool initialCurrentServerRevealScheduled_ = false;
     bool initialCurrentServerRevealDone_ = false;
     bool compactMode_ = false;
+    // When the window last lost activation (epoch ms, 0 while active). A long
+    // spell in the background can leave the whole client area blank on return
+    // -- title bar painted by the OS, content never repainted -- so a return
+    // after a long absence forces one full repaint. Short switches do not.
+    qint64 inactiveSinceMs_ = 0;
     // The location item selected in location mode, kept so the toggle remembers it while the
     // other mode is active and the capture can write it to the ui state. Subscription view keeps
     // its selection through the controller's own tab key; locations have no controller-side

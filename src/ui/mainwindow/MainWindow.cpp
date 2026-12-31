@@ -1925,8 +1925,34 @@ void MainWindow::changeEvent(QEvent* event)
     // left behind, and "left behind" is the moment they look at something else or come back to this
     // window. A modal dialog closing returns the activation here too, which is what makes a hide
     // followed by "settings -> OK" reachable without a wait.
-    if (event != nullptr && event->type() == QEvent::ActivationChange && isActiveWindow()) {
-        emit pendingEditsCheckpointReached();
+    if (event != nullptr && event->type() == QEvent::ActivationChange) {
+        if (isActiveWindow()) {
+            // Returning after a long spell in the background can show a blank
+            // client area: the OS paints the title bar, but the content's
+            // backing store was discarded while occluded/minimized and no
+            // paint follows. One forced full repaint on a long-absence return
+            // clears it; ordinary switching stays repaint-free.
+            constexpr qint64 kLongBackgroundMs = 60 * 1000;
+            if (inactiveSinceMs_ != 0
+                && QDateTime::currentMSecsSinceEpoch() - inactiveSinceMs_ >= kLongBackgroundMs) {
+                QTimer::singleShot(0, this, [this]() {
+                    update();
+                    if (centralWidget() != nullptr) {
+                        centralWidget()->update();
+                    }
+                    if (menuBar() != nullptr) {
+                        menuBar()->update();
+                    }
+                    if (statusBar() != nullptr) {
+                        statusBar()->update();
+                    }
+                });
+            }
+            inactiveSinceMs_ = 0;
+            emit pendingEditsCheckpointReached();
+        } else if (inactiveSinceMs_ == 0) {
+            inactiveSinceMs_ = QDateTime::currentMSecsSinceEpoch();
+        }
     }
 }
 
