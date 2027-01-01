@@ -2,6 +2,7 @@
 
 #include "domain/models/Config.h"
 #include "persistence/IConfigRepository.h"
+#include "domain/models/RoutingProfiles.h"
 #include "services/RoutingService.h"
 
 namespace {
@@ -66,6 +67,8 @@ private slots:
     void normalizeValuesRemovesEmptyAndDuplicates();
     void isMeaningfulRuleRejectsEmptyRule();
     void isMeaningfulRuleAcceptsRuleWithOnlyOutboundTag();
+    void legacyBuiltinModesMigrateToRule();
+    void builtinModesAreRuleGlobalDirect();
 };
 
 void RoutingServiceTests::saveRoutingTrimsRemarksAndRemovesEmptyRules()
@@ -178,11 +181,11 @@ void RoutingServiceTests::setRoutingModeBasicUnlocksAllItems()
     RoutingService service(mock);
 
     Config config = mock.config_;
-    const OperationResult result = service.setRoutingMode(config, QStringLiteral("builtin:whitelist"));
+    const OperationResult result = service.setRoutingMode(config, QStringLiteral("builtin:rule"));
     QVERIFY(result.success);
     QVERIFY(!config.collection().customRoutingItems[0].locked);
     QVERIFY(!config.collection().customRoutingItems[1].locked);
-    QCOMPARE(config.collection().routingModeId, QStringLiteral("builtin:whitelist"));
+    QCOMPARE(config.collection().routingModeId, QStringLiteral("builtin:rule"));
 }
 
 void RoutingServiceTests::setRoutingModeAdvancedLocksSelectedIndex()
@@ -192,11 +195,11 @@ void RoutingServiceTests::setRoutingModeAdvancedLocksSelectedIndex()
     RoutingService service(mock);
 
     Config config = mock.config_;
-    const OperationResult result = service.setRoutingMode(config, QStringLiteral("builtin:blacklist"));
+    const OperationResult result = service.setRoutingMode(config, QStringLiteral("builtin:direct"));
     QVERIFY(result.success);
     QVERIFY(!config.collection().customRoutingItems[0].locked);
     QVERIFY(!config.collection().customRoutingItems[1].locked);
-    QCOMPARE(config.collection().routingModeId, QStringLiteral("builtin:blacklist"));
+    QCOMPARE(config.collection().routingModeId, QStringLiteral("builtin:direct"));
 }
 
 void RoutingServiceTests::setRoutingModeAdvancedClampsNegativeIndex()
@@ -206,10 +209,10 @@ void RoutingServiceTests::setRoutingModeAdvancedClampsNegativeIndex()
     RoutingService service(mock);
 
     Config config = mock.config_;
-    const OperationResult result = service.setRoutingMode(config, QStringLiteral("builtin:whitelist"));
+    const OperationResult result = service.setRoutingMode(config, QStringLiteral("builtin:rule"));
     QVERIFY(result.success);
     QVERIFY(!config.collection().customRoutingItems[0].locked);
-    QCOMPARE(config.collection().routingModeId, QStringLiteral("builtin:whitelist"));
+    QCOMPARE(config.collection().routingModeId, QStringLiteral("builtin:rule"));
 }
 
 void RoutingServiceTests::selectRoutingLocksOnlySelectedIndex()
@@ -284,6 +287,31 @@ void RoutingServiceTests::isMeaningfulRuleAcceptsRuleWithOnlyOutboundTag()
 
     service.saveRouting(config, items, true, 0);
     QCOMPARE(mock.config_.collection().customRoutingItems[0].rules.size(), 1);
+}
+
+void RoutingServiceTests::legacyBuiltinModesMigrateToRule()
+{
+    for (const QString& legacy : {QStringLiteral("builtin:whitelist"), QStringLiteral("builtin:blacklist")}) {
+        Config config;
+        config.collection().routingModeId = legacy;
+        RoutingProfiles::normalizeRoutingConfig(config.collection());
+        QCOMPARE(config.collection().routingModeId, QStringLiteral("builtin:rule"));
+    }
+}
+
+void RoutingServiceTests::builtinModesAreRuleGlobalDirect()
+{
+    const QList<RoutingItem> items = RoutingProfiles::builtinRoutingItems();
+    QCOMPARE(items.size(), 3);
+    QCOMPARE(items.at(0).id, QStringLiteral("builtin:rule"));
+    QCOMPARE(items.at(1).id, QStringLiteral("builtin:global"));
+    QCOMPARE(items.at(2).id, QStringLiteral("builtin:direct"));
+    // Rule keeps the ad block first and ends in the proxy catch-all; Direct
+    // is a single direct catch-all so DNS final follows it.
+    QCOMPARE(items.at(0).rules.first().outboundTag, QStringLiteral("block"));
+    QCOMPARE(items.at(0).rules.last().outboundTag, QStringLiteral("proxy"));
+    QCOMPARE(items.at(2).rules.size(), 1);
+    QCOMPARE(items.at(2).rules.first().outboundTag, QStringLiteral("direct"));
 }
 
 QTEST_MAIN(RoutingServiceTests)

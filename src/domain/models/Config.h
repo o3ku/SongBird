@@ -236,7 +236,7 @@ struct RootConfigState {
 struct CollectionConfigState {
     QList<VmessItem> servers;
     QList<SubItem> subscriptions;
-    QString routingModeId = QStringLiteral("builtin:whitelist");
+    QString routingModeId = QStringLiteral("builtin:rule");
     QList<RoutingItem> customRoutingItems;
     QList<RoutingRule> routingCustomRules;
 };

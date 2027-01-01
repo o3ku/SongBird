@@ -6,9 +6,14 @@
 
 namespace {
 
-const QString kBuiltinRoutingWhitelistId = QStringLiteral("builtin:whitelist");
-const QString kBuiltinRoutingBlacklistId = QStringLiteral("builtin:blacklist");
+const QString kBuiltinRoutingRuleId = QStringLiteral("builtin:rule");
 const QString kBuiltinRoutingGlobalId = QStringLiteral("builtin:global");
+const QString kBuiltinRoutingDirectId = QStringLiteral("builtin:direct");
+// Pre-2.14 builtin ids, migrated in normalizeRoutingConfig(): the old
+// "Bypass CN" whitelist is the direct ancestor of Rule, and Blacklist users
+// still need a proxying mode, so both land on Rule rather than Direct.
+const QString kLegacyRoutingWhitelistId = QStringLiteral("builtin:whitelist");
+const QString kLegacyRoutingBlacklistId = QStringLiteral("builtin:blacklist");
 
 RoutingRule createRoutingRule(
     QString outboundTag,
@@ -44,7 +49,7 @@ RoutingItem createBuiltinRoutingItem(QString id, const char* sourceName, QList<R
 
 QString RoutingProfiles::defaultRoutingModeId()
 {
-    return kBuiltinRoutingWhitelistId;
+    return kBuiltinRoutingRuleId;
 }
 
 QString RoutingProfiles::customRoutingId(QString value, int index)
@@ -60,53 +65,64 @@ QString RoutingProfiles::customRoutingId(QString value, int index)
 
 QList<RoutingItem> RoutingProfiles::builtinRoutingItems()
 {
+    // The three modes every proxy client offers: Rule (smart split), Global,
+    // Direct. Anything finer is a custom routing item. Every geosite category
+    // named here must exist in SagerNet/sing-geosite's rule-set branch: the
+    // offline bundle derives its .srs list from this file and fails the
+    // release on a missing tag (see SingBoxRuleSetAvailability.h).
     QList<RoutingItem> items;
     items.reserve(3);
 
     items.append(createBuiltinRoutingItem(
-        kBuiltinRoutingWhitelistId,
-        QT_TRANSLATE_NOOP("RoutingProfiles", "Bypass CN"),
+        kBuiltinRoutingRuleId,
+        QT_TRANSLATE_NOOP("RoutingProfiles", "Rule"),
         QList<RoutingRule>{
             createRoutingRule(
                 QStringLiteral("block"),
                 QStringList{QStringLiteral("geosite:category-ads-all")}),
+            createRoutingRule(
+                QStringLiteral("direct"),
+                {},
+                QStringList{QStringLiteral("geoip:private")}),
+            // Services that refuse or degrade on the wrong exit go through
+            // the node explicitly, ahead of the cn direct rules below.
+            createRoutingRule(
+                QStringLiteral("proxy"),
+                QStringList{
+                    QStringLiteral("geosite:openai"),
+                    QStringLiteral("geosite:anthropic"),
+                    QStringLiteral("geosite:google-gemini"),
+                    QStringLiteral("geosite:category-ai-!cn"),
+                    QStringLiteral("geosite:youtube"),
+                    QStringLiteral("geosite:netflix"),
+                    QStringLiteral("geosite:disney"),
+                    QStringLiteral("geosite:tiktok"),
+                    QStringLiteral("geosite:telegram"),
+                    QStringLiteral("geosite:google")}),
+            // GitHub sits inside geosite:microsoft, whose group goes direct
+            // below; GitHub itself is not reachable direct from CN.
+            createRoutingRule(
+                QStringLiteral("proxy"),
+                QStringList{QStringLiteral("geosite:github")}),
+            // Apple and Microsoft run CN CDNs: direct is faster and avoids
+            // proxy-exit risk checks.
+            createRoutingRule(
+                QStringLiteral("direct"),
+                QStringList{
+                    QStringLiteral("geosite:apple"),
+                    QStringLiteral("geosite:microsoft")}),
+            createRoutingRule(
+                QStringLiteral("proxy"),
+                QStringList{QStringLiteral("geosite:geolocation-!cn")}),
             createRoutingRule(
                 QStringLiteral("direct"),
                 QStringList{QStringLiteral("geosite:cn")}),
             createRoutingRule(
                 QStringLiteral("direct"),
                 {},
-                QStringList{
-                    QStringLiteral("geoip:private"),
-                    QStringLiteral("geoip:cn")}),
+                QStringList{QStringLiteral("geoip:cn")}),
             createRoutingRule(
                 QStringLiteral("proxy"),
-                {},
-                {},
-                {},
-                QStringLiteral("0-65535"))}));
-
-    items.append(createBuiltinRoutingItem(
-        kBuiltinRoutingBlacklistId,
-        QT_TRANSLATE_NOOP("RoutingProfiles", "Blacklist"),
-        QList<RoutingRule>{
-            createRoutingRule(
-                QStringLiteral("direct"),
-                {},
-                {},
-                QStringList{QStringLiteral("bittorrent")}),
-            createRoutingRule(
-                QStringLiteral("block"),
-                QStringList{QStringLiteral("geosite:category-ads-all")}),
-            createRoutingRule(
-                QStringLiteral("proxy"),
-                QStringList{
-                    QStringLiteral("geosite:gfw"),
-                    QStringLiteral("geosite:greatfire"),
-                    QStringLiteral("geosite:tld-!cn")},
-                QStringList{QStringLiteral("geoip:telegram")}),
-            createRoutingRule(
-                QStringLiteral("direct"),
                 {},
                 {},
                 {},
@@ -118,6 +134,17 @@ QList<RoutingItem> RoutingProfiles::builtinRoutingItems()
         QList<RoutingRule>{
             createRoutingRule(
                 QStringLiteral("proxy"),
+                {},
+                {},
+                {},
+                QStringLiteral("0-65535"))}));
+
+    items.append(createBuiltinRoutingItem(
+        kBuiltinRoutingDirectId,
+        QT_TRANSLATE_NOOP("RoutingProfiles", "Direct"),
+        QList<RoutingRule>{
+            createRoutingRule(
+                QStringLiteral("direct"),
                 {},
                 {},
                 {},
@@ -182,6 +209,11 @@ void RoutingProfiles::normalizeCustomRoutingItems(QList<RoutingItem>& items)
 void RoutingProfiles::normalizeRoutingConfig(CollectionConfigState& config)
 {
     normalizeCustomRoutingItems(config.customRoutingItems);
+    const QString routingModeId = config.routingModeId.trimmed();
+    if (routingModeId == kLegacyRoutingWhitelistId
+        || routingModeId == kLegacyRoutingBlacklistId) {
+        config.routingModeId = kBuiltinRoutingRuleId;
+    }
     if (config.routingModeId.trimmed().isEmpty()) {
         config.routingModeId = defaultRoutingModeId();
     }

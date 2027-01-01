@@ -3970,16 +3970,16 @@ Switch this protocol to %3?</source>
 <context>
     <name>RoutingProfiles</name>
     <message>
-        <source>Bypass CN</source>
-        <translation>绕过 CN</translation>
-    </message>
-    <message>
-        <source>Blacklist</source>
-        <translation>黑名单</translation>
+        <source>Rule</source>
+        <translation>规则</translation>
     </message>
     <message>
         <source>Global</source>
         <translation>全局</translation>
+    </message>
+    <message>
+        <source>Direct</source>
+        <translation>直连</translation>
     </message>
 </context>
 <context>

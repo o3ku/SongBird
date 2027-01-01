@@ -22,7 +22,7 @@
 // Note the asymmetry: `geosite-cn` and `geoip-cn` ARE published, so a missing
 // entry here is a bug, not a preference. `geoip-private` was added only after
 // it was found to be absent from sing-geoip's rule-set branch despite the
-// default "Bypass CN" profile naming it.
+// default Rule profile naming it.
 inline bool isSingBoxRuleSetPublishedUpstream(const QString& tag)
 {
     static const QSet<QString> unpublishedRuleSets = {

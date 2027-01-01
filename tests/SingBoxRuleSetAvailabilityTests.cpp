@@ -14,7 +14,7 @@ void SingBoxRuleSetAvailabilityTests::acceptsTheCategoriesUpstreamPublishes()
 {
     // Every one of these is a real file on the vendor's rule-set branch. A name
     // missing from the positive cases below the line is how `geoip-private`
-    // slipped through: the default "Bypass CN" profile named it for months while
+    // slipped through: the default Rule profile named it for months while
     // sing-geoip published no such file, so the rule could never match.
     const QStringList published = {
         QStringLiteral("geosite-category-ads-all"),
