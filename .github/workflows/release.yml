@@ -161,8 +161,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             # Parallel ctest truncates a failing suite's output before
             # the FAIL line; surface just those lines from the re-run.
-            ctest --test-dir build -LE smoke --rerun-failed -V 2>&1 |
-              Select-String -Pattern 'FAIL|Actual|Expected|Totals:'
+            ctest --test-dir build -LE smoke --rerun-failed -V `
+              --test-output-size-failed 1000000 > rerun-failed.log 2>&1
+            Select-String -Path rerun-failed.log -Pattern 'FAIL|Actual|Expected|Totals:'
             $code = $LASTEXITCODE
             # ctest truncates a long suite's output before its FAIL line;
             # run the main-window suite directly so the line survives.
