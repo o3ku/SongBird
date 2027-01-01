@@ -962,7 +962,7 @@ void SettingsDialogTests::settingsDialogOpenAndOkIsNoOpForLegacyConfig()
     config.tun().tunModeItem.icmpRouting = QStringLiteral("drop");
     config.tun().tunModeItem.udpRouting = QStringLiteral("direct");
     config.tun().tunModeItem.enableLegacyProtect = true;
-    config.tun().tunModeItem.routeExcludeAddress = {
+    config.tun().tunModeItem.routeExcludeAddress = QStringList{
         QStringLiteral("192.168.0.0/16"), QStringLiteral("10.0.0.0/8")};
     config.policy().coreTypeItems = {
         CoreTypeItem{static_cast<int>(ConfigType::VMess), static_cast<int>(CoreType::Xray)},
