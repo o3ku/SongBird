@@ -10,6 +10,7 @@
 #include "common/RoutingValuePattern.h"
 #include "runtime/DnsAddressParser.h"
 #include "runtime/DnsHosts.h"
+#include "runtime/RoutingConfigFragments.h"
 #include "runtime/RoutingRuleJsonMapper.h"
 #include "runtime/SingBoxDnsConfigSupport.h"
 
@@ -126,8 +127,14 @@ QJsonObject build(const Config& config, const RoutingItem* selectedRouting)
         expectedIpRegionNames.insert(QStringLiteral("geosite:geolocation-%1").arg(region));
         expectedIpRegionNames.insert(QStringLiteral("geosite:tld-%1").arg(region));
     }
-    if (selectedRouting != nullptr) {
-        for (const RoutingRule& rule : selectedRouting->rules) {
+    {
+        // The always-lists outrank the mode for routing, so their domains
+        // must pick their DNS server the same way; iterating only the
+        // builtin mode's rules left custom direct/proxy domains on the
+        // final server.
+        const QList<RoutingRule> effectiveRules =
+            RoutingConfigFragments::effectiveRoutingRules(config, selectedRouting);
+        for (const RoutingRule& rule : effectiveRules) {
             if (!rule.enabled) {
                 continue;
             }
