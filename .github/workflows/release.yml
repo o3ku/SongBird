@@ -174,7 +174,7 @@ jobs:
               if ($qt) { $env:PATH = "$($qt.DirectoryName);$env:PATH" }
               $env:QT_QPA_PLATFORM = 'windows'
               Write-Host "direct: $($exe.FullName)"
-              & $exe.FullName > direct-test.log 2>&1
+              & $exe.FullName -o direct-test.log,txt
               Write-Host "direct exit: $LASTEXITCODE"
               (Get-Content direct-test.log -Raw) -replace "`0", "" |
                 Select-String -Pattern 'FAIL|Actual|Expected|Totals:'
