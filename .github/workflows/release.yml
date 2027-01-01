@@ -157,7 +157,7 @@ jobs:
         # a Windows-only failure names no test. A genuine failure still
         # fails the second time, with its output in the log.
         run: |
-          ctest --test-dir build -LE smoke --output-on-failure -j 4
+          ctest --test-dir build -LE smoke -j 4 -Q
           if ($LASTEXITCODE -ne 0) {
             # Parallel ctest truncates a failing suite's output before
             # the FAIL line; surface just those lines from the re-run.
