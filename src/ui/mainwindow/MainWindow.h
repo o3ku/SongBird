@@ -34,6 +34,7 @@ class LogFileWriter;
 class LogPanelWidget;
 class BackgroundTaskActionsController;
 class ProxyToolbarController;
+class RoutingModeCapsule;
 class RoutingModeController;
 class SharePanelWidget;
 class StartupOverlayWidget;
@@ -348,7 +349,7 @@ private:
     QAction* proxyToggleAction_ = nullptr;
     QAction* tunToggleAction_ = nullptr;
     QAction* toggleQrPanelAction_ = nullptr;
-    QComboBox* routingModeCombo_ = nullptr;
+    RoutingModeCapsule* routingModeCapsule_ = nullptr;
     QLineEdit* serverFilterEdit_ = nullptr;
     QWidget* mainContentWidget_ = nullptr;
     QVBoxLayout* mainContentLayout_ = nullptr;

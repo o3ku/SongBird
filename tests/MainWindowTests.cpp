@@ -1054,14 +1054,14 @@ void MainWindowTests::toolbarUsesFullWidthLayoutAndCompactVerticalMargins()
     auto* routingButton = window.findChild<QToolButton*>(QStringLiteral("routingButton"));
     auto* proxyButton = window.findChild<QToolButton*>(QStringLiteral("proxyToggleButton"));
     auto* tunButton = window.findChild<QToolButton*>(QStringLiteral("tunToggleButton"));
-    auto* routingCombo = window.findChild<QComboBox*>(QStringLiteral("routingModeCombo"));
+    auto* routingCapsule = window.findChild<QWidget*>(QStringLiteral("routingModeCapsule"));
     auto* toolbarHost = window.findChild<QWidget*>(QStringLiteral("mainToolbarHost"));
     QVERIFY(toolBar != nullptr);
     QVERIFY(settingsButton != nullptr);
     QVERIFY(routingButton != nullptr);
     QVERIFY(proxyButton != nullptr);
     QVERIFY(tunButton != nullptr);
-    QVERIFY(routingCombo != nullptr);
+    QVERIFY(routingCapsule != nullptr);
     QVERIFY(toolbarHost != nullptr);
     QCOMPARE(window.minimumWidth(), 360);
     QCOMPARE(window.minimumHeight(), 540);
@@ -1083,7 +1083,7 @@ void MainWindowTests::toolbarUsesFullWidthLayoutAndCompactVerticalMargins()
     QCOMPARE(routingButton->height(), 28);
     QCOMPARE(proxyButton->height(), 28);
     QCOMPARE(tunButton->height(), 28);
-    QCOMPARE(routingCombo->height(), 28);
+    QCOMPARE(routingCapsule->height(), 28);
 }
 
 void MainWindowTests::runtimeToolbarButtonsUseRoutingComboDefaultBorder()
@@ -1091,14 +1091,14 @@ void MainWindowTests::runtimeToolbarButtonsUseRoutingComboDefaultBorder()
     AppTheme::applyApplicationTheme(*qApp, AppTheme::darkThemeName());
     const QString darkStyle = qApp->styleSheet();
     QVERIFY(darkStyle.contains(QStringLiteral(
-        "QToolBar#mainToolBar QComboBox#routingModeCombo { background: #303944; border: 1px solid #667586;")));
+        "QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton { background: #303944; border: 1px solid #667586;")));
     QVERIFY(darkStyle.contains(QStringLiteral(
         "QToolBar#mainToolBar QToolButton#proxyToggleButton, QToolBar#mainToolBar QToolButton#tunToggleButton { background: #303944; border: 1px solid #667586;")));
 
     AppTheme::applyApplicationTheme(*qApp, AppTheme::lightThemeName());
     const QString lightStyle = qApp->styleSheet();
     QVERIFY(lightStyle.contains(QStringLiteral(
-        "QToolBar#mainToolBar QComboBox#routingModeCombo { background: #f8fafc; border: 1px solid #c5ced8;")));
+        "QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton { background: #f8fafc; border: 1px solid #c5ced8;")));
     QVERIFY(lightStyle.contains(QStringLiteral(
         "QToolBar#mainToolBar QToolButton#proxyToggleButton, QToolBar#mainToolBar QToolButton#tunToggleButton { background: #f8fafc; border: 1px solid #c5ced8;")));
     QVERIFY(lightStyle.contains(QStringLiteral(
@@ -1126,7 +1126,7 @@ void MainWindowTests::compactMainWindowShowsMobileToolbarAccordionAndTaskStatusO
     auto* helpButton = window.findChild<QToolButton*>(QStringLiteral("helpButton"));
     auto* proxyButton = window.findChild<QToolButton*>(QStringLiteral("proxyToggleButton"));
     auto* tunButton = window.findChild<QToolButton*>(QStringLiteral("tunToggleButton"));
-    auto* routingCombo = window.findChild<QComboBox*>(QStringLiteral("routingModeCombo"));
+    auto* routingCapsule = window.findChild<QWidget*>(QStringLiteral("routingModeCapsule"));
     auto* qrButton = window.findChild<QToolButton*>(QStringLiteral("qrCodeButton"));
     auto* toolbarFlexibleSpacer = window.findChild<QWidget*>(QStringLiteral("toolbarFlexibleSpacer"));
     QVERIFY(settingsButton != nullptr);
@@ -1135,7 +1135,7 @@ void MainWindowTests::compactMainWindowShowsMobileToolbarAccordionAndTaskStatusO
     QVERIFY(helpButton != nullptr);
     QVERIFY(proxyButton != nullptr);
     QVERIFY(tunButton != nullptr);
-    QVERIFY(routingCombo != nullptr);
+    QVERIFY(routingCapsule != nullptr);
     QVERIFY(qrButton == nullptr);
     QVERIFY(toolbarFlexibleSpacer != nullptr);
     QVERIFY(settingsButton->isVisible());
@@ -1143,7 +1143,7 @@ void MainWindowTests::compactMainWindowShowsMobileToolbarAccordionAndTaskStatusO
     QVERIFY(toolbarFlexibleSpacer->width() > 0);
     QVERIFY(proxyButton->isVisible());
     QVERIFY(tunButton->isVisible());
-    QVERIFY(routingCombo->isVisible());
+    QVERIFY(routingCapsule->isVisible());
     QVERIFY(!subButton->isVisible());
     QVERIFY(!routingButton->isVisible());
     QVERIFY(!helpButton->isVisible());
@@ -4473,7 +4473,7 @@ void MainWindowTests::compactUiZonesDoNotExceedServerTableFont()
     QCoreApplication::processEvents();
 
     auto* serverView = window.findChild<QTableView*>(QStringLiteral("serverTableView"));
-    auto* routingCombo = window.findChild<QComboBox*>(QStringLiteral("routingModeCombo"));
+    auto* routingRuleButton = window.findChild<QToolButton*>(QStringLiteral("routingRuleButton"));
     auto* subscriptionTabBar = window.findChild<QTabBar*>(QStringLiteral("subscriptionTabBar"));
     auto* subscriptionTabBarContainer = window.findChild<QWidget*>(QStringLiteral("subscriptionTabBarContainer"));
     auto* serverHeaderRow = window.findChild<QWidget*>(QStringLiteral("serverHeaderRow"));
@@ -4484,7 +4484,7 @@ void MainWindowTests::compactUiZonesDoNotExceedServerTableFont()
     auto* logFilterEdit = window.findChild<QLineEdit*>(QStringLiteral("logFilterEdit"));
     auto* currentServerStatusLabel = window.findChild<QLabel*>(QStringLiteral("currentServerStatusLabel"));
     QVERIFY(serverView != nullptr);
-    QVERIFY(routingCombo != nullptr);
+    QVERIFY(routingRuleButton != nullptr);
     QVERIFY(subscriptionTabBar != nullptr);
     QVERIFY(subscriptionTabBarContainer != nullptr);
     QVERIFY(serverHeaderRow != nullptr);
@@ -4496,7 +4496,7 @@ void MainWindowTests::compactUiZonesDoNotExceedServerTableFont()
     QVERIFY(currentServerStatusLabel != nullptr);
 
     const qreal serverTableFontSize = serverView->font().pointSizeF();
-    QVERIFY(routingCombo->font().pointSizeF() <= serverTableFontSize);
+    QVERIFY(routingRuleButton->font().pointSizeF() <= serverTableFontSize);
     QVERIFY(subscriptionTabBar->font().pointSizeF() <= serverTableFontSize);
     QVERIFY(!subscriptionTabBar->expanding());
     QVERIFY(!subscriptionTabBar->drawBase());
@@ -4521,28 +4521,44 @@ void MainWindowTests::compactUiZonesDoNotExceedServerTableFont()
     QVERIFY(serverFilterEdit->font().pointSizeF() <= serverTableFontSize);
     QVERIFY(logFilterEdit->font().pointSizeF() <= serverTableFontSize);
     QVERIFY(currentServerStatusLabel->font().pointSizeF() <= serverTableFontSize);
-    QCOMPARE(routingCombo->sizePolicy().horizontalPolicy(), QSizePolicy::Fixed);
     QCOMPARE(serverFilterEdit->sizePolicy().horizontalPolicy(), QSizePolicy::Preferred);
     QCOMPARE(logFilterEdit->sizePolicy().horizontalPolicy(), QSizePolicy::Preferred);
-    QCOMPARE(routingCombo->maximumWidth(), routingCombo->minimumWidth());
+    // The capsule lights exactly the builtin mode; the custom item this
+    // config carries is not selected, so no custom label shows.
+    auto* routingGlobalButton = window.findChild<QToolButton*>(QStringLiteral("routingGlobalButton"));
+    auto* routingDirectButton = window.findChild<QToolButton*>(QStringLiteral("routingDirectButton"));
+    auto* routingCustomLabel = window.findChild<QLabel*>(QStringLiteral("routingCustomLabel"));
+    QVERIFY(routingGlobalButton != nullptr);
+    QVERIFY(routingDirectButton != nullptr);
+    QVERIFY(routingCustomLabel != nullptr);
+    QVERIFY(routingRuleButton->isChecked());
+    QVERIFY(!routingGlobalButton->isChecked());
+    QVERIFY(!routingDirectButton->isChecked());
+    QVERIFY(!routingCustomLabel->isVisible());
 
     auto* logHeaderRow = window.findChild<QWidget*>(QStringLiteral("logHeaderRow"));
     QVERIFY(logHeaderRow != nullptr);
     QVERIFY(logHeaderRow->testAttribute(Qt::WA_StyledBackground));
     QVERIFY(serverFilterEdit->maximumWidth() > serverFilterEdit->minimumWidth());
     QVERIFY(logFilterEdit->maximumWidth() > logFilterEdit->minimumWidth());
-    QVERIFY(routingCombo->minimumWidth() >= QFontMetrics(routingCombo->font()).horizontalAdvance(routingCombo->currentText()));
-
-    const int routingComboWidth = routingCombo->width();
+    // Clicking a segment emits the mode; the capsule width does not move
+    // with runtime state.
+    auto* routingCapsule = window.findChild<QWidget*>(QStringLiteral("routingModeCapsule"));
+    QVERIFY(routingCapsule != nullptr);
+    const int routingCapsuleWidth = routingCapsule->width();
+    QSignalSpy routingSpy(&window, &MainWindow::routingModeSelected);
+    routingGlobalButton->click();
+    QCOMPARE(routingSpy.count(), 1);
+    QCOMPARE(routingSpy.first().first().toString(), QStringLiteral("builtin:global"));
     RuntimeStateSnapshot snapshot;
     snapshot.proxyUiState = ProxyUiState::Transitioning;
     window.applyRuntimeState(snapshot);
     QCoreApplication::processEvents();
-    QCOMPARE(routingCombo->width(), routingComboWidth);
+    QCOMPARE(routingCapsule->width(), routingCapsuleWidth);
     snapshot.proxyUiState = ProxyUiState::Active;
     window.applyRuntimeState(snapshot);
     QCoreApplication::processEvents();
-    QCOMPARE(routingCombo->width(), routingComboWidth);
+    QCOMPARE(routingCapsule->width(), routingCapsuleWidth);
 }
 
 void MainWindowTests::serverTableEmptyStateShowsGuidanceAndHidesWithRows()

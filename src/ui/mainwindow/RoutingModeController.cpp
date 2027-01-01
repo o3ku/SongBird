@@ -1,95 +1,165 @@
 #include "ui/mainwindow/RoutingModeController.h"
 
-#include <QAbstractItemView>
-#include <QComboBox>
+#include <QButtonGroup>
 #include <QCoreApplication>
-#include <QFontMetrics>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QSignalBlocker>
+#include <QToolButton>
+
+#include "ui/theme/AppTheme.h"
 
 namespace {
 
-// The combo sizes to its longest label instead of a fixed 90px that
-// truncated custom routing names at the window's usual ~800px. The cap
-// keeps one very long name from pushing START/TUN off the toolbar; past
-// it the full label lives in the tooltip and the popup.
-constexpr int RoutingComboMinimumWidth = 90;
-constexpr int RoutingComboMaximumWidth = 180;
-constexpr int RoutingComboChromeWidth = 34;
+const QString kRuleId = QStringLiteral("builtin:rule");
+const QString kGlobalId = QStringLiteral("builtin:global");
+const QString kDirectId = QStringLiteral("builtin:direct");
 
-void fitRoutingComboToLabels(QComboBox* combo)
+QToolButton* createSegment(QWidget* parent, const QString& objectName, const QString& text)
 {
-    const QFontMetrics metrics(combo->font());
-    int longestLabelWidth = 0;
-    for (int index = 0; index < combo->count(); ++index) {
-        longestLabelWidth = qMax(
-            longestLabelWidth, metrics.horizontalAdvance(combo->itemText(index)));
-        combo->setItemData(index, combo->itemText(index), Qt::ToolTipRole);
-    }
-    const int width = qBound(
-        RoutingComboMinimumWidth,
-        longestLabelWidth + RoutingComboChromeWidth,
-        RoutingComboMaximumWidth);
-    combo->setFixedWidth(width);
-    combo->setToolTip(combo->currentText());
-    if (combo->view() != nullptr) {
-        combo->view()->setMinimumWidth(
-            qMax(width, longestLabelWidth + RoutingComboChromeWidth));
-    }
+    auto* button = new QToolButton(parent);
+    button->setObjectName(objectName);
+    button->setText(text);
+    button->setCheckable(true);
+    button->setFocusPolicy(Qt::StrongFocus);
+    AppTheme::applyCompactFont(button);
+    return button;
 }
 
 } // namespace
 
+RoutingModeCapsule::RoutingModeCapsule(QWidget* parent)
+    : QWidget(parent)
+{
+    setObjectName(QStringLiteral("routingModeCapsule"));
+
+    auto* layout = new QHBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+
+    ruleButton_ = createSegment(
+        this, QStringLiteral("routingRuleButton"),
+        QCoreApplication::translate("RoutingProfiles", "Rule"));
+    globalButton_ = createSegment(
+        this, QStringLiteral("routingGlobalButton"),
+        QCoreApplication::translate("RoutingProfiles", "Global"));
+    directButton_ = createSegment(
+        this, QStringLiteral("routingDirectButton"),
+        QCoreApplication::translate("RoutingProfiles", "Direct"));
+    // Corner rounding lives in the stylesheet; the property tells it which
+    // segment is which end of the capsule.
+    ruleButton_->setProperty("capsulePosition", QStringLiteral("first"));
+    globalButton_->setProperty("capsulePosition", QStringLiteral("middle"));
+    directButton_->setProperty("capsulePosition", QStringLiteral("last"));
+
+    group_ = new QButtonGroup(this);
+    group_->setExclusive(true);
+    group_->addButton(ruleButton_);
+    group_->addButton(globalButton_);
+    group_->addButton(directButton_);
+
+    layout->addWidget(ruleButton_);
+    layout->addWidget(globalButton_);
+    layout->addWidget(directButton_);
+
+    customLabel_ = new QLabel(this);
+    customLabel_->setObjectName(QStringLiteral("routingCustomLabel"));
+    AppTheme::applyCompactFont(customLabel_);
+    customLabel_->hide();
+    layout->addSpacing(6);
+    layout->addWidget(customLabel_);
+
+    connect(group_, &QButtonGroup::buttonClicked, this, [this](QAbstractButton* button) {
+        if (button == ruleButton_) {
+            emit routingModeSelected(kRuleId);
+        } else if (button == globalButton_) {
+            emit routingModeSelected(kGlobalId);
+        } else if (button == directButton_) {
+            emit routingModeSelected(kDirectId);
+        }
+    });
+}
+
+void RoutingModeCapsule::setRoutingOptions(
+    const QList<RoutingItem>& routingItems, const QString& routingModeId)
+{
+    // Segment labels follow the builtin items' remarks so a language switch
+    // (which rebuilds the options) renames them with everything else.
+    for (const RoutingItem& item : routingItems) {
+        if (item.id == kRuleId && !item.remarks.trimmed().isEmpty()) {
+            ruleButton_->setText(item.remarks.trimmed());
+        } else if (item.id == kGlobalId && !item.remarks.trimmed().isEmpty()) {
+            globalButton_->setText(item.remarks.trimmed());
+        } else if (item.id == kDirectId && !item.remarks.trimmed().isEmpty()) {
+            directButton_->setText(item.remarks.trimmed());
+        }
+    }
+
+    QToolButton* selected = nullptr;
+    if (routingModeId == kRuleId) {
+        selected = ruleButton_;
+    } else if (routingModeId == kGlobalId) {
+        selected = globalButton_;
+    } else if (routingModeId == kDirectId) {
+        selected = directButton_;
+    }
+
+    const QSignalBlocker blocker(group_);
+    if (selected != nullptr) {
+        selected->setChecked(true);
+        customLabel_->hide();
+        customLabel_->clear();
+        setToolTip(selected->text());
+        return;
+    }
+
+    // Custom item (or an id nothing matches): no segment lights, the name
+    // beside the capsule says what is actually running.
+    group_->setExclusive(false);
+    for (QAbstractButton* button : group_->buttons()) {
+        button->setChecked(false);
+    }
+    group_->setExclusive(true);
+
+    QString customName;
+    for (int index = 0; index < routingItems.size(); ++index) {
+        if (routingItems.at(index).id == routingModeId) {
+            customName = routingItems.at(index).remarks.trimmed();
+            if (customName.isEmpty()) {
+                customName = QCoreApplication::translate("MainWindow", "Routing %1").arg(index + 1);
+            }
+            break;
+        }
+    }
+    customLabel_->setText(customName);
+    customLabel_->setToolTip(customName);
+    customLabel_->setVisible(!customName.isEmpty());
+    setToolTip(customName);
+}
+
 RoutingModeController::RoutingModeController(
-    QComboBox* routingModeCombo,
+    RoutingModeCapsule* capsule,
     std::function<void(const QString&)> routingModeSelected,
     QObject* parent)
     : QObject(parent)
-    , routingModeCombo_(routingModeCombo)
+    , capsule_(capsule)
     , routingModeSelected_(std::move(routingModeSelected))
 {
 }
 
 void RoutingModeController::setup()
 {
-    if (routingModeCombo_ == nullptr) {
+    if (capsule_ == nullptr) {
         return;
     }
-
-    routingModeCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    QObject::connect(routingModeCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
-        if (routingModeCombo_ == nullptr || index < 0) {
-            return;
-        }
-
-        routingModeCombo_->setToolTip(routingModeCombo_->itemText(index));
-        routingModeSelected_(routingModeCombo_->itemData(index).toString());
-    });
+    connect(capsule_, &RoutingModeCapsule::routingModeSelected, this,
+        [this](const QString& routingModeId) { routingModeSelected_(routingModeId); });
 }
 
-void RoutingModeController::setRoutingOptions(const QList<RoutingItem>& routingItems, const QString& routingModeId)
+void RoutingModeController::setRoutingOptions(
+    const QList<RoutingItem>& routingItems, const QString& routingModeId)
 {
-    if (routingModeCombo_ == nullptr) {
-        return;
+    if (capsule_ != nullptr) {
+        capsule_->setRoutingOptions(routingItems, routingModeId);
     }
-
-    const QSignalBlocker blocker(routingModeCombo_);
-    routingModeCombo_->clear();
-
-    for (int index = 0; index < routingItems.size(); ++index) {
-        routingModeCombo_->addItem(describeRoutingMode(routingItems.at(index), index), routingItems.at(index).id);
-    }
-
-    const int comboIndex = routingModeCombo_->findData(routingModeId);
-    routingModeCombo_->setCurrentIndex(comboIndex >= 0 ? comboIndex : (routingModeCombo_->count() > 0 ? 0 : -1));
-    fitRoutingComboToLabels(routingModeCombo_);
-}
-
-QString RoutingModeController::describeRoutingMode(const RoutingItem& item, int index)
-{
-    const QString remarks = item.remarks.trimmed();
-    if (!remarks.isEmpty()) {
-        return remarks;
-    }
-
-    return QCoreApplication::translate("MainWindow", "Routing %1").arg(index + 1);
 }

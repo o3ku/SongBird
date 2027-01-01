@@ -96,7 +96,6 @@ constexpr int MinimumMainWindowWidth = 360;
 constexpr int MinimumMainWindowHeight = 540;
 constexpr int CompactMainWindowWidth = 520;
 constexpr int ProxyToggleButtonWidth = 64;
-constexpr int RoutingModeComboMinimumWidth = 90;
 constexpr int WindowTitleServerNameMaximumWidth = 300;
 constexpr int ServerTypeColumn = 1;
 constexpr int ServerAddressColumn = 3;
@@ -1262,17 +1261,9 @@ void MainWindow::populateToolbarWidgets(QToolBar* toolBar, QMenu* helpMenu)
     tunToggleButton->setFocusPolicy(Qt::StrongFocus);
     toolBar->addWidget(ToolbarWidgets::createSpacing(toolBar, ToolbarWidgets::ControlSpacing));
 
-    routingModeCombo_ = ToolbarWidgets::createStyledComboBox(toolBar);
-    routingModeCombo_->setObjectName(QStringLiteral("routingModeCombo"));
-    AppTheme::applyCompactFont(routingModeCombo_);
-    routingModeCombo_->setFixedHeight(ToolbarWidgets::ControlHeight);
-    routingModeCombo_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    // Minimum only: RoutingModeController widens the combo to its longest
-    // label (capped) so custom routing names are not truncated.
-    routingModeCombo_->setMinimumWidth(RoutingModeComboMinimumWidth);
-    routingModeCombo_->setFocusPolicy(Qt::StrongFocus);
-    ToolbarWidgets::configureStyledComboBox(routingModeCombo_);
-    toolBar->addWidget(routingModeCombo_);
+    routingModeCapsule_ = new RoutingModeCapsule(toolBar);
+    routingModeCapsule_->setFixedHeight(ToolbarWidgets::ControlHeight);
+    toolBar->addWidget(routingModeCapsule_);
     // No Share button here: sharing is occasional, so the toggle lives in
     // the server context menu and the panel carries its own close button.
 }
@@ -1287,7 +1278,7 @@ void MainWindow::initializeToolbarControllers()
         updateGeoResourcesAction_,
         updateCurrentSubscriptionShortcutAction_});
     proxyToolbarController_ = new ProxyToolbarController(proxyToggleAction_, tunToggleAction_);
-    routingModeController_ = new RoutingModeController(routingModeCombo_, [this](const QString& routingModeId) {
+    routingModeController_ = new RoutingModeController(routingModeCapsule_, [this](const QString& routingModeId) {
         emit routingModeSelected(routingModeId);
     }, this);
     routingModeController_->setup();
