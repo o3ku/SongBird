@@ -25,6 +25,7 @@
 #include "appcore/TunRuntimeService.h"
 #include "common/AppPaths.h"
 #include "common/AppPlatform.h"
+#include "common/LocalInboundPorts.h"
 #include "common/SystemProxyMode.h"
 #include "common/SystemProxySnapshot.h"
 #include "domain/models/Config.h"
@@ -152,8 +153,17 @@ void AppBootstrap::wireCoreServices()
         return config_.systemProxySnapshot();
     };
     proxyActivationCoordinator->ensureSystemProxySnapshotCapturedFn = [this]() {
-        if (!config_.systemProxySnapshot().valid && objects_->systemProxyService != nullptr) {
-            config_.systemProxySnapshot() = objects_->systemProxyService->capture();
+        if (objects_->systemProxyService != nullptr) {
+            // Sanitized and persisted on a fresh capture, left alone otherwise -- the why lives
+            // with the decision, which is testable without a registry or a window.
+            const ActivationCaptureDecision decision = decideActivationCapture(
+                config_.systemProxySnapshot(),
+                objects_->systemProxyService->capture(),
+                QStringLiteral("127.0.0.1:%1").arg(LocalInboundPorts::httpPort(config_)));
+            config_.systemProxySnapshot() = decision.snapshot;
+            if (decision.persist) {
+                persistUiState();
+            }
         }
         return config_.systemProxySnapshot();
     };

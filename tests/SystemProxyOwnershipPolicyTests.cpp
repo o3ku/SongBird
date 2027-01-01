@@ -32,6 +32,10 @@ private slots:
     void sanitizeIgnoresAnEmptyServerArgument();
     void anInvalidSnapshotIsNeverRestorable();
     void anEmptyButValidSnapshotIsStillRestorable();
+    // The activation capture: the crashed-session case, on the path it actually takes.
+    void activationCaptureOfOurOwnLeftoverBecomesProxyOffAndIsPersisted();
+    void activationCaptureOfTheUsersProxyIsKeptAsReadAndIsPersisted();
+    void activationCaptureDoesNotTouchOrRepersistAnExistingSnapshot();
 
     // Startup with the app's proxy off: a dead leftover of ours.
     void startupRestoresWhenTheRegistryDoesNotMentionUsAndASnapshotExists();
@@ -296,6 +300,70 @@ void SystemProxyOwnershipPolicyTests::startupIgnoresAnEmptyServerArgument()
         decideStartupLeftoverProxyAction(
             current, QString(), /*listening=*/false, /*snapshotRestorable=*/false),
         StartupLeftoverProxyAction::LeaveAlone);
+}
+
+// The crash chain, pinned where it can be: the process was killed while proxying, the next
+// start adopted the leftover and skipped its recovery, and the new session's capture reads
+// our own port. Remembered as "the user's", that is what Stop restores -- a dead port. The
+// decision has to turn it into "proxy off" and make the wiring write it down at once.
+void SystemProxyOwnershipPolicyTests::activationCaptureOfOurOwnLeftoverBecomesProxyOffAndIsPersisted()
+{
+    SystemProxySnapshot leftover;
+    leftover.valid = true;
+    leftover.enabled = true;
+    leftover.server = QStringLiteral("127.0.0.1:10809");
+
+    const ActivationCaptureDecision decision =
+        decideActivationCapture(SystemProxySnapshot{}, leftover, QStringLiteral("127.0.0.1:10809"));
+
+    QVERIFY(decision.persist);
+    QVERIFY(decision.snapshot.valid);
+    QVERIFY(!decision.snapshot.enabled);
+    // Restorable, so Stop still goes through the restore path -- restoring "off".
+    QVERIFY(isRestorableSystemProxySnapshot(decision.snapshot));
+}
+
+// Anything that is not our endpoint is the user's: kept exactly as read, and still persisted,
+// because a process killed before the next ordinary save must find it on disk.
+void SystemProxyOwnershipPolicyTests::activationCaptureOfTheUsersProxyIsKeptAsReadAndIsPersisted()
+{
+    SystemProxySnapshot userProxy;
+    userProxy.valid = true;
+    userProxy.enabled = true;
+    userProxy.server = QStringLiteral("10.0.0.1:3128");
+    userProxy.overrideList = QStringLiteral("<local>");
+
+    const ActivationCaptureDecision decision =
+        decideActivationCapture(SystemProxySnapshot{}, userProxy, QStringLiteral("127.0.0.1:10809"));
+
+    QVERIFY(decision.persist);
+    QVERIFY(decision.snapshot.valid);
+    QVERIFY(decision.snapshot.enabled);
+    QCOMPARE(decision.snapshot.server, std::optional<QString>(QStringLiteral("10.0.0.1:3128")));
+    QCOMPARE(decision.snapshot.overrideList, std::optional<QString>(QStringLiteral("<local>")));
+}
+
+// A snapshot already in hand was sanitized and saved when it was taken; a second activation
+// in the same process must neither re-read the registry (it holds our own value by now) nor
+// spend a save.
+void SystemProxyOwnershipPolicyTests::activationCaptureDoesNotTouchOrRepersistAnExistingSnapshot()
+{
+    SystemProxySnapshot existing;
+    existing.valid = true;
+    existing.enabled = true;
+    existing.server = QStringLiteral("10.0.0.1:3128");
+
+    SystemProxySnapshot wouldBeOurs;
+    wouldBeOurs.valid = true;
+    wouldBeOurs.enabled = true;
+    wouldBeOurs.server = QStringLiteral("127.0.0.1:10809");
+
+    const ActivationCaptureDecision decision =
+        decideActivationCapture(existing, wouldBeOurs, QStringLiteral("127.0.0.1:10809"));
+
+    QVERIFY(!decision.persist);
+    QCOMPARE(decision.snapshot.server, std::optional<QString>(QStringLiteral("10.0.0.1:3128")));
+    QVERIFY(decision.snapshot.enabled);
 }
 
 QTEST_MAIN(SystemProxyOwnershipPolicyTests)
