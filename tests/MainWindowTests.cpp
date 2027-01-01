@@ -652,6 +652,17 @@ void MainWindowTests::appendLogPreservesViewportWhenFilterActive()
 
     auto* logView = window.findChild<QListView*>(QStringLiteral("logView"));
     auto* filterEdit = window.findChild<QLineEdit*>(QStringLiteral("logFilterEdit"));
+    auto* logToggleButton = window.findChild<QToolButton*>(
+        QStringLiteral("statusBarLogToggleButton"));
+    QVERIFY(logToggleButton != nullptr);
+    // Hidden by default; the error above marked the status-bar entry, and
+    // clicking it shows the panel and clears the mark.
+    QVERIFY(!logView->isVisible());
+    QVERIFY(logToggleButton->property("hasUnseenError").toBool());
+    logToggleButton->click();
+    QCoreApplication::processEvents();
+    QVERIFY(logView->isVisible());
+    QVERIFY(!logToggleButton->property("hasUnseenError").toBool());
     QVERIFY(logView != nullptr);
     QVERIFY(filterEdit != nullptr);
 

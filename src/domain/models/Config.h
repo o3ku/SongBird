@@ -130,6 +130,9 @@ struct UiConfigState {
     int mainServerLogSplitPercent = 60;
     int mainServerQrSplitPercent = 78;
     bool mainQrPreviewVisible = false;
+    // The Information (log) panel starts hidden; the status-bar entry toggles
+    // it, and the choice persists so a user who keeps it open keeps it open.
+    bool mainLogPanelVisible = false;
     bool mainProxyEnabled = false;
     // Write HTTP_PROXY/HTTPS_PROXY/ALL_PROXY for terminal tools while a
     // session is proxying. Off by default: it changes the user's

@@ -75,6 +75,7 @@ const QStringList& stateUiKeys()
         QStringLiteral("mainServerLogSplitPercent"),
         QStringLiteral("mainServerQrSplitPercent"),
         QStringLiteral("mainQrPreviewVisible"),
+        QStringLiteral("mainLogPanelVisible"),
         QStringLiteral("terminalProxyEnabled"),
         QStringLiteral("showRealtimeTraffic"),
         QStringLiteral("logToFileEnabled"),
@@ -121,6 +122,7 @@ const QStringList& volatileUiKeys()
         QStringLiteral("mainServerLogSplitPercent"),
         QStringLiteral("mainServerQrSplitPercent"),
         QStringLiteral("mainQrPreviewVisible"),
+        QStringLiteral("mainLogPanelVisible"),
         QStringLiteral("coreSetupPromptShown"),
         QStringLiteral("udpRelayNoticeShown")
     };

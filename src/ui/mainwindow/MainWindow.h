@@ -286,6 +286,7 @@ private:
     void setupTabBarRowControls();
     void setAutoSwitchInGroup(bool enabled);
     void showLogPanel();
+    void setLogPanelVisible(bool visible);
     QString currentGroupLabel() const;
     void applyCompactMode(bool compact);
     void applyToolbarCompactMode(bool compact);
@@ -358,6 +359,8 @@ private:
     // title qualifies "Proxy ON" instead of claiming a verified exit.
     bool exitUnverified_ = false;
     bool qrPreviewVisible_ = false;
+    bool logPanelVisible_ = false;
+    bool logPanelUnseenError_ = false;
     QString currentServerLocation_;
     QString currentServerWarning_;
     QString systemProxyUndoWarning_;

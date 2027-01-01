@@ -496,6 +496,9 @@ ServerWorkspaceWidget::ServerWorkspaceWidget(
 
     logPanel_ = new LogPanelWidget(this);
     logPanel_->setMinimumHeight(0);
+    // Hidden until the status-bar Information entry (or a restored
+    // preference) shows it: the table gets the height by default.
+    logPanel_->hide();
 
     rootSplitter_ = new QSplitter(Qt::Vertical, this);
     rootSplitter_->setObjectName(QStringLiteral("rootSplitter"));

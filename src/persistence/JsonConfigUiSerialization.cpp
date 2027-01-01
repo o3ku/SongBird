@@ -59,6 +59,7 @@ void read(const QJsonObject& root, UiConfigState& config)
     config.ui().mainServerQrSplitPercent =
         normalizeSplitPercent(readInt(ui, QStringLiteral("mainServerQrSplitPercent"), 78), 78);
     config.ui().mainQrPreviewVisible = readBool(ui, QStringLiteral("mainQrPreviewVisible"), false);
+    config.ui().mainLogPanelVisible = readBool(ui, QStringLiteral("mainLogPanelVisible"), false);
     config.ui().mainProxyEnabled = readBool(ui, QStringLiteral("mainProxyEnabled"), false);
     const QString autoSelectionStrategy = readString(
         ui,

@@ -435,6 +435,13 @@ void MainWindow::appendLog(const QString& message, LogSeverity severity)
         serverWorkspace_->logPanel()->appendLog(message, severity);
     }
 
+    if (severity == LogSeverity::Error && !logPanelVisible_) {
+        logPanelUnseenError_ = true;
+        if (statusBarController_ != nullptr) {
+            statusBarController_->setLogPanelState(logPanelVisible_, logPanelUnseenError_);
+        }
+    }
+
     // A warning/error that only lands in the log panel is easy to miss at
     // the usual window size; its first line also flashes in the status
     // bar's notice segment, clickable through to the log.
@@ -648,6 +655,7 @@ void MainWindow::restoreUiState(const Config& config)
     if (sharePanel_ != nullptr) {
         sharePanel_->setPreviewVisible(qrPreviewVisible_);
     }
+    setLogPanelVisible(config.ui().mainLogPanelVisible);
     proxyUiState_ = ProxyUiState::Idle;
     coreRunning_ = false;
     coreReady_ = false;
@@ -760,6 +768,7 @@ void MainWindow::captureUiState(Config& config) const
         windowLayoutStateController_->captureToConfig(config);
     }
     config.ui().mainQrPreviewVisible = qrPreviewVisible_;
+    config.ui().mainLogPanelVisible = logPanelVisible_;
     // The location selection is captured here rather than through the controller's
     // persistedSelectionId(): a location tab is "no subscription" from that method's point of
     // view, and the two selections are independent, so each is written by the one place that
@@ -1461,6 +1470,7 @@ void MainWindow::setupStatusBarController()
         [this]() { showCurrentServerInTable(); },
         [this]() { emit downloadAppUpdateRequested(); },
         [this]() { showLogPanel(); },
+        [this]() { setLogPanelVisible(!logPanelVisible_); },
         [this]() { emit cancelBackgroundTaskRequested(); });
 }
 
@@ -2252,18 +2262,33 @@ void MainWindow::setAutoSwitchInGroup(bool enabled)
 
 void MainWindow::showLogPanel()
 {
-    if (serverWorkspace_ == nullptr || serverWorkspace_->logPanel() == nullptr) {
-        return;
+    setLogPanelVisible(true);
+    if (serverWorkspace_ != nullptr && serverWorkspace_->logPanel() != nullptr) {
+        serverWorkspace_->logPanel()->setFocus(Qt::OtherFocusReason);
     }
-    QWidget* logPanel = serverWorkspace_->logPanel();
-    logPanel->show();
-    if (auto* rootSplitter = findChild<QSplitter*>(QStringLiteral("rootSplitter"))) {
-        const QList<int> sizes = rootSplitter->sizes();
-        if (sizes.size() == 2 && sizes.at(1) < 120 && sizes.at(0) > 120) {
-            rootSplitter->setSizes({sizes.at(0) - (120 - sizes.at(1)), 120});
+}
+
+void MainWindow::setLogPanelVisible(bool visible)
+{
+    logPanelVisible_ = visible;
+    if (visible) {
+        logPanelUnseenError_ = false;
+    }
+    if (serverWorkspace_ != nullptr && serverWorkspace_->logPanel() != nullptr) {
+        QWidget* logPanel = serverWorkspace_->logPanel();
+        logPanel->setVisible(visible);
+        if (visible) {
+            if (auto* rootSplitter = findChild<QSplitter*>(QStringLiteral("rootSplitter"))) {
+                const QList<int> sizes = rootSplitter->sizes();
+                if (sizes.size() == 2 && sizes.at(1) < 120 && sizes.at(0) > 120) {
+                    rootSplitter->setSizes({sizes.at(0) - (120 - sizes.at(1)), 120});
+                }
+            }
         }
     }
-    logPanel->setFocus(Qt::OtherFocusReason);
+    if (statusBarController_ != nullptr) {
+        statusBarController_->setLogPanelState(logPanelVisible_, logPanelUnseenError_);
+    }
 }
 
 void MainWindow::syncProxyToolbarController()

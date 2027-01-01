@@ -2615,6 +2615,14 @@ The running core will be stopped before installation if needed.</source>
 <context>
     <name>MainWindow</name>
     <message>
+        <source>Information</source>
+        <translation>信息</translation>
+    </message>
+    <message>
+        <source>Show or hide the information panel</source>
+        <translation>显示或隐藏信息面板</translation>
+    </message>
+    <message>
         <source>Update the current subscription</source>
         <translation>更新当前订阅</translation>
     </message>
