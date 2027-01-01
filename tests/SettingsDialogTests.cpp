@@ -1545,11 +1545,14 @@ void SettingsDialogTests::dnsPageKeepsTheSameRowRhythmAsTheOtherFormPages()
     QCOMPARE(filler->height(), 0);
     QCOMPARE(filler->sizePolicy().verticalPolicy(), QSizePolicy::Expanding);
 
-    QWidget* dnsPage = hostsEdit->parentWidget();
     auto* remoteDnsEdit = dialog.findChild<QLineEdit*>(QStringLiteral("settingsRemoteDnsEdit"));
     auto* directDnsEdit = dialog.findChild<QLineEdit*>(QStringLiteral("settingsDirectDnsEdit"));
     QVERIFY(remoteDnsEdit != nullptr);
     QVERIFY(directDnsEdit != nullptr);
+    // The hosts editor sits inside the Advanced section; the page itself is
+    // the remote-DNS field's parent, and mapTo needs a real ancestor.
+    QWidget* dnsPage = remoteDnsEdit->parentWidget();
+    QVERIFY(dnsPage != nullptr);
     const int dnsPitch = directDnsEdit->mapTo(dnsPage, QPoint(0, 0)).y()
                        - remoteDnsEdit->mapTo(dnsPage, QPoint(0, 0)).y();
 
