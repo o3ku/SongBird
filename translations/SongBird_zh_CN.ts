@@ -4375,24 +4375,28 @@ This setting still controls the fallback when the whole group fails.</source>
 <context>
     <name>SharePanelWidget</name>
     <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
         <source>QR preview placeholder</source>
         <translation>二维码预览占位区</translation>
+    </message>
+    <message>
+        <source>Click to copy %1 URLs</source>
+        <translation>点击复制 %1 条 URL</translation>
+    </message>
+    <message>
+        <source>Click to copy URL</source>
+        <translation>点击复制 URL</translation>
     </message>
     <message>
         <source>QR preview unavailable for this server.</source>
         <translation>当前服务器无法生成二维码预览。</translation>
     </message>
     <message>
-        <source>Click the link to copy it.</source>
-        <translation>点击链接即可复制。</translation>
-    </message>
-    <message>
-        <source>Click a link to copy it.</source>
-        <translation>点击链接即可复制。</translation>
-    </message>
-    <message>
-        <source>QR code shows link 1 of %1. Click a link to copy it.</source>
-        <translation>二维码显示第 1 条链接（共 %1 条）。点击任意链接即可复制。</translation>
+        <source>QR code shows link 1 of %1.</source>
+        <translation>二维码显示第 1 条链接（共 %1 条）。</translation>
     </message>
     <message>
         <source>QR code for link 1 of %1
@@ -4401,8 +4405,8 @@ This setting still controls the fallback when the whole group fails.</source>
 %2</translation>
     </message>
     <message>
-        <source>Copied link %1 of %2.</source>
-        <translation>已复制第 %1 条链接（共 %2 条）。</translation>
+        <source>Copied %1 links.</source>
+        <translation>已复制 %1 条链接。</translation>
     </message>
     <message>
         <source>Copied.</source>

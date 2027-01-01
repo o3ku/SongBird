@@ -3,22 +3,17 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QEvent>
-#include <QFrame>
+#include <QHBoxLayout>
 #include <QLabel>
-#include <QMouseEvent>
 #include <QPalette>
-#include <QPlainTextEdit>
 #include <QPixmap>
+#include <QPushButton>
 #include <QResizeEvent>
 #include <QShowEvent>
 #include <QSizePolicy>
-#include <QTextBlock>
-#include <QTextCursor>
-#include <QTextDocument>
-#include <QTextOption>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
-#include <QtMath>
 
 #include "ui/qr/QrCodeRenderer.h"
 #include "ui/theme/AppTheme.h"
@@ -26,70 +21,6 @@
 namespace {
 
 constexpr int QrPreviewPadding = 10;
-constexpr int ShareLinkHorizontalPadding = 6;
-constexpr int ShareLinkBottomPadding = 10;
-
-class ShareLinkTextEdit final : public QPlainTextEdit {
-public:
-    explicit ShareLinkTextEdit(QWidget* parent = nullptr)
-        : QPlainTextEdit(parent)
-    {
-        setReadOnly(true);
-        setFrameStyle(QFrame::NoFrame);
-        setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        setLineWrapMode(QPlainTextEdit::WidgetWidth);
-        setWordWrapMode(QTextOption::WrapAnywhere);
-        setBackgroundVisible(false);
-        setViewportMargins(ShareLinkHorizontalPadding, 0, ShareLinkHorizontalPadding, ShareLinkBottomPadding);
-        setProperty("shareLinkBottomPadding", ShareLinkBottomPadding);
-        document()->setDocumentMargin(0.0);
-
-        connect(document(), &QTextDocument::contentsChanged, this, [this]() {
-            updateGeometry();
-        });
-    }
-
-    bool hasHeightForWidth() const override
-    {
-        return true;
-    }
-
-    int heightForWidth(int width) const override
-    {
-        return documentHeightForWidth(width);
-    }
-
-    QSize sizeHint() const override
-    {
-        const int widthHint = qMax(minimumWidth(), width() > 0 ? width() : minimumWidth());
-        return QSize(QPlainTextEdit::sizeHint().width(), documentHeightForWidth(widthHint));
-    }
-
-    QSize minimumSizeHint() const override
-    {
-        const int minimumHeight = fontMetrics().lineSpacing() + ShareLinkBottomPadding;
-        return QSize(QPlainTextEdit::minimumSizeHint().width(), minimumHeight);
-    }
-
-private:
-    int documentHeightForWidth(int width) const
-    {
-        if (width <= 0) {
-            return 0;
-        }
-
-        QTextDocument document;
-        document.setDefaultFont(font());
-        QTextOption option = document.defaultTextOption();
-        option.setWrapMode(QTextOption::WrapAnywhere);
-        document.setDefaultTextOption(option);
-        document.setDocumentMargin(0.0);
-        document.setPlainText(toPlainText());
-        document.setTextWidth(qMax(0, width - (ShareLinkHorizontalPadding * 2)));
-        return qCeil(document.size().height()) + ShareLinkBottomPadding;
-    }
-};
 
 } // namespace
 
@@ -112,6 +43,23 @@ SharePanelWidget::SharePanelWidget(QWidget* parent)
     shareContentLayout->setContentsMargins(0, 0, 0, 0);
     shareContentLayout->setSpacing(0);
 
+    // Header row: just the close button at the top right. The panel is
+    // opened from the server context menu, so it carries its own way out
+    // instead of relying on a toolbar toggle.
+    auto* headerLayout = new QHBoxLayout();
+    headerLayout->setContentsMargins(0, 2, 4, 0);
+    headerLayout->setSpacing(0);
+    headerLayout->addStretch(1);
+    shareCloseButton_ = new QToolButton(shareContentPanel_);
+    shareCloseButton_->setObjectName(QStringLiteral("shareCloseButton"));
+    shareCloseButton_->setToolTip(tr("Close"));
+    shareCloseButton_->setAccessibleName(tr("Close"));
+    shareCloseButton_->setAutoRaise(true);
+    shareCloseButton_->setIconSize(QSize(14, 14));
+    connect(shareCloseButton_, &QToolButton::clicked, this, &SharePanelWidget::closeRequested);
+    headerLayout->addWidget(shareCloseButton_, 0);
+    shareContentLayout->addLayout(headerLayout, 0);
+
     qrPlaceholder_ = new QLabel(tr("QR preview placeholder"), shareContentPanel_);
     qrPlaceholder_->setObjectName(QStringLiteral("qrPlaceholder"));
     qrPlaceholder_->setAlignment(Qt::AlignCenter);
@@ -128,22 +76,24 @@ SharePanelWidget::SharePanelWidget(QWidget* parent)
     shareStatusLabel_->setWordWrap(true);
     shareStatusLabel_->setContentsMargins(6, 2, 6, 2);
     AppTheme::applyCompactFont(shareStatusLabel_);
-    refreshThemeAssets();
     shareStatusLabel_->hide();
     shareContentLayout->addWidget(shareStatusLabel_, 0);
 
-    shareLinkLabel_ = new ShareLinkTextEdit(shareContentPanel_);
-    shareLinkLabel_->setObjectName(QStringLiteral("shareLinkLabel"));
-    shareLinkLabel_->setMinimumWidth(260);
-    shareLinkLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    // Mouse presses land on the viewport, not the text edit itself, so
-    // the click-to-copy filter has to watch the viewport.
-    shareLinkLabel_->viewport()->installEventFilter(this);
-    // The links are click-to-copy; the cursor is the first hint of that.
-    shareLinkLabel_->setCursor(Qt::PointingHandCursor);
-    AppTheme::applyCompactFont(shareLinkLabel_);
-    shareContentLayout->addWidget(shareLinkLabel_, 0);
+    // The raw URLs are not shown: a wall of wrapped link text under the QR
+    // code helped nobody read it. One button copies them (all of them when
+    // several nodes are selected); the QR tooltip still carries the first
+    // URL for anyone who wants to eyeball it.
+    shareCopyButton_ = new QPushButton(shareContentPanel_);
+    shareCopyButton_->setObjectName(QStringLiteral("shareCopyButton"));
+    shareCopyButton_->setCursor(Qt::PointingHandCursor);
+    AppTheme::applyCompactFont(shareCopyButton_);
+    connect(shareCopyButton_, &QPushButton::clicked, this, &SharePanelWidget::copyShareLinks);
+    auto* copyLayout = new QHBoxLayout();
+    copyLayout->setContentsMargins(10, 2, 10, 10);
+    copyLayout->addWidget(shareCopyButton_, 1);
+    shareContentLayout->addLayout(copyLayout, 0);
 
+    refreshThemeAssets();
     qrLayout->addWidget(shareContentPanel_, 1);
     setVisible(previewVisible_);
 }
@@ -196,21 +146,6 @@ bool SharePanelWidget::eventFilter(QObject* watched, QEvent* event)
         refreshPreview();
     }
 
-    if (shareLinkLabel_ != nullptr && watched == shareLinkLabel_->viewport()
-        && event != nullptr && event->type() == QEvent::MouseButtonPress) {
-        auto* mouseEvent = static_cast<QMouseEvent*>(event);
-        if (mouseEvent->button() == Qt::LeftButton && QApplication::clipboard() != nullptr) {
-            const QTextCursor cursor = shareLinkLabel_->cursorForPosition(mouseEvent->pos());
-            const QTextBlock block = cursor.block();
-            const QString shareUrl = block.text().trimmed();
-            if (!shareUrl.isEmpty()) {
-                QApplication::clipboard()->setText(shareUrl);
-                showCopiedFeedback(block.blockNumber() + 1);
-                return true;
-            }
-        }
-    }
-
     return QWidget::eventFilter(watched, event);
 }
 
@@ -233,27 +168,22 @@ void SharePanelWidget::showEvent(QShowEvent* event)
 
 void SharePanelWidget::refreshPreview()
 {
-    if (qrPlaceholder_ == nullptr || shareLinkLabel_ == nullptr) {
+    if (qrPlaceholder_ == nullptr || shareCopyButton_ == nullptr) {
         return;
     }
 
+    shareCopyButton_->setText(shareLinkCount_ > 1
+            ? tr("Click to copy %1 URLs").arg(shareLinkCount_)
+            : tr("Click to copy URL"));
+    shareCopyButton_->setEnabled(shareLinkCount_ > 0);
+    refreshStatusLabel();
+
     if (shareText_.isEmpty()) {
-        if (!shareLinkLabel_->toPlainText().isEmpty()) {
-            shareLinkLabel_->clear();
-        }
-        shareLinkLabel_->setToolTip(QString());
         clearPreviewPixmap();
         qrPlaceholder_->setText(tr("QR preview placeholder"));
         qrPlaceholder_->setToolTip(QString());
-        refreshStatusLabel();
         return;
     }
-
-    if (shareLinkLabel_->toPlainText() != shareText_) {
-        shareLinkLabel_->setPlainText(shareText_);
-    }
-    shareLinkLabel_->setToolTip(tr("Click a link to copy it."));
-    refreshStatusLabel();
 
     if (!previewVisible_ || !isVisible()) {
         clearPreviewPixmap();
@@ -296,17 +226,13 @@ void SharePanelWidget::refreshPreview()
 
 QString SharePanelWidget::defaultStatusText() const
 {
-    if (shareLinkCount_ <= 0) {
-        return {};
-    }
-    if (shareLinkCount_ == 1) {
-        return tr("Click the link to copy it.");
-    }
-
     // Only the first selected link fits in a QR code. Saying so is the
     // difference between "the QR is wrong" and knowing which node a scan
     // will import.
-    return tr("QR code shows link 1 of %1. Click a link to copy it.").arg(shareLinkCount_);
+    if (shareLinkCount_ > 1) {
+        return tr("QR code shows link 1 of %1.").arg(shareLinkCount_);
+    }
+    return {};
 }
 
 QString SharePanelWidget::qrToolTipText() const
@@ -318,14 +244,23 @@ QString SharePanelWidget::qrToolTipText() const
     return firstShareUrl_;
 }
 
-void SharePanelWidget::showCopiedFeedback(int linkIndex)
+void SharePanelWidget::copyShareLinks()
+{
+    if (shareText_.isEmpty() || QApplication::clipboard() == nullptr) {
+        return;
+    }
+    QApplication::clipboard()->setText(shareText_);
+    showCopiedFeedback();
+}
+
+void SharePanelWidget::showCopiedFeedback()
 {
     // Copying used to be silent: the click selected nothing, showed
     // nothing, and the user could not tell whether it had worked.
     copiedFeedbackActive_ = true;
     if (shareStatusLabel_ != nullptr) {
         shareStatusLabel_->setText(shareLinkCount_ > 1
-                ? tr("Copied link %1 of %2.").arg(linkIndex).arg(shareLinkCount_)
+                ? tr("Copied %1 links.").arg(shareLinkCount_)
                 : tr("Copied."));
         shareStatusLabel_->show();
     }
@@ -357,6 +292,9 @@ void SharePanelWidget::refreshStatusLabel()
 
 void SharePanelWidget::refreshThemeAssets()
 {
+    if (shareCloseButton_ != nullptr) {
+        shareCloseButton_->setIcon(AppTheme::themedSvgIcon(QStringLiteral(":/app/close.svg")));
+    }
     if (shareStatusLabel_ == nullptr) {
         return;
     }

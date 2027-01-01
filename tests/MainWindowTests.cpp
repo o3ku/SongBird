@@ -96,7 +96,6 @@ private slots:
     void compactMainWindowRestoresDesktopLayoutAtThreshold();
     void sharePanelShowsSelectedServerShareLink();
     void sharePanelClearsWhenSelectionIsCleared();
-    void shareLinkTextEditDoesNotForceTallMinimumHeight();
     void qrCodeRendererRemovesQuietZone();
     void proxyToggleButtonUsesCheckedStateAndEmitsSignals();
     void proxyToggleButtonRemainsEnabledToDisableActiveProxyWithoutServers();
@@ -1095,8 +1094,6 @@ void MainWindowTests::runtimeToolbarButtonsUseRoutingComboDefaultBorder()
         "QToolBar#mainToolBar QComboBox#routingModeCombo { background: #303944; border: 1px solid #667586;")));
     QVERIFY(darkStyle.contains(QStringLiteral(
         "QToolBar#mainToolBar QToolButton#proxyToggleButton, QToolBar#mainToolBar QToolButton#tunToggleButton { background: #303944; border: 1px solid #667586;")));
-    QVERIFY(darkStyle.contains(QStringLiteral(
-        "QToolBar#mainToolBar QToolButton#qrCodeButton { background: #303944; border: 1px solid #667586;")));
 
     AppTheme::applyApplicationTheme(*qApp, AppTheme::lightThemeName());
     const QString lightStyle = qApp->styleSheet();
@@ -1108,8 +1105,6 @@ void MainWindowTests::runtimeToolbarButtonsUseRoutingComboDefaultBorder()
         "QToolBar#mainToolBar QToolButton#proxyToggleButton:checked, QToolBar#mainToolBar QToolButton#tunToggleButton:checked { background: #2f6d56; color: #ffffff; border: 1px solid #2f6d56;")));
     QVERIFY(lightStyle.contains(QStringLiteral(
         "QTabBar#subscriptionTabBar::tab:selected { background: #b7dec9; border: 1px solid #2f6d56; color: #1f2328;")));
-    QVERIFY(lightStyle.contains(QStringLiteral(
-        "QToolBar#mainToolBar QToolButton#qrCodeButton { background: #f8fafc; border: 1px solid #c5ced8;")));
 }
 
 void MainWindowTests::compactMainWindowShowsMobileToolbarAccordionAndTaskStatusOnly()
@@ -1141,7 +1136,7 @@ void MainWindowTests::compactMainWindowShowsMobileToolbarAccordionAndTaskStatusO
     QVERIFY(proxyButton != nullptr);
     QVERIFY(tunButton != nullptr);
     QVERIFY(routingCombo != nullptr);
-    QVERIFY(qrButton != nullptr);
+    QVERIFY(qrButton == nullptr);
     QVERIFY(toolbarFlexibleSpacer != nullptr);
     QVERIFY(settingsButton->isVisible());
     QVERIFY(toolbarFlexibleSpacer->isVisible());
@@ -1152,7 +1147,6 @@ void MainWindowTests::compactMainWindowShowsMobileToolbarAccordionAndTaskStatusO
     QVERIFY(!subButton->isVisible());
     QVERIFY(!routingButton->isVisible());
     QVERIFY(!helpButton->isVisible());
-    QVERIFY(!qrButton->isVisible());
 
     // The hidden secondary entries live in the compact overflow menu,
     // carrying the same actions; Settings stays visible, icon-only.
@@ -1168,7 +1162,7 @@ void MainWindowTests::compactMainWindowShowsMobileToolbarAccordionAndTaskStatusO
     }
     QVERIFY(overflowTexts.contains(QStringLiteral("Subscriptions")));
     QVERIFY(overflowTexts.contains(QStringLiteral("Routing")));
-    QVERIFY(overflowTexts.contains(QStringLiteral("Share")));
+    QVERIFY(!overflowTexts.contains(QStringLiteral("Share")));
     QVERIFY(overflowTexts.contains(QStringLiteral("Help")));
 
     // Location/subscription switching keeps a visible entry in the compact
@@ -1309,11 +1303,10 @@ void MainWindowTests::compactMainWindowRestoresDesktopLayoutAtThreshold()
     QVERIFY(subButton != nullptr);
     QVERIFY(routingButton != nullptr);
     QVERIFY(helpButton != nullptr);
-    QVERIFY(qrButton != nullptr);
+    QVERIFY(qrButton == nullptr);
     QVERIFY(subButton->isVisible());
     QVERIFY(routingButton->isVisible());
     QVERIFY(helpButton->isVisible());
-    QVERIFY(qrButton->isVisible());
 
     auto* overflowButton = window.findChild<QToolButton*>(QStringLiteral("toolbarOverflowButton"));
     auto* settingsButton = window.findChild<QToolButton*>(QStringLiteral("settingButton"));
@@ -1380,19 +1373,20 @@ void MainWindowTests::sharePanelShowsSelectedServerShareLink()
     window.show();
     QCoreApplication::processEvents();
 
-    auto* shareButton = window.findChild<QToolButton*>(QStringLiteral("qrCodeButton"));
     auto* shareAction = window.findChild<QAction*>(QStringLiteral("toggleQrPanelAction"));
     auto* qrPanel = window.findChild<QWidget*>(QStringLiteral("qrPanel"));
     auto* shareContentPanel = window.findChild<QWidget*>(QStringLiteral("shareContentPanel"));
     auto* qrPlaceholder = window.findChild<QLabel*>(QStringLiteral("qrPlaceholder"));
-    auto* shareLinkLabel = window.findChild<QPlainTextEdit*>(QStringLiteral("shareLinkLabel"));
+    auto* shareCopyButton = window.findChild<QPushButton*>(QStringLiteral("shareCopyButton"));
+    auto* shareCloseButton = window.findChild<QToolButton*>(QStringLiteral("shareCloseButton"));
     auto* serverView = window.findChild<QTableView*>(QStringLiteral("serverTableView"));
-    QVERIFY(shareButton != nullptr);
+    QVERIFY(window.findChild<QToolButton*>(QStringLiteral("qrCodeButton")) == nullptr);
     QVERIFY(shareAction != nullptr);
     QVERIFY(qrPanel != nullptr);
     QVERIFY(shareContentPanel != nullptr);
     QVERIFY(qrPlaceholder != nullptr);
-    QVERIFY(shareLinkLabel != nullptr);
+    QVERIFY(shareCopyButton != nullptr);
+    QVERIFY(shareCloseButton != nullptr);
     QVERIFY(serverView != nullptr);
     selectServerRow(serverView, 0);
     QCoreApplication::processEvents();
@@ -1400,16 +1394,18 @@ void MainWindowTests::sharePanelShowsSelectedServerShareLink()
     QCoreApplication::processEvents();
     auto* shareContentLayout = qobject_cast<QBoxLayout*>(shareContentPanel->layout());
     QVERIFY(shareContentLayout != nullptr);
-    QCOMPARE(shareButton->text(), QStringLiteral("Share"));
     QCOMPARE(shareAction->text(), QStringLiteral("Share"));
-    QCOMPARE(shareLinkLabel->toPlainText(), ShareUrlBuilder::build(config.collection().servers.constFirst()));
+    QCOMPARE(shareCopyButton->text(), QStringLiteral("Click to copy URL"));
+    QVERIFY(shareCopyButton->isEnabled());
+    QVERIFY(!shareCloseButton->icon().isNull());
     QCOMPARE(shareContentPanel->sizePolicy().verticalPolicy(), QSizePolicy::Expanding);
-    QCOMPARE(shareContentLayout->count(), 3);
+    QCOMPARE(shareContentLayout->count(), 4);
     QCOMPARE(shareContentLayout->contentsMargins().top(), 0);
     QCOMPARE(shareContentLayout->contentsMargins().bottom(), 0);
-    QCOMPARE(shareContentLayout->stretch(0), 1);
-    QCOMPARE(shareContentLayout->stretch(1), 0);
+    QCOMPARE(shareContentLayout->stretch(0), 0);
+    QCOMPARE(shareContentLayout->stretch(1), 1);
     QCOMPARE(shareContentLayout->stretch(2), 0);
+    QCOMPARE(shareContentLayout->stretch(3), 0);
     QCOMPARE(qrPlaceholder->sizePolicy().verticalPolicy(), QSizePolicy::Expanding);
     QCOMPARE(qrPlaceholder->margin(), 10);
     // The placeholder takes the panel's spare height and the renderer draws the code square at
@@ -1425,9 +1421,16 @@ void MainWindowTests::sharePanelShowsSelectedServerShareLink()
     QCOMPARE(qrPixmapLogicalWidth, qrPixmapLogicalHeight);
     QVERIFY(qrPixmapLogicalWidth <= qrPlaceholder->width() - (qrPlaceholder->margin() * 2));
     QVERIFY(qrPixmapLogicalHeight <= qrPlaceholder->height() - (qrPlaceholder->margin() * 2));
-    QCOMPARE(shareLinkLabel->sizePolicy().verticalPolicy(), QSizePolicy::Preferred);
-    QCOMPARE(shareLinkLabel->wordWrapMode(), QTextOption::WrapAnywhere);
-    QCOMPARE(shareLinkLabel->property("shareLinkBottomPadding").toInt(), 10);
+    // The copy button puts the share URL on the clipboard; the close
+    // button hides the panel and unchecks the toggle action.
+    shareCopyButton->click();
+    QCOMPARE(QApplication::clipboard()->text(),
+        ShareUrlBuilder::build(config.collection().servers.constFirst()));
+    QVERIFY(qrPanel->isVisible());
+    shareCloseButton->click();
+    QCoreApplication::processEvents();
+    QVERIFY(!qrPanel->isVisible());
+    QVERIFY(!shareAction->isChecked());
 }
 
 void MainWindowTests::sharePanelClearsWhenSelectionIsCleared()
@@ -1442,12 +1445,12 @@ void MainWindowTests::sharePanelClearsWhenSelectionIsCleared()
     QCoreApplication::processEvents();
 
     auto* shareAction = window.findChild<QAction*>(QStringLiteral("toggleQrPanelAction"));
-    auto* shareLinkLabel = window.findChild<QPlainTextEdit*>(QStringLiteral("shareLinkLabel"));
+    auto* shareCopyButton = window.findChild<QPushButton*>(QStringLiteral("shareCopyButton"));
     auto* qrPlaceholder = window.findChild<QLabel*>(QStringLiteral("qrPlaceholder"));
     auto* serverView = window.findChild<QTableView*>(QStringLiteral("serverTableView"));
     auto* copyUrlAction = window.findChild<QAction*>(QStringLiteral("copyUrlAction"));
     QVERIFY(shareAction != nullptr);
-    QVERIFY(shareLinkLabel != nullptr);
+    QVERIFY(shareCopyButton != nullptr);
     QVERIFY(qrPlaceholder != nullptr);
     QVERIFY(serverView != nullptr);
     QVERIFY(serverView->selectionModel() != nullptr);
@@ -1458,40 +1461,15 @@ void MainWindowTests::sharePanelClearsWhenSelectionIsCleared()
     shareAction->trigger();
     QCoreApplication::processEvents();
 
-    QCOMPARE(shareLinkLabel->toPlainText(), ShareUrlBuilder::build(config.collection().servers.constFirst()));
+    QVERIFY(shareCopyButton->isEnabled());
     QVERIFY(copyUrlAction->isEnabled());
 
     serverView->clearSelection();
     QCoreApplication::processEvents();
 
-    QCOMPARE(shareLinkLabel->toPlainText(), QString());
+    QVERIFY(!shareCopyButton->isEnabled());
     QCOMPARE(qrPlaceholder->text(), QStringLiteral("QR preview placeholder"));
     QVERIFY(!copyUrlAction->isEnabled());
-}
-
-void MainWindowTests::shareLinkTextEditDoesNotForceTallMinimumHeight()
-{
-    MainWindow window;
-    Config config = createServerSelectionConfig();
-    window.resize(1000, 640);
-    window.restoreUiState(config);
-    window.setConfig(config);
-    window.show();
-    QCoreApplication::processEvents();
-
-    auto* shareLinkLabel = window.findChild<QPlainTextEdit*>(QStringLiteral("shareLinkLabel"));
-    QVERIFY(shareLinkLabel != nullptr);
-
-    shareLinkLabel->setPlainText(
-        QStringLiteral("vless://83e96db9-34ec-4d85-ac13-e37e44006aa8@45.196.236.198:38906?"
-                       "encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.icloud.com&"
-                       "fp=safari&pbk=CidZrpFUjWxsMWvKyrT6sf4uSzLwTnnbcqZp1b6x7FI&sid=4fe22a&spx=%2F&"
-                       "type=tcp&headerType=none#HK-05"));
-    QCoreApplication::processEvents();
-
-    QVERIFY(shareLinkLabel->sizeHint().height() > shareLinkLabel->minimumSizeHint().height());
-    QVERIFY(shareLinkLabel->minimumSizeHint().height()
-            <= shareLinkLabel->fontMetrics().lineSpacing() + 10);
 }
 
 void MainWindowTests::qrCodeRendererRemovesQuietZone()
@@ -5494,19 +5472,16 @@ void MainWindowTests::sharePanelReportsCopiedLinkAndWhichLinkTheQrShows()
     QCoreApplication::processEvents();
 
     auto* statusLabel = window.findChild<QLabel*>(QStringLiteral("shareStatusLabel"));
-    auto* shareLinkLabel = window.findChild<QPlainTextEdit*>(QStringLiteral("shareLinkLabel"));
+    auto* shareCopyButton = window.findChild<QPushButton*>(QStringLiteral("shareCopyButton"));
     QVERIFY(statusLabel != nullptr);
-    QVERIFY(shareLinkLabel != nullptr);
+    QVERIFY(shareCopyButton != nullptr);
+    QCOMPARE(shareCopyButton->text(), QStringLiteral("Click to copy 2 URLs"));
     // Two links selected: the QR can only show the first, and says so.
     QVERIFY2(statusLabel->text().contains(QStringLiteral("link 1 of 2")), qPrintable(statusLabel->text()));
 
-    QTest::mouseClick(
-        shareLinkLabel->viewport(),
-        Qt::LeftButton,
-        Qt::NoModifier,
-        QPoint(8, shareLinkLabel->fontMetrics().height() / 2));
+    shareCopyButton->click();
     QCoreApplication::processEvents();
-    QVERIFY2(statusLabel->text().contains(QStringLiteral("Copied link 1 of 2")), qPrintable(statusLabel->text()));
+    QVERIFY2(statusLabel->text().contains(QStringLiteral("Copied 2 links")), qPrintable(statusLabel->text()));
     QVERIFY(!QApplication::clipboard()->text().isEmpty());
 }
 

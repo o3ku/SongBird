@@ -1212,17 +1212,16 @@ void MainWindow::populateToolbarWidgets(QToolBar* toolBar, QMenu* helpMenu)
     desktopOnlyToolbarWidgets_.append(helpButton);
     desktopOnlyToolbarWidgetActions_.append(toolbarWidgetAction(helpButton));
 
-    // Below the compact width the Subscriptions / Routing / Help / Share
-    // buttons hide (desktopOnly above and below); this overflow menu is
-    // their only entry there, so it carries the same actions rather than
-    // copies -- checkable Share state and the background-task gate on the
-    // Help entries stay in step for free. It starts hidden and
-    // applyToolbarCompactMode() is the only place that shows it.
+    // Below the compact width the Subscriptions / Routing / Help buttons
+    // hide (desktopOnly above and below); this overflow menu is their only
+    // entry there, so it carries the same actions rather than copies --
+    // the background-task gate on the Help entries stays in step for free.
+    // It starts hidden and applyToolbarCompactMode() is the only place
+    // that shows it.
     auto* overflowMenu = new QMenu(tr("More"), toolBar);
     overflowMenu->setObjectName(QStringLiteral("toolbarOverflowMenu"));
     overflowMenu->addAction(subAction_);
     overflowMenu->addAction(routingSettingsAction_);
-    overflowMenu->addAction(toggleQrPanelAction_);
     overflowMenu->addSeparator();
     overflowMenu->addMenu(helpMenu);
     toolbarOverflowButton_ = ToolbarWidgets::createMenuButton(
@@ -1274,18 +1273,8 @@ void MainWindow::populateToolbarWidgets(QToolBar* toolBar, QMenu* helpMenu)
     routingModeCombo_->setFocusPolicy(Qt::StrongFocus);
     ToolbarWidgets::configureStyledComboBox(routingModeCombo_);
     toolBar->addWidget(routingModeCombo_);
-    QWidget* routingComboSpacing = ToolbarWidgets::createSpacing(toolBar, ToolbarWidgets::ControlSpacing);
-    desktopOnlyToolbarWidgetActions_.append(toolBar->addWidget(routingComboSpacing));
-    desktopOnlyToolbarWidgets_.append(routingComboSpacing);
-
-    QToolButton* qrButton = ToolbarWidgets::createActionButton(
-        toolBar,
-        QStringLiteral("qrCodeButton"),
-        tr("Share"),
-        QIcon(),
-        toggleQrPanelAction_);
-    desktopOnlyToolbarWidgets_.append(qrButton);
-    desktopOnlyToolbarWidgetActions_.append(toolbarWidgetAction(qrButton));
+    // No Share button here: sharing is occasional, so the toggle lives in
+    // the server context menu and the panel carries its own close button.
 }
 
 void MainWindow::initializeToolbarControllers()
@@ -1332,6 +1321,15 @@ void MainWindow::setupServerWorkspace()
     subscriptionTabBar_ = serverWorkspace_->subscriptionTabBar();
     serverFilterEdit_ = serverWorkspace_->serverFilterEdit();
     sharePanel_ = serverWorkspace_->sharePanel();
+    if (sharePanel_ != nullptr) {
+        connect(sharePanel_, &SharePanelWidget::closeRequested, this, [this]() {
+            // Route through the toggle action so the preference, the
+            // context-menu checkmark and persistence stay in step.
+            if (toggleQrPanelAction_ != nullptr && toggleQrPanelAction_->isChecked()) {
+                toggleQrPanelAction_->trigger();
+            }
+        });
+    }
     if (serverWorkspace_->connectionsPanel() != nullptr) {
         connect(serverWorkspace_->connectionsPanel(),
                 &ConnectionsPanelWidget::closeConnectionRequested,
@@ -1535,7 +1533,8 @@ void MainWindow::setupServerActionsController()
             testAction_,
             setDefaultServerAction_,
             setDefaultServerWithTunAction_,
-            connectSoloServerAction_},
+            connectSoloServerAction_,
+            toggleQrPanelAction_},
         [this]() { return serverSelectionController_ == nullptr ? QString() : serverSelectionController_->selectedServerId(); },
         [this]() { return serverSelectionController_ == nullptr ? QStringList() : serverSelectionController_->selectedServerIds(); },
         // Any unfavorited row makes the toggle read "add": the selection is what the menu acts
