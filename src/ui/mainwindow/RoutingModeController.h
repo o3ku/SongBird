@@ -31,6 +31,7 @@ private:
     QToolButton* ruleButton_ = nullptr;
     QToolButton* globalButton_ = nullptr;
     QToolButton* directButton_ = nullptr;
+    QString selectedModeId_;
 };
 
 class RoutingModeController final : public QObject {

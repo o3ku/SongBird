@@ -3944,6 +3944,10 @@ Switch this protocol to %3?</source>
         <source>Always Block</source>
         <translation>总是拦截</translation>
     </message>
+    <message>
+        <source>Invalid routing entry: %1</source>
+        <translation>无效的路由条目：%1</translation>
+    </message>
 </context>
 <context>
     <name>ServerCustomConfigStore</name>

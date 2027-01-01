@@ -1,5 +1,7 @@
 #include "ui/dialogs/RoutingSettingsPageWidget.h"
 
+#include <algorithm>
+
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPalette>
@@ -98,10 +100,39 @@ QList<RoutingRule> RoutingSettingsPageWidget::routingCustomRules() const
 
 bool RoutingSettingsPageWidget::validate(QString* errorMessage)
 {
-    // Every line is accepted as written: an unrecognized entry is treated
-    // as a domain, and the cores report a bad rule at apply time with the
-    // rule named. Blocking the whole dialog over a typo here helped less
-    // than it cost.
-    Q_UNUSED(errorMessage);
+    // Bare lines are accepted as written (an unrecognized entry is a
+    // domain), but a prefixed line must carry a usable tag: a mistyped
+    // geosite:/geoip: category otherwise becomes a rule-set download that
+    // 404s and fails core startup with no pointer back to this page.
+    static const QStringList prefixes = {
+        QStringLiteral("geosite:"), QStringLiteral("geoip:"), QStringLiteral("process:")};
+    for (auto it = editorsByAction_.cbegin(); it != editorsByAction_.cend(); ++it) {
+        const QStringList lines = it.value()->toPlainText().split(QChar('\n'));
+        for (const QString& rawLine : lines) {
+            const QString line = rawLine.trimmed();
+            for (const QString& prefix : prefixes) {
+                if (!line.startsWith(prefix, Qt::CaseInsensitive)) {
+                    continue;
+                }
+                const QString tag = line.mid(prefix.size()).trimmed();
+                // Process names may contain spaces and path separators;
+                // only the category tags need the character check.
+                const bool usable = !tag.isEmpty()
+                    && (prefix == QStringLiteral("process:")
+                        || std::all_of(tag.cbegin(), tag.cend(), [](QChar ch) {
+                           return ch.isLetterOrNumber() || ch == QLatin1Char('-')
+                               || ch == QLatin1Char('_') || ch == QLatin1Char('.')
+                               || ch == QLatin1Char('!') || ch == QLatin1Char('+');
+                           }));
+                if (!usable) {
+                    if (errorMessage != nullptr) {
+                        *errorMessage = tr("Invalid routing entry: %1").arg(line);
+                    }
+                    it.value()->setFocus();
+                    return false;
+                }
+            }
+        }
+    }
     return true;
 }

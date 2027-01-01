@@ -55,7 +55,7 @@ QString RoutingProfiles::defaultRoutingModeId()
 QList<RoutingItem> RoutingProfiles::builtinRoutingItems()
 {
     // The three modes every proxy client offers: Rule (smart split), Global,
-    // Direct. Anything finer is a custom routing item. Every geosite category
+    // Direct. Finer control lives in the always-lists. Every geosite category
     // named here must exist in SagerNet/sing-geosite's rule-set branch: the
     // offline bundle derives its .srs list from this file and fails the
     // release on a missing tag (see SingBoxRuleSetAvailability.h).

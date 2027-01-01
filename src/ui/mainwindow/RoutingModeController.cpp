@@ -62,13 +62,17 @@ RoutingModeCapsule::RoutingModeCapsule(QWidget* parent)
     layout->addWidget(directButton_);
 
     connect(group_, &QButtonGroup::buttonClicked, this, [this](QAbstractButton* button) {
-        if (button == ruleButton_) {
-            emit routingModeSelected(kRuleId);
-        } else if (button == globalButton_) {
-            emit routingModeSelected(kGlobalId);
-        } else if (button == directButton_) {
-            emit routingModeSelected(kDirectId);
+        const QString modeId = button == globalButton_ ? kGlobalId
+            : button == directButton_ ? kDirectId
+                                      : kRuleId;
+        // Clicking the lit segment is not a switch; the old combo did not
+        // emit for it either, and a redundant emit costs a save and a log
+        // line for nothing.
+        if (modeId == selectedModeId_) {
+            return;
         }
+        selectedModeId_ = modeId;
+        emit routingModeSelected(modeId);
     });
 }
 
@@ -94,6 +98,9 @@ void RoutingModeCapsule::setRoutingOptions(
         selected = directButton_;
     }
 
+    selectedModeId_ = selected == globalButton_ ? kGlobalId
+        : selected == directButton_ ? kDirectId
+                                    : kRuleId;
     const QSignalBlocker blocker(group_);
     selected->setChecked(true);
     setToolTip(selected->text());
