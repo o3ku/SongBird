@@ -1553,8 +1553,10 @@ void SettingsDialogTests::dnsPageKeepsTheSameRowRhythmAsTheOtherFormPages()
     // the remote-DNS field's parent, and mapTo needs a real ancestor.
     QWidget* dnsPage = remoteDnsEdit->parentWidget();
     QVERIFY(dnsPage != nullptr);
-    const int dnsPitch = directDnsEdit->mapTo(dnsPage, QPoint(0, 0)).y()
-                       - remoteDnsEdit->mapTo(dnsPage, QPoint(0, 0)).y();
+    // Direct sits above Remote in the simplified page, so the pitch is
+    // the distance between the two rows, not a signed difference.
+    const int dnsPitch = std::abs(directDnsEdit->mapTo(dnsPage, QPoint(0, 0)).y()
+                       - remoteDnsEdit->mapTo(dnsPage, QPoint(0, 0)).y());
 
     SettingsDialog generalDialog;
     generalDialog.selectTab(0);
