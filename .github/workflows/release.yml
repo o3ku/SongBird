@@ -177,10 +177,12 @@ jobs:
                 Select-Object -First 1
               if ($exe) {
                 Write-Host "direct: $($exe.FullName)"
+                Push-Location $exe.DirectoryName
                 & $exe.FullName -o direct-test.log,txt
                 Write-Host "direct exit: $LASTEXITCODE"
                 (Get-Content direct-test.log -Raw) -replace "`0", "" |
                   Select-String -Pattern 'FAIL|Actual|Expected|Totals:'
+                Pop-Location
               }
             }
             exit $code
