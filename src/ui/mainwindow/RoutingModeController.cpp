@@ -1,10 +1,12 @@
 #include "ui/mainwindow/RoutingModeController.h"
 
+#include <QAbstractButton>
 #include <QButtonGroup>
 #include <QCoreApplication>
 #include <QHBoxLayout>
 #include <QSignalBlocker>
 #include <QToolButton>
+#include <QVariant>
 
 #include "ui/theme/AppTheme.h"
 
