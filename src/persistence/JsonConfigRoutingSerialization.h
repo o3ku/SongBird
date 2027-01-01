@@ -6,7 +6,8 @@
 
 namespace JsonConfigRoutingSerialization {
 
-void readRouting(const QJsonObject& root, CollectionConfigState& config);
+// Returns true when a removed custom routing mode fell back to Rule.
+bool readRouting(const QJsonObject& root, CollectionConfigState& config);
 void writeRouting(QJsonObject& root, const CollectionConfigState& config);
 
 } // namespace JsonConfigRoutingSerialization

@@ -198,7 +198,6 @@ inline bool shouldHotApplyRuntimeSettings(
             || !areDnsConfigFieldsEqual(previous.dns(), updated.dns())
             || !areCoreConfigFieldsEqual(previous, updated)
             || previous.collection().routingModeId != updated.collection().routingModeId
-            || previous.collection().customRoutingItems != updated.collection().customRoutingItems
             || previous.collection().routingCustomRules != updated.collection().routingCustomRules
             || tunDecision.tunRuntimeChanged);
 }

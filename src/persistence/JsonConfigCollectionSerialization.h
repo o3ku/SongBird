@@ -6,7 +6,7 @@
 
 namespace JsonConfigCollectionSerialization {
 
-void read(const QJsonObject& root, CollectionConfigState& config);
+bool read(const QJsonObject& root, CollectionConfigState& config);
 void write(QJsonObject& root, const CollectionConfigState& config);
 
 } // namespace JsonConfigCollectionSerialization

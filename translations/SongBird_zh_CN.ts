@@ -2457,6 +2457,10 @@ The running core will be stopped before installation if needed.</source>
 <context>
     <name>JsonConfigRepository</name>
     <message>
+        <source>Custom routing modes were removed; the routing mode was switched to Rule. Custom rules were kept.</source>
+        <translation>自定义路由模式已被移除，路由模式已切换为规则。自定义规则已保留。</translation>
+    </message>
+    <message>
         <source>Failed to lock the configuration file for saving: %1</source>
         <translation>无法锁定配置文件以保存：%1</translation>
     </message>
@@ -3941,33 +3945,6 @@ Switch this protocol to %3?</source>
     </message>
 </context>
 <context>
-    <name>RoutingBaseRouteCard</name>
-    <message>
-        <source>Port: %1</source>
-        <translation>端口：%1</translation>
-    </message>
-    <message>
-        <source>Network: %1</source>
-        <translation>网络：%1</translation>
-    </message>
-    <message>
-        <source>Protocol: %1</source>
-        <translation>协议：%1</translation>
-    </message>
-    <message>
-        <source>Process: %1</source>
-        <translation>进程：%1</translation>
-    </message>
-    <message>
-        <source>Rule</source>
-        <translation>规则</translation>
-    </message>
-    <message>
-        <source>Route %1</source>
-        <translation>路由 %1</translation>
-    </message>
-</context>
-<context>
     <name>RoutingProfiles</name>
     <message>
         <source>Rule</source>
@@ -3993,14 +3970,6 @@ Switch this protocol to %3?</source>
         <translation>路由模式已切换。</translation>
     </message>
     <message>
-        <source>Routing settings saved.</source>
-        <translation>路由设置已保存。</translation>
-    </message>
-    <message>
-        <source>Failed to save routing settings.</source>
-        <translation>保存路由设置失败。</translation>
-    </message>
-    <message>
         <source>Failed to save the selected routing mode.</source>
         <translation>保存所选路由模式失败。</translation>
     </message>
@@ -4008,100 +3977,20 @@ Switch this protocol to %3?</source>
 <context>
     <name>RoutingSettingsPageWidget</name>
     <message>
-        <source>%1 port "%2" is not a valid port or range (1-65535).</source>
-        <translation>%1 端口“%2”不是有效的端口或范围（1-65535）。</translation>
+        <source>Custom rules apply before the routing mode. One per line: domain, IP/CIDR, or a geosite:/geoip:/process: prefix.</source>
+        <translation>自定义规则在路由模式之前生效。每行一条：域名、IP/CIDR，或 geosite:/geoip:/process: 前缀。</translation>
     </message>
     <message>
-        <source>%1 port "%2" is not valid. Use ports from 1 to 65535, separated by commas, with ranges like 8000-9000 - or leave it empty to match any port.</source>
-        <translation>%1 端口“%2”无效。请使用 1 到 65535 的端口，以逗号分隔，可用 8000-9000 这样的范围；留空则匹配任意端口。</translation>
+        <source>Always Proxy</source>
+        <translation>总是代理</translation>
     </message>
     <message>
-        <source>%1 protocol "%2" is not one a core can match.</source>
-        <translation>%1 协议“%2”不是核心能匹配的协议。</translation>
+        <source>Always Direct</source>
+        <translation>总是直连</translation>
     </message>
     <message>
-        <source>%1 protocol "%2" is not one a core can match. Use one per line from: tcp, udp, http, tls, quic, dns, stun, dtls, ssh, rdp, ntp, bittorrent - or leave it empty to match any protocol.</source>
-        <translation>%1 协议“%2”不是核心能匹配的协议。每行填一个，可选：tcp、udp、http、tls、quic、dns、stun、dtls、ssh、rdp、ntp、bittorrent；留空则匹配任意协议。</translation>
-    </message>
-    <message>
-        <source>443, 8000-9000 (empty = any)</source>
-        <translation>443、8000-9000（留空 = 任意）</translation>
-    </message>
-    <message>
-        <source>Custom rules are checked before the base route above. Leave a column empty to match everything in that column.</source>
-        <translation>自定义规则在上面的基础路由之前检查。某列留空则匹配该列的全部内容。</translation>
-    </message>
-    <message>
-        <source>tcp
-udp
-(one per line; empty = any)</source>
-        <translation>tcp
-udp
-（每行一个；留空 = 任意）</translation>
-    </message>
-    <message>
-        <source>Base Route</source>
-        <translation>基础路由</translation>
-    </message>
-    <message>
-        <source>Base Route (No Presets Configured)</source>
-        <translation>基础路由（未配置预设）</translation>
-    </message>
-    <message>
-        <source>No base routing preset is configured. Custom rules below are still applied.</source>
-        <translation>未配置基础路由预设。下面的自定义规则仍会生效。</translation>
-    </message>
-    <message>
-        <source>Custom Rules</source>
-        <translation>自定义规则</translation>
-    </message>
-    <message>
-        <source>Custom Rules (Still Applied)</source>
-        <translation>自定义规则（仍会生效）</translation>
-    </message>
-    <message>
-        <source>Custom rules are evaluated before the selected base route.</source>
-        <translation>自定义规则会先于所选基础路由进行匹配。</translation>
-    </message>
-    <message>
-        <source>Custom rules are applied even when no base routing preset is configured.</source>
-        <translation>即使未配置基础路由预设，自定义规则仍会生效。</translation>
-    </message>
-    <message>
-        <source>Protocol</source>
-        <translation>协议</translation>
-    </message>
-    <message>
-        <source>Port</source>
-        <translation>端口</translation>
-    </message>
-    <message>
-        <source>Domain</source>
-        <translation>域名</translation>
-    </message>
-    <message>
-        <source>Process</source>
-        <translation>进程</translation>
-    </message>
-    <message>
-        <source>IP</source>
-        <translation>IP</translation>
-    </message>
-    <message>
-        <source>%1 &quot;%2&quot;: &quot;%3&quot; is not a prefix any core understands.</source>
-        <translation>%1 &quot;%2&quot;：&quot;%3&quot; 不是任何核心能够识别的前缀。</translation>
-    </message>
-    <message>
-        <source>%1 &quot;%2&quot;: no value after &quot;%3&quot;.</source>
-        <translation>%1 &quot;%2&quot;：&quot;%3&quot; 后面没有内容。</translation>
-    </message>
-    <message>
-        <source>%1 &quot;%2&quot;: &quot;%3&quot; is approximated with a keyword match.</source>
-        <translation>%1 &quot;%2&quot;：&quot;%3&quot; 将以关键字匹配的方式近似处理。</translation>
-    </message>
-    <message>
-        <source>%1 &quot;%2&quot;: &quot;%3&quot; rule sets are not applied by mihomo or sing-box.</source>
-        <translation>%1 &quot;%2&quot;：&quot;%3&quot; 规则集不会被 mihomo 或 sing-box 应用。</translation>
+        <source>Always Block</source>
+        <translation>总是拦截</translation>
     </message>
 </context>
 <context>

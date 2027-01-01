@@ -508,7 +508,18 @@ Config JsonConfigRepository::loadPrimaryConfig()
         rememberPrimary(root);
     }
 
-    return JsonConfigSerialization::parseConfig(root);
+    bool customRoutingModeRemoved = false;
+    Config config = JsonConfigSerialization::parseConfig(root, &customRoutingModeRemoved);
+    if (customRoutingModeRemoved) {
+        const QString warning = QCoreApplication::translate(
+            "JsonConfigRepository",
+            "Custom routing modes were removed; the routing mode was switched to Rule. "
+            "Custom rules were kept.");
+        lastLoadWarning_ = lastLoadWarning_.isEmpty()
+            ? warning
+            : lastLoadWarning_ + QLatin1Char(' ') + warning;
+    }
+    return config;
 }
 
 QString JsonConfigRepository::restoreNewestUsableBackup()

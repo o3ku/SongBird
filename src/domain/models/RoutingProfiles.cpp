@@ -52,17 +52,6 @@ QString RoutingProfiles::defaultRoutingModeId()
     return kBuiltinRoutingRuleId;
 }
 
-QString RoutingProfiles::customRoutingId(QString value, int index)
-{
-    value = value.trimmed();
-    if (value.startsWith(QStringLiteral("custom:"))) {
-        value = value.mid(QStringLiteral("custom:").size()).trimmed();
-    }
-    return value.isEmpty()
-        ? QStringLiteral("custom:%1").arg(index + 1)
-        : QStringLiteral("custom:%1").arg(value);
-}
-
 QList<RoutingItem> RoutingProfiles::builtinRoutingItems()
 {
     // The three modes every proxy client offers: Rule (smart split), Global,
@@ -153,29 +142,9 @@ QList<RoutingItem> RoutingProfiles::builtinRoutingItems()
     return items;
 }
 
-QList<RoutingItem> RoutingProfiles::customRoutingItemsFromRuntime(const QList<RoutingItem>& items)
-{
-    QList<RoutingItem> customItems;
-    for (RoutingItem item : items) {
-        if (item.builtin || item.id.startsWith(QStringLiteral("builtin:"))) {
-            continue;
-        }
-        item.builtin = false;
-        item.locked = false;
-        customItems.append(item);
-    }
-    normalizeCustomRoutingItems(customItems);
-    return customItems;
-}
-
 QList<RoutingItem> RoutingProfiles::routingItems(const CollectionConfigState& config)
 {
     QList<RoutingItem> items = builtinRoutingItems();
-    QList<RoutingItem> customItems = config.customRoutingItems;
-    normalizeCustomRoutingItems(customItems);
-    for (const RoutingItem& item : std::as_const(customItems)) {
-        items.append(item);
-    }
 
     const QString routingModeId = config.routingModeId.trimmed().isEmpty()
         ? defaultRoutingModeId()
@@ -195,35 +164,28 @@ QList<RoutingItem> RoutingProfiles::routingItems(const CollectionConfigState& co
     return items;
 }
 
-void RoutingProfiles::normalizeCustomRoutingItems(QList<RoutingItem>& items)
+bool RoutingProfiles::normalizeRoutingConfig(CollectionConfigState& config)
 {
-    for (int index = 0; index < items.size(); ++index) {
-        RoutingItem& item = items[index];
-        item.id = customRoutingId(item.id, index);
-        item.builtin = false;
-        item.enabled = true;
-        item.locked = false;
-    }
-}
-
-void RoutingProfiles::normalizeRoutingConfig(CollectionConfigState& config)
-{
-    normalizeCustomRoutingItems(config.customRoutingItems);
     const QString routingModeId = config.routingModeId.trimmed();
-    if (routingModeId == kLegacyRoutingWhitelistId
-        || routingModeId == kLegacyRoutingBlacklistId) {
+    // Custom routing items were removed: there was never a creation UI, only
+    // configs carried in from elsewhere. A config still selecting one falls
+    // back to Rule, reported so the load path can warn.
+    const bool customModeRemoved = routingModeId.startsWith(QStringLiteral("custom:"));
+    if (customModeRemoved
+        || routingModeId == kLegacyRoutingWhitelistId
+        || routingModeId == kLegacyRoutingBlacklistId
+        || routingModeId.isEmpty()) {
         config.routingModeId = kBuiltinRoutingRuleId;
-    }
-    if (config.routingModeId.trimmed().isEmpty()) {
-        config.routingModeId = defaultRoutingModeId();
+        return customModeRemoved;
     }
 
     for (const RoutingItem& item : routingItems(config)) {
         if (item.id == config.routingModeId) {
-            return;
+            return false;
         }
     }
     config.routingModeId = defaultRoutingModeId();
+    return false;
 }
 
 int RoutingProfiles::selectedRoutingIndex(const CollectionConfigState& config)

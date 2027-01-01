@@ -3,7 +3,6 @@
 #include <QButtonGroup>
 #include <QCoreApplication>
 #include <QHBoxLayout>
-#include <QLabel>
 #include <QSignalBlocker>
 #include <QToolButton>
 
@@ -62,13 +61,6 @@ RoutingModeCapsule::RoutingModeCapsule(QWidget* parent)
     layout->addWidget(globalButton_);
     layout->addWidget(directButton_);
 
-    customLabel_ = new QLabel(this);
-    customLabel_->setObjectName(QStringLiteral("routingCustomLabel"));
-    AppTheme::applyCompactFont(customLabel_);
-    customLabel_->hide();
-    layout->addSpacing(6);
-    layout->addWidget(customLabel_);
-
     connect(group_, &QButtonGroup::buttonClicked, this, [this](QAbstractButton* button) {
         if (button == ruleButton_) {
             emit routingModeSelected(kRuleId);
@@ -95,46 +87,16 @@ void RoutingModeCapsule::setRoutingOptions(
         }
     }
 
-    QToolButton* selected = nullptr;
-    if (routingModeId == kRuleId) {
-        selected = ruleButton_;
-    } else if (routingModeId == kGlobalId) {
+    QToolButton* selected = ruleButton_;
+    if (routingModeId == kGlobalId) {
         selected = globalButton_;
     } else if (routingModeId == kDirectId) {
         selected = directButton_;
     }
 
     const QSignalBlocker blocker(group_);
-    if (selected != nullptr) {
-        selected->setChecked(true);
-        customLabel_->hide();
-        customLabel_->clear();
-        setToolTip(selected->text());
-        return;
-    }
-
-    // Custom item (or an id nothing matches): no segment lights, the name
-    // beside the capsule says what is actually running.
-    group_->setExclusive(false);
-    for (QAbstractButton* button : group_->buttons()) {
-        button->setChecked(false);
-    }
-    group_->setExclusive(true);
-
-    QString customName;
-    for (int index = 0; index < routingItems.size(); ++index) {
-        if (routingItems.at(index).id == routingModeId) {
-            customName = routingItems.at(index).remarks.trimmed();
-            if (customName.isEmpty()) {
-                customName = QCoreApplication::translate("MainWindow", "Routing %1").arg(index + 1);
-            }
-            break;
-        }
-    }
-    customLabel_->setText(customName);
-    customLabel_->setToolTip(customName);
-    customLabel_->setVisible(!customName.isEmpty());
-    setToolTip(customName);
+    selected->setChecked(true);
+    setToolTip(selected->text());
 }
 
 RoutingModeController::RoutingModeController(

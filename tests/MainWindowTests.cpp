@@ -4465,9 +4465,6 @@ void MainWindowTests::compactUiZonesDoNotExceedServerTableFont()
 {
     MainWindow window;
     Config config = createServerSelectionConfig();
-    RoutingItem routing;
-    routing.remarks = QStringLiteral("Bypass Mainland Route");
-    config.collection().customRoutingItems = {routing};
     window.setConfig(config);
     window.show();
     QCoreApplication::processEvents();
@@ -4523,18 +4520,14 @@ void MainWindowTests::compactUiZonesDoNotExceedServerTableFont()
     QVERIFY(currentServerStatusLabel->font().pointSizeF() <= serverTableFontSize);
     QCOMPARE(serverFilterEdit->sizePolicy().horizontalPolicy(), QSizePolicy::Preferred);
     QCOMPARE(logFilterEdit->sizePolicy().horizontalPolicy(), QSizePolicy::Preferred);
-    // The capsule lights exactly the builtin mode; the custom item this
-    // config carries is not selected, so no custom label shows.
+    // The capsule lights exactly the builtin mode.
     auto* routingGlobalButton = window.findChild<QToolButton*>(QStringLiteral("routingGlobalButton"));
     auto* routingDirectButton = window.findChild<QToolButton*>(QStringLiteral("routingDirectButton"));
-    auto* routingCustomLabel = window.findChild<QLabel*>(QStringLiteral("routingCustomLabel"));
     QVERIFY(routingGlobalButton != nullptr);
     QVERIFY(routingDirectButton != nullptr);
-    QVERIFY(routingCustomLabel != nullptr);
     QVERIFY(routingRuleButton->isChecked());
     QVERIFY(!routingGlobalButton->isChecked());
     QVERIFY(!routingDirectButton->isChecked());
-    QVERIFY(!routingCustomLabel->isVisible());
 
     auto* logHeaderRow = window.findChild<QWidget*>(QStringLiteral("logHeaderRow"));
     QVERIFY(logHeaderRow != nullptr);

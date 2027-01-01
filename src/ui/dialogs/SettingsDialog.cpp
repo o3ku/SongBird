@@ -16,6 +16,7 @@
 #include <QListView>
 #include <QMessageBox>
 #include <QPalette>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QFontMetrics>
 #include <QScreen>
@@ -31,7 +32,6 @@
 
 #include <QWidget>
 
-#include "domain/models/RoutingProfiles.h"
 #include "ui/dialogs/CoreSettingsPageWidget.h"
 #include "ui/dialogs/DnsSettingsPageWidget.h"
 #include "ui/dialogs/GeneralSettingsPageWidget.h"
@@ -229,18 +229,9 @@ Config SettingsDialog::config() const
         generalSettingsPage_->applyToConfig(updated);
     }
     if (routingSettingsPage_ != nullptr) {
-        const QList<RoutingItem> routingItems = routingSettingsPage_->routingItems();
-        updated.collection().routingModeId = RoutingProfiles::defaultRoutingModeId();
-        for (const RoutingItem& item : routingItems) {
-            if (item.locked && !item.id.trimmed().isEmpty()) {
-                updated.collection().routingModeId = item.id;
-                break;
-            }
-        }
-        updated.collection().customRoutingItems = RoutingProfiles::customRoutingItemsFromRuntime(routingItems);
+        // The mode is picked on the toolbar capsule, not here; the page
+        // owns only the custom rules.
         updated.collection().routingCustomRules = routingSettingsPage_->routingCustomRules();
-        RoutingProfiles::normalizeRoutingConfig(updated.collection());
-        updated.ui().settingsRoutingRuleTabKey = routingSettingsPage_->settingsRoutingRuleTabKey();
     }
     if (subscriptionSettingsPage_ != nullptr) {
         updated.collection().subscriptions = subscriptionSettingsPage_->subscriptions();
@@ -606,6 +597,11 @@ void SettingsDialog::wireDirtyTracking()
             connect(edit, &QTextEdit::textChanged, this, [this]() { markDirty(); });
         }
     }
+    for (QPlainTextEdit* edit : findChildren<QPlainTextEdit*>()) {
+        if (wireOnce(edit)) {
+            connect(edit, &QPlainTextEdit::textChanged, this, [this]() { markDirty(); });
+        }
+    }
     for (QTableWidget* table : findChildren<QTableWidget*>()) {
         if (wireOnce(table)) {
             connect(table, &QTableWidget::itemChanged,
@@ -619,8 +615,7 @@ void SettingsDialog::wireDirtyTracking()
         const QString name = button->objectName();
         const bool editsBuffer = name == QStringLiteral("settingsSubscriptionAddButton")
             || name == QStringLiteral("settingsSubscriptionRemoveButton")
-            || name.startsWith(QStringLiteral("coreSetAllButton_"))
-            || name.startsWith(QStringLiteral("routingBaseRouteCard_"));
+            || name.startsWith(QStringLiteral("coreSetAllButton_"));
         if (editsBuffer && wireOnce(button)) {
             connect(button, &QPushButton::clicked, this, [this](bool) { markDirty(); });
         }

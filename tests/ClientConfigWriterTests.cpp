@@ -177,7 +177,7 @@ Config baseConfig()
     config.sniffingEnabled = true;
     config.tun().tunModeItem.enableTun = true;
     config.tun().tunModeItem.enableLegacyProtect = true;
-    config.collection().routingModeId = QStringLiteral("custom:1");
+    config.collection().routingModeId = QStringLiteral("builtin:rule");
     return config;
 }
 
@@ -312,15 +312,6 @@ bool isDefaultDirectUdpRule(const QJsonObject& rule)
         && rule.value(QStringLiteral("rule_set")).toArray().isEmpty()
         && rule.value(QStringLiteral("process_name")).toArray().isEmpty()
         && rule.value(QStringLiteral("process_path")).toArray().isEmpty();
-}
-
-RoutingItem createRoutingItem(const QList<RoutingRule>& rules)
-{
-    RoutingItem item;
-    item.remarks = QStringLiteral("route");
-    item.rules = rules;
-    item.locked = true;
-    return item;
 }
 
 RoutingRule createRoutingRule(
@@ -1337,10 +1328,10 @@ void ClientConfigWriterTests::generateClientConfigsBuildsLegacySimpleDnsServersA
     config.dns().domainStrategyForFreedom = QStringLiteral("UseIPv4");
     config.dns().domainStrategyForProxy = QStringLiteral("UseIPv6");
     config.dns().dnsHosts = QStringLiteral("example.com 1.2.3.4");
-    config.collection().customRoutingItems = {
-        createRoutingItem({
-            createRoutingRule(QStringLiteral("direct"), QStringList{QStringLiteral("full:cn.example.com")}),
-            createRoutingRule(QStringLiteral("proxy"), QStringList{QStringLiteral("full:google.com")})})};
+        config.collection().routingModeId = QStringLiteral("builtin:global");
+    config.collection().routingCustomRules = {
+        createRoutingRule(QStringLiteral("direct"), QStringList{QStringLiteral("full:cn.example.com")}),
+            createRoutingRule(QStringLiteral("proxy"), QStringList{QStringLiteral("full:google.com")})};
 
     VmessItem server = baseServer();
 
@@ -1421,15 +1412,7 @@ void ClientConfigWriterTests::generateClientConfigsUsesLegacyDirectDnsAsFinalSer
     config.tun().tunModeItem.enableTun = false;
     config.dns().directDns = QStringLiteral("223.5.5.5");
     config.dns().remoteDns = QStringLiteral("8.8.8.8");
-    config.collection().customRoutingItems = {
-        createRoutingItem({
-            createRoutingRule(
-                QStringLiteral("direct"),
-                {},
-                QStringList{QStringLiteral("0.0.0.0/0")},
-                {},
-                QStringLiteral("0-65535"),
-                QStringLiteral("tcp,udp"))})};
+        config.collection().routingModeId = QStringLiteral("builtin:direct");
 
     VmessItem server = baseServer();
 
@@ -2394,14 +2377,14 @@ void ClientConfigWriterTests::generateClientConfigsKeepsDirectUdpRuleBeforeUserR
 {
     Config config = baseConfig();
     config.tun().tunModeItem.udpRouting = QStringLiteral("direct");
-    config.collection().customRoutingItems = {
-        createRoutingItem({
-            createRoutingRule(
+        config.collection().routingModeId = QStringLiteral("builtin:global");
+    config.collection().routingCustomRules = {
+        createRoutingRule(
                 QStringLiteral("proxy"),
                 {},
                 {},
                 {},
-                QStringLiteral("0-65535"))})};
+                QStringLiteral("0-65535"))};
     VmessItem server = baseServer();
     server.coreType = CoreType::SingBox;
 
@@ -2831,15 +2814,7 @@ void ClientConfigWriterTests::generateClientConfigsUsesDirectDnsAsFinalServerFor
 {
     Config config = baseConfig();
     config.tun().tunModeItem.enableTun = false;
-    config.collection().customRoutingItems = {
-        createRoutingItem({
-            createRoutingRule(
-                QStringLiteral("direct"),
-                {},
-                QStringList{QStringLiteral("0.0.0.0/0")},
-                {},
-                QStringLiteral("0-65535"),
-                QStringLiteral("tcp,udp"))})};
+        config.collection().routingModeId = QStringLiteral("builtin:direct");
 
     VmessItem server = baseServer();
     server.coreType = CoreType::SingBox;
@@ -3004,10 +2979,10 @@ void ClientConfigWriterTests::generateClientConfigsKeepsDirectDnsAheadOfNonGloba
     config.tun().tunModeItem.enableTun = false;
     config.dns().fakeIp = true;
     config.dns().globalFakeIp = false;
-    config.collection().customRoutingItems = {
-        createRoutingItem({
-            createRoutingRule(QStringLiteral("direct"), QStringList{QStringLiteral("full:direct.example")}),
-            createRoutingRule(QStringLiteral("proxy"), QStringList{QStringLiteral("full:proxy.example")})})};
+        config.collection().routingModeId = QStringLiteral("builtin:global");
+    config.collection().routingCustomRules = {
+        createRoutingRule(QStringLiteral("direct"), QStringList{QStringLiteral("full:direct.example")}),
+            createRoutingRule(QStringLiteral("proxy"), QStringList{QStringLiteral("full:proxy.example")})};
 
     VmessItem server = baseServer();
     server.coreType = CoreType::SingBox;
@@ -3225,9 +3200,9 @@ void ClientConfigWriterTests::generateClientConfigsAddsLegacyDirectExpectedIpsFo
     config.dns().directDns = QStringLiteral("223.5.5.5");
     config.dns().remoteDns = QStringLiteral("8.8.8.8");
     config.dns().directExpectedIps = QStringLiteral("geoip:cn,1.2.3.0/24");
-    config.collection().customRoutingItems = {
-        createRoutingItem({
-            createRoutingRule(QStringLiteral("direct"), QStringList{QStringLiteral("geosite:cn")})})};
+        config.collection().routingModeId = QStringLiteral("builtin:global");
+    config.collection().routingCustomRules = {
+        createRoutingRule(QStringLiteral("direct"), QStringList{QStringLiteral("geosite:cn")})};
 
     VmessItem server = baseServer();
 
@@ -3399,9 +3374,9 @@ void ClientConfigWriterTests::generateClientConfigsAddsSingBoxClashModeRouteRule
     Config config = baseConfig();
     config.tun().tunModeItem.enableTun = false;
     config.sniffingEnabled = false;
-    config.collection().customRoutingItems = {
-        createRoutingItem({
-            createRoutingRule(QStringLiteral("proxy"), QStringList{QStringLiteral("geosite:google")})})};
+        config.collection().routingModeId = QStringLiteral("builtin:global");
+    config.collection().routingCustomRules = {
+        createRoutingRule(QStringLiteral("proxy"), QStringList{QStringLiteral("geosite:google")})};
     VmessItem server = baseServer();
     server.coreType = CoreType::SingBox;
 
@@ -3440,12 +3415,12 @@ void ClientConfigWriterTests::generateClientConfigsDownloadsSingBoxRemoteRuleSet
     Config config = baseConfig();
     config.tun().tunModeItem.enableTun = false;
     config.sniffingEnabled = false;
-    config.collection().customRoutingItems = {
-        createRoutingItem({
-            createRoutingRule(
+        config.collection().routingModeId = QStringLiteral("builtin:global");
+    config.collection().routingCustomRules = {
+        createRoutingRule(
                 QStringLiteral("proxy"),
                 QStringList{QStringLiteral("geosite:google")},
-                QStringList{QStringLiteral("geoip:cn")})})};
+                QStringList{QStringLiteral("geoip:cn")})};
     VmessItem server = baseServer();
     server.coreType = CoreType::SingBox;
 
@@ -3477,9 +3452,9 @@ void ClientConfigWriterTests::generateClientConfigsPrefersLocalSingBoxRuleSetsWh
     Config config = baseConfig();
     config.tun().tunModeItem.enableTun = false;
     config.sniffingEnabled = false;
-    config.collection().customRoutingItems = {
-        createRoutingItem({
-            createRoutingRule(QStringLiteral("proxy"), QStringList{QStringLiteral("geosite:google")})})};
+        config.collection().routingModeId = QStringLiteral("builtin:global");
+    config.collection().routingCustomRules = {
+        createRoutingRule(QStringLiteral("proxy"), QStringList{QStringLiteral("geosite:google")})};
     VmessItem server = baseServer();
     server.coreType = CoreType::SingBox;
 
@@ -3559,9 +3534,9 @@ void ClientConfigWriterTests::generateClientConfigsMapsSingBoxBlockRoutingRuleTo
     Config config = baseConfig();
     config.tun().tunModeItem.enableTun = false;
     config.sniffingEnabled = false;
-    config.collection().customRoutingItems = {
-        createRoutingItem({
-            createRoutingRule(QStringLiteral("block"), QStringList{QStringLiteral("geosite:category-ads-all")})})};
+        config.collection().routingModeId = QStringLiteral("builtin:global");
+    config.collection().routingCustomRules = {
+        createRoutingRule(QStringLiteral("block"), QStringList{QStringLiteral("geosite:category-ads-all")})};
     VmessItem server = baseServer();
     server.coreType = CoreType::SingBox;
 
@@ -3589,9 +3564,9 @@ void ClientConfigWriterTests::generateClientConfigsTreatsPlainSingBoxRoutingDoma
     Config config = baseConfig();
     config.tun().tunModeItem.enableTun = false;
     config.sniffingEnabled = false;
-    config.collection().customRoutingItems = {
-        createRoutingItem({
-            createRoutingRule(QStringLiteral("proxy"), QStringList{QStringLiteral("example.com")})})};
+        config.collection().routingModeId = QStringLiteral("builtin:global");
+    config.collection().routingCustomRules = {
+        createRoutingRule(QStringLiteral("proxy"), QStringList{QStringLiteral("example.com")})};
     VmessItem server = baseServer();
     server.coreType = CoreType::SingBox;
 
@@ -3618,9 +3593,9 @@ void ClientConfigWriterTests::generateClientConfigsSplitsSingBoxRoutingPortsInto
     Config config = baseConfig();
     config.tun().tunModeItem.enableTun = false;
     config.sniffingEnabled = false;
-    config.collection().customRoutingItems = {
-        createRoutingItem({
-            createRoutingRule(QStringLiteral("proxy"), {}, {}, {}, QStringLiteral("80,443,1000-2000"))})};
+        config.collection().routingModeId = QStringLiteral("builtin:global");
+    config.collection().routingCustomRules = {
+        createRoutingRule(QStringLiteral("proxy"), {}, {}, {}, QStringLiteral("80,443,1000-2000"))};
     VmessItem server = baseServer();
     server.coreType = CoreType::SingBox;
 
@@ -3659,9 +3634,9 @@ void ClientConfigWriterTests::generateClientConfigsOmitsDeprecatedFieldsFromSing
     config.dns().directExpectedIps = QStringLiteral("geoip:cn,1.2.3.0/24");
     config.dns().domainStrategyForFreedom = QStringLiteral("UseIPv4");
     config.dns().domainStrategyForProxy = QStringLiteral("UseIPv6");
-    config.collection().customRoutingItems = {
-        createRoutingItem({
-            createRoutingRule(QStringLiteral("direct"), QStringList{QStringLiteral("geosite:cn")})})};
+        config.collection().routingModeId = QStringLiteral("builtin:global");
+    config.collection().routingCustomRules = {
+        createRoutingRule(QStringLiteral("direct"), QStringList{QStringLiteral("geosite:cn")})};
 
     VmessItem server = baseServer();
     server.coreType = CoreType::SingBox;
@@ -3720,16 +3695,16 @@ void ClientConfigWriterTests::generateClientConfigsCarriesLegacyRoutingNetworkIn
     Config config = legacyConfig();
     config.tun().tunModeItem.enableTun = false;
     config.sniffingEnabled = false;
-    config.collection().customRoutingItems = {
-        createRoutingItem({
-            createRoutingRule(
+        config.collection().routingModeId = QStringLiteral("builtin:global");
+    config.collection().routingCustomRules = {
+        createRoutingRule(
                 QStringLiteral("proxy"),
                 {},
                 {},
                 {},
                 {},
                 QStringLiteral("tcp,udp"),
-                QStringList{QStringLiteral("SongBird.exe")})})};
+                QStringList{QStringLiteral("SongBird.exe")})};
     VmessItem server = baseServer();
 
     ClientConfigWriter writer;
@@ -3755,9 +3730,9 @@ void ClientConfigWriterTests::generateClientConfigsSplitsSingBoxRoutingProcessNa
     Config config = baseConfig();
     config.tun().tunModeItem.enableTun = false;
     config.sniffingEnabled = false;
-    config.collection().customRoutingItems = {
-        createRoutingItem({
-            createRoutingRule(
+        config.collection().routingModeId = QStringLiteral("builtin:global");
+    config.collection().routingCustomRules = {
+        createRoutingRule(
                 QStringLiteral("proxy"),
                 {},
                 {},
@@ -3767,7 +3742,7 @@ void ClientConfigWriterTests::generateClientConfigsSplitsSingBoxRoutingProcessNa
                 QStringList{
                     QStringLiteral("self/"),
                     QStringLiteral("plainproc"),
-                    QStringLiteral("C:/Program Files/Test/test.exe")})})};
+                    QStringLiteral("C:/Program Files/Test/test.exe")})};
     VmessItem server = baseServer();
     server.coreType = CoreType::SingBox;
 
@@ -3803,9 +3778,9 @@ void ClientConfigWriterTests::generateClientConfigsSplitsMihomoRoutingProcessNam
     config.tun().tunModeItem.enableTun = false;
     config.sniffingEnabled = false;
     setProtocolCore(config, ConfigType::VMess, CoreType::Mihomo);
-    config.collection().customRoutingItems = {
-        createRoutingItem({
-            createRoutingRule(
+        config.collection().routingModeId = QStringLiteral("builtin:global");
+    config.collection().routingCustomRules = {
+        createRoutingRule(
                 QStringLiteral("proxy"),
                 {},
                 {},
@@ -3815,7 +3790,7 @@ void ClientConfigWriterTests::generateClientConfigsSplitsMihomoRoutingProcessNam
                 QStringList{
                     QStringLiteral("self/"),
                     QStringLiteral("plainproc"),
-                    QStringLiteral("C:/Program Files/Test/test.exe")})})};
+                    QStringLiteral("C:/Program Files/Test/test.exe")})};
     VmessItem server = baseServer();
     server.coreType = CoreType::Mihomo;
 
@@ -3852,9 +3827,9 @@ void ClientConfigWriterTests::generateClientConfigsMapsMihomoRoutingDomainPrefix
     config.tun().tunModeItem.enableTun = false;
     config.sniffingEnabled = false;
     setProtocolCore(config, ConfigType::VMess, CoreType::Mihomo);
-    config.collection().customRoutingItems = {
-        createRoutingItem({
-            createRoutingRule(
+        config.collection().routingModeId = QStringLiteral("builtin:global");
+    config.collection().routingCustomRules = {
+        createRoutingRule(
                 QStringLiteral("proxy"),
                 QStringList{
                     QStringLiteral("domain:suffix.example"),
@@ -3872,7 +3847,7 @@ void ClientConfigWriterTests::generateClientConfigsMapsMihomoRoutingDomainPrefix
                     QStringLiteral("geoip:private"),
                     QStringLiteral("10.0.0.0/8"),
                     QStringLiteral("keyword:1.2.3.4"),
-                    QStringLiteral("ext:geoip.dat:cn")})})};
+                    QStringLiteral("ext:geoip.dat:cn")})};
     VmessItem server = baseServer();
     server.coreType = CoreType::Mihomo;
 
@@ -3920,9 +3895,9 @@ void ClientConfigWriterTests::generateClientConfigsMapsSingBoxRoutingDomainPrefi
     config.tun().tunModeItem.enableTun = false;
     config.sniffingEnabled = false;
     setProtocolCore(config, ConfigType::VMess, CoreType::SingBox);
-    config.collection().customRoutingItems = {
-        createRoutingItem({
-            createRoutingRule(
+        config.collection().routingModeId = QStringLiteral("builtin:global");
+    config.collection().routingCustomRules = {
+        createRoutingRule(
                 QStringLiteral("proxy"),
                 QStringList{
                     QStringLiteral("domain:suffix.example"),
@@ -3932,7 +3907,7 @@ void ClientConfigWriterTests::generateClientConfigsMapsSingBoxRoutingDomainPrefi
                     QStringLiteral("geosite:cn"),
                     QStringLiteral("regexp:^ads\\."),
                     QStringLiteral("nosuchprefix:ignored.example"),
-                    QStringLiteral("ext:geosite.dat:cn")})})};
+                    QStringLiteral("ext:geosite.dat:cn")})};
     VmessItem server = baseServer();
     server.coreType = CoreType::SingBox;
 
@@ -3994,12 +3969,12 @@ void ClientConfigWriterTests::generateClientConfigsDropsRulesWhoseOnlyConditions
     config.tun().tunModeItem.enableTun = false;
     config.sniffingEnabled = false;
     setProtocolCore(config, ConfigType::VMess, CoreType::SingBox);
-    config.collection().customRoutingItems = {
-        createRoutingItem({
-            createRoutingRule(QStringLiteral("block"), QStringList{QStringLiteral("geosite:gfw")}),
+        config.collection().routingModeId = QStringLiteral("builtin:global");
+    config.collection().routingCustomRules = {
+        createRoutingRule(QStringLiteral("block"), QStringList{QStringLiteral("geosite:gfw")}),
             createRoutingRule(
                 QStringLiteral("proxy"),
-                QStringList{QStringLiteral("domain:keep.example"), QStringLiteral("geosite:gfw")})})};
+                QStringList{QStringLiteral("domain:keep.example"), QStringLiteral("geosite:gfw")})};
     VmessItem server = baseServer();
     server.coreType = CoreType::SingBox;
 
@@ -4043,9 +4018,7 @@ void ClientConfigWriterTests::generateClientConfigsMergesCustomRulesBeforeSelect
         createRoutingRule(QStringLiteral("proxy"), QStringList{QStringLiteral("domain:openai.com")}),
         createRoutingRule(QStringLiteral("direct"), {}, QStringList{QStringLiteral("geoip:private")}),
         createRoutingRule(QStringLiteral("block"), QStringList{QStringLiteral("geosite:category-ads-all")})};
-    config.collection().customRoutingItems = {
-        createRoutingItem(QList<RoutingRule>{
-            createRoutingRule(QStringLiteral("direct"), QStringList{QStringLiteral("geosite:cn")})})};
+    config.collection().routingModeId = QStringLiteral("builtin:rule");
 
     VmessItem server = baseServer();
     server.coreType = CoreType::Xray;
@@ -4075,10 +4048,11 @@ void ClientConfigWriterTests::generateClientConfigsMergesCustomRulesBeforeSelect
         rules.at(3).toObject().value(QStringLiteral("domain")).toArray(),
         QStringLiteral("domain:openai.com")));
 
-    QCOMPARE(rules.at(4).toObject().value(QStringLiteral("outboundTag")).toString(), QStringLiteral("direct"));
+    // Then the Rule mode's own first rule (the ad block) follows.
+    QCOMPARE(rules.at(4).toObject().value(QStringLiteral("outboundTag")).toString(), QStringLiteral("block"));
     QVERIFY(jsonArrayContainsString(
         rules.at(4).toObject().value(QStringLiteral("domain")).toArray(),
-        QStringLiteral("geosite:cn")));
+        QStringLiteral("geosite:category-ads-all")));
 }
 
 void ClientConfigWriterTests::generateClientConfigsUsesCustomDirectDomainsForSingBoxDnsRules()
@@ -4167,7 +4141,6 @@ void ClientConfigWriterTests::generateClientConfigsOmitsSingBoxDnsAndDefaultReso
 {
     Config config = baseConfig();
     config.tun().tunModeItem.enableTun = false;
-    config.collection().customRoutingItems.clear();
     config.collection().routingCustomRules.clear();
     config.dns().remoteDns.clear();
     config.dns().directDns.clear();

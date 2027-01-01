@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Change: the Routing settings page is only the custom rules now -- three plain lists, Always Proxy / Always Direct / Always Block, one entry per line (domain, IP/CIDR, geosite:/geoip:/process: prefix) -- replacing the base-route cards and the BLOCK/DIRECT/PROXY tab matrix; rules the lists cannot express (port/protocol/network/inbound, combined kinds) are preserved verbatim. Custom routing modes are removed (there was never a creation UI); a config still selecting one falls back to Rule with a load warning, and its custom rules are kept.
 - Change: the routing mode picker is a Rule / Global / Direct capsule in the toolbar instead of a dropdown: one click, current mode always visible. A custom routing item carried in from an imported config lights no segment and shows its name beside the capsule.
 - Change: sharing moves off the toolbar. The Share button is gone; the toggle lives in the server context menu, the panel gains a close button at its top right, and the raw URL text under the QR code becomes a single "Click to copy URL" button (copies every selected link).
 - Change: the three builtin routing modes are now Rule / Global / Direct, matching other clients. Rule is the smart split that replaces Bypass CN: ads still blocked, AI/streaming/Telegram/Google/GitHub through the node, Apple/Microsoft and CN direct, everything else through the node. Blacklist is gone; saved Bypass CN and Blacklist selections migrate to Rule. Finer control remains custom routing items.

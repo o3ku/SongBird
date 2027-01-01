@@ -126,7 +126,6 @@ struct UiConfigState {
     // in the .state.json so a restart restores the group session; cleared whenever the user
     // activates a single node.
     QString activeLocationGroupId;
-    QString settingsRoutingRuleTabKey;
     int mainServerLogSplitPercent = 60;
     int mainServerQrSplitPercent = 78;
     bool mainQrPreviewVisible = false;
@@ -237,7 +236,6 @@ struct CollectionConfigState {
     QList<VmessItem> servers;
     QList<SubItem> subscriptions;
     QString routingModeId = QStringLiteral("builtin:rule");
-    QList<RoutingItem> customRoutingItems;
     QList<RoutingRule> routingCustomRules;
 };
 

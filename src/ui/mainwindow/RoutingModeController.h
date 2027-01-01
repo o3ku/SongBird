@@ -9,14 +9,12 @@
 #include "domain/models/RoutingItem.h"
 
 class QButtonGroup;
-class QLabel;
 class QToolButton;
 
 // Rule / Global / Direct as one segmented capsule, the shape every other
-// client uses: one click, current mode always visible. A custom routing
-// item (only reachable through an imported config; there is no creation
-// UI) lights no segment and shows its name in a label beside the capsule
-// instead, so the active mode is never a guess.
+// client uses: one click, current mode always visible. Exactly one
+// segment is lit at all times; an unknown id displays as Rule, matching
+// the normalization that rewrites it on load.
 class RoutingModeCapsule final : public QWidget {
     Q_OBJECT
 
@@ -33,7 +31,6 @@ private:
     QToolButton* ruleButton_ = nullptr;
     QToolButton* globalButton_ = nullptr;
     QToolButton* directButton_ = nullptr;
-    QLabel* customLabel_ = nullptr;
 };
 
 class RoutingModeController final : public QObject {

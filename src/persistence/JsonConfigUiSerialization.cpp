@@ -53,7 +53,6 @@ void read(const QJsonObject& root, UiConfigState& config)
         config.ui().mainServerSortOrder = 0;
     }
     config.ui().mainSelectedSubId = readString(ui, QStringLiteral("mainSelectedSubscriptionId"));
-    config.ui().settingsRoutingRuleTabKey = readString(ui, QStringLiteral("settingsRoutingRuleTabKey"));
     config.ui().mainServerLogSplitPercent =
         normalizeSplitPercent(readInt(ui, QStringLiteral("mainServerLogSplitPercent"), 60), 60);
     config.ui().mainServerQrSplitPercent =

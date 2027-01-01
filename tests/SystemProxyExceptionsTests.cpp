@@ -180,24 +180,17 @@ void SystemProxyExceptionsTests::resolveReadsTheRulesInTheCoresOrder()
     proxyCatchAll.domain = QStringList{QStringLiteral("full:proxied.test")};
     config.collection().routingCustomRules.append(proxyCatchAll);
 
-    // A profile rule comes after every custom rule in the list the core reads, so a profile that
-    // sends a host direct still contributes its host -- the two sources are one ordered list, not
-    // two lists concatenated in whatever order the resolver happened to use.
-    RoutingItem profile;
-    // Custom profiles are normalised to "custom:<name>"; matching that is what makes this the
-    // selected profile instead of the first built-in entry.
-    profile.id = QStringLiteral("custom:test-profile");
+    // A direct custom rule after the proxy catch-all still contributes its
+    // host: the resolver reads the same ordered list the core does.
     RoutingRule profileDirect;
     profileDirect.outboundTag = QStringLiteral("direct");
     profileDirect.domain = QStringList{QStringLiteral("full:profile.test")};
-    profile.rules.append(profileDirect);
-    config.collection().customRoutingItems.append(profile);
-    config.collection().routingModeId = QStringLiteral("custom:test-profile");
+    config.collection().routingCustomRules.append(profileDirect);
 
     const QStringList entries = SystemProxyExceptions::split(SystemProxyExceptions::resolve(config));
 
-    // Nothing extra has to be configured for this: the selected profile's rules travel through the
-    // same list as the custom rules, and every entry that has no bypass spelling is skipped rather
+    // Nothing extra has to be configured for this, and every entry that has
+    // no bypass spelling is skipped rather
     // than written out as raw text.
     QVERIFY(entries.contains(QStringLiteral("203.0.113.7")));
     QVERIFY(entries.contains(QStringLiteral("profile.test")));

@@ -44,7 +44,6 @@ QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton[capsulePosition="mid
 QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton[capsulePosition="last"] { border-top-right-radius: 4px; border-bottom-right-radius: 4px; }
 QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton:hover { background: @controlHover@; }
 QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton:checked { background: @activeBackground@; color: @tabSelectedText@; border-color: @accent@; }
-QToolBar#mainToolBar QWidget#routingModeCapsule QLabel#routingCustomLabel { color: @textMuted@; }
 QComboBox, QLineEdit, QSpinBox, QListView, QTableView, QTableWidget, QMenu, QTabWidget::pane { background: @surface@; border: 1px solid @border@; border-radius: 0px; }
 QTextEdit { background: @surface@; border: 1px solid @border@; border-radius: 0px; }
 QComboBox, QLineEdit, QSpinBox { padding: 2px 4px; }
@@ -86,9 +85,8 @@ QToolButton#compactSubscriptionHeader:hover { background: @surfaceMuted@; border
 QToolButton#compactSubscriptionHeader[expanded="true"] { background: @navigationSelectedBackground@; border: 1px solid @navigationSelectedBorder@; color: @navigationSelectedText@; font-weight: 700; }
 QToolButton#compactSubscriptionHeader[expanded="true"]:hover { background: @navigationSelectedBackground@; border: 1px solid @focus@; color: @navigationSelectedText@; }
 QWidget#settingsActionBar { background: @surface@; border: none; border-top: 1px solid @panelBorder@; }
-QTabWidget#routingCustomRuleTabs::pane { background: @surface@; border: none; }
 QTabWidget#coreDetailTabs::pane { background: @surface@; border: none; }
-QTabBar#settingsTabBar, QTabBar#subscriptionTabBar, QTabWidget#routingCustomRuleTabs QTabBar { background: transparent; border: none; }
+QTabBar#settingsTabBar, QTabBar#subscriptionTabBar { background: transparent; border: none; }
 /* The two scroll buttons of an overflowing tab bar are plain QToolButtons created by QTabBar itself,
    and it lays them out 16px wide. The unscoped QToolButton rule above gives every tool button 8px of
    horizontal padding, and QStyleSheetStyle paints the arrow into the rule's contents rect, so at 16px
@@ -138,16 +136,11 @@ QToolButton#groupByLocationButton:checked { background: @accent@; }
 QTabBar#settingsTabBar::tab:selected { background: @activeBackground@; color: @tabSelectedText@; }
 QTabBar#subscriptionTabBar::tab:selected { background: @navigationSelectedBackground@; border: 1px solid @navigationSelectedBorder@; color: @navigationSelectedText@; }
 QTabBar#settingsTabBar::tab:hover:!selected, QTabBar#subscriptionTabBar::tab:hover:!selected { background: @surfaceMuted@; color: @text@; }
-QTabWidget#routingCustomRuleTabs QTabBar { background: transparent; border: 1px solid @border@; }
-QWidget[routingCustomRulePage="true"] { background: @surface@; border: none; border-left: 1px solid @border@; border-right: 1px solid @border@; border-bottom: 1px solid @border@; }
 QTabWidget#coreDetailTabs QTabBar { background: transparent; border: 1px solid @border@; }
 QTabWidget#coreDetailTabs QWidget[coreDetailPage="true"] { background: @surface@; border: none; border-left: 1px solid @border@; border-right: 1px solid @border@; border-bottom: 1px solid @border@; }
 QTabWidget#coreDetailTabs QTabBar::tab { background: transparent; color: @textMuted@; font-weight: 400; padding: 6px 18px 4px 18px; margin: 0px 0px 1px 0px; border: none; border-bottom: 2px solid transparent; outline: none; }
 QTabWidget#coreDetailTabs QTabBar::tab:selected { color: @accent@; border-bottom: 2px solid @accent@; }
 QTabWidget#coreDetailTabs QTabBar::tab:hover:!selected { color: @text@; border-bottom: 2px solid @inputBorderHover@; }
-QTabWidget#routingCustomRuleTabs QTabBar::tab { background: transparent; color: @textMuted@; font-weight: 400; padding: 6px 18px 4px 18px; margin: 0px 0px 1px 0px; border: none; border-bottom: 2px solid transparent; outline: none; }
-QTabWidget#routingCustomRuleTabs QTabBar::tab:selected { color: @accent@; border-bottom: 2px solid @accent@; }
-QTabWidget#routingCustomRuleTabs QTabBar::tab:hover:!selected { color: @text@; border-bottom: 2px solid @inputBorderHover@; }
 #serverHeaderRow { background: @sectionHeader@; }
 #serverHeaderRow { border-bottom: 1px solid @border@; }
 /* In location mode the line between the tab bar and the server table turns accent green: this
@@ -227,7 +220,6 @@ QMenu::item:disabled { color: @textSubtle@; background: transparent; }
 QMenu::separator { height: 1px; background: @menuSeparator@; margin: 4px 0px; }
 QCheckBox { color: @text@; }
 QCheckBox:disabled { color: @textSubtle@; }
-QPushButton[baseRouteCard="true"] { text-align: left; padding: 8px; }
 /* 12px track with a 1px inset leaves an 11px handle, above the 10px
    minimum for a reliably grabbable scrollbar. */
 QScrollBar:vertical { background: transparent; width: 12px; margin: 6px 1px 6px 0; }
