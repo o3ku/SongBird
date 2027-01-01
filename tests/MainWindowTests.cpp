@@ -264,6 +264,16 @@ void showDiagnosticsPanel(MainWindow& window)
         toggle->click();
         QCoreApplication::processEvents();
     }
+    // Restore the pre-hidden-default geometry (panel ~40% of the window):
+    // the toggle only guarantees 120px, and the scroll/menu tests were
+    // written against the taller panel.
+    if (auto* splitter = window.findChild<QSplitter*>(QStringLiteral("rootSplitter"))) {
+        const int total = splitter->height();
+        if (total > 0) {
+            splitter->setSizes({total * 3 / 5, total * 2 / 5});
+            QCoreApplication::processEvents();
+        }
+    }
 }
 
 void appendManyLogs(MainWindow& window, int count, const QString& prefix)
