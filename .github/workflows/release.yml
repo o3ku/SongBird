@@ -159,7 +159,11 @@ jobs:
         run: |
           ctest --test-dir build -LE smoke --output-on-failure -j 4
           if ($LASTEXITCODE -ne 0) {
-            ctest --test-dir build -LE smoke --rerun-failed -V
+            # Parallel ctest truncates a failing suite's output before
+            # the FAIL line; surface just those lines from the re-run.
+            ctest --test-dir build -LE smoke --rerun-failed -V 2>&1 |
+              Select-String -Pattern 'FAIL|Actual|Expected|Totals:'
+            exit $LASTEXITCODE
           }
 
       - name: Stage release asset
