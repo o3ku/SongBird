@@ -166,18 +166,22 @@ jobs:
             $code = $LASTEXITCODE
             # ctest truncates a long suite's output before its FAIL line;
             # run the main-window suite directly so the line survives.
-            $exe = Get-ChildItem build -Recurse -Filter songbird_main_window_tests.exe |
+            $qt = Get-ChildItem build -Recurse -Filter Qt6Core.dll |
               Select-Object -First 1
-            if ($exe) {
-              $qt = Get-ChildItem build -Recurse -Filter Qt6Core.dll |
+            if ($qt) { $env:PATH = "$($qt.DirectoryName);$env:PATH" }
+            $env:QT_QPA_PLATFORM = 'windows'
+            foreach ($name in 'songbird_main_window_tests.exe',
+                              'songbird_settings_dialog_tests.exe',
+                              'songbird_client_config_writer_tests.exe') {
+              $exe = Get-ChildItem build -Recurse -Filter $name |
                 Select-Object -First 1
-              if ($qt) { $env:PATH = "$($qt.DirectoryName);$env:PATH" }
-              $env:QT_QPA_PLATFORM = 'windows'
-              Write-Host "direct: $($exe.FullName)"
-              & $exe.FullName -o direct-test.log,txt
-              Write-Host "direct exit: $LASTEXITCODE"
-              (Get-Content direct-test.log -Raw) -replace "`0", "" |
-                Select-String -Pattern 'FAIL|Actual|Expected|Totals:'
+              if ($exe) {
+                Write-Host "direct: $($exe.FullName)"
+                & $exe.FullName -o direct-test.log,txt
+                Write-Host "direct exit: $LASTEXITCODE"
+                (Get-Content direct-test.log -Raw) -replace "`0", "" |
+                  Select-String -Pattern 'FAIL|Actual|Expected|Totals:'
+              }
             }
             exit $code
           }
