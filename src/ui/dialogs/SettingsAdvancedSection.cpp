@@ -3,6 +3,7 @@
 #include <QFont>
 #include <QFormLayout>
 #include <QToolButton>
+#include <QVariant>
 #include <QVBoxLayout>
 
 #include "ui/theme/AppTheme.h"
