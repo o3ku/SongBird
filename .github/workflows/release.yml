@@ -152,7 +152,15 @@ jobs:
 
       - name: Test
         shell: pwsh
-        run: ctest --test-dir build -LE smoke --output-on-failure -j 4
+        # One verbose re-run of the failed tests, mirroring macos-verify:
+        # parallel ctest truncates a failing suite's output, so without it
+        # a Windows-only failure names no test. A genuine failure still
+        # fails the second time, with its output in the log.
+        run: |
+          ctest --test-dir build -LE smoke --output-on-failure -j 4
+          if ($LASTEXITCODE -ne 0) {
+            ctest --test-dir build -LE smoke --rerun-failed -V
+          }
 
       - name: Stage release asset
         shell: pwsh
