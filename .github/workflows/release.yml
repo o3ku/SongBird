@@ -169,9 +169,14 @@ jobs:
             $exe = Get-ChildItem build -Recurse -Filter songbird_main_window_tests.exe |
               Select-Object -First 1
             if ($exe) {
+              $qt = Get-ChildItem build -Recurse -Filter Qt6Core.dll |
+                Select-Object -First 1
+              if ($qt) { $env:PATH = "$($qt.DirectoryName);$env:PATH" }
               $env:QT_QPA_PLATFORM = 'windows'
+              Write-Host "direct: $($exe.FullName)"
               & $exe.FullName 2>&1 |
                 Select-String -Pattern 'FAIL|Actual|Expected|Totals:'
+              Write-Host "direct exit: $LASTEXITCODE"
             }
             exit $code
           }
