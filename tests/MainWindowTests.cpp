@@ -1363,7 +1363,10 @@ void MainWindowTests::compactMainWindowRestoresDesktopLayoutAtThreshold()
     QCOMPARE(compactPanelMargins.right(), 0);
     QCOMPARE(compactPanelMargins.bottom(), 0);
     QVERIFY(!compactPanel->isVisible());
-    QVERIFY(logFilterEdit->isVisible());
+    // Compact mode hides the log filter; desktop restores it. The panel
+    // itself starts hidden behind the status-bar entry, so check the
+    // filter's own hidden flag rather than effective visibility.
+    QVERIFY(!logFilterEdit->isHidden());
 }
 
 void MainWindowTests::sharePanelShowsSelectedServerShareLink()
