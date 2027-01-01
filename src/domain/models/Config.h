@@ -133,6 +133,8 @@ struct UiConfigState {
     // The Information (log) panel starts hidden; the status-bar entry toggles
     // it, and the choice persists so a user who keeps it open keeps it open.
     bool mainLogPanelVisible = false;
+    // 0 = Information (log), 1 = Connections.
+    int mainDiagnosticsTab = 0;
     bool mainProxyEnabled = false;
     // Write HTTP_PROXY/HTTPS_PROXY/ALL_PROXY for terminal tools while a
     // session is proxying. Off by default: it changes the user's

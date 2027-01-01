@@ -13,6 +13,7 @@
 #include "common/LogSeverity.h"
 #include "domain/models/Config.h"
 #include "domain/models/RuntimeState.h"
+#include "services/CoreControlApiParsing.h"
 #include "ui/mainwindow/MainWindowConfigState.h"
 class QAction;
 class QComboBox;
@@ -113,6 +114,11 @@ public:
     // string hides the label. Formatting stays with the caller.
     void setRealtimeTrafficText(const QString& text);
     void setCoreSelectedNodeText(const QString& text);
+    // Connections tab data/availability, fed by the control-API polls.
+    // Xray sessions report unavailable: the diagnostics panel drops its
+    // tab bar and shows the log alone.
+    void setConnections(const QVector<CoreControlApiParsing::ConnectionInfo>& connections);
+    void setConnectionsTabAvailable(bool available);
     // Short result line in the status bar's notice segment (success green,
     // warning/error clickable through to the log). Internal callers use it
     // for export/copy/selection outcomes; appendLog() feeds it for
@@ -136,6 +142,7 @@ signals:
     void importFromClipboardRequested();
     void updateSubscriptionsRequested();
     void cancelBackgroundTaskRequested();
+    void closeConnectionRequested(const QString& id);
     void updateCurrentSubscriptionRequested(const QString& subscriptionId);
     void updateCurrentSubscriptionViaProxyRequested(const QString& subscriptionId);
     void hideSubscriptionRequested(const QString& subscriptionId);

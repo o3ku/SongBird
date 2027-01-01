@@ -221,11 +221,11 @@ inline SettingsDialogApplyPlan evaluateSettingsDialogApplyPlan(
         isWindows,
         isProcessElevated,
         isCoreRunning);
-    // showRealtimeTraffic is baked into the generated core config: the
-    // control API section (sing-box clash_api / mihomo external-controller)
-    // only appears while it is on, so toggling it either way has to
-    // regenerate the config and restart a running core, exactly like the
-    // other runtime fields. terminalProxyEnabled deliberately does not
+    // showRealtimeTraffic is display-only: the control API section
+    // (sing-box clash_api / mihomo external-controller) is always in the
+    // generated sing-box/mihomo config for the connections panel, so
+    // toggling the readout never restarts a core. terminalProxyEnabled
+    // deliberately does not
     // join it: the terminal variables are applied and restored by the app
     // layer on activation/stop and immediately on toggle, so a toggle
     // takes effect without touching the core -- it only has to reach the
@@ -233,11 +233,9 @@ inline SettingsDialogApplyPlan evaluateSettingsDialogApplyPlan(
     // matches shouldHotApplyRuntimeSettings: when the configured TUN needs an
     // admin restart, that restart regenerates the config anyway.
     plan.runtimeSettingsChanged = shouldHotApplyRuntimeSettings(
-                                     previousConfig,
-                                     updatedConfig,
-                                     plan.tunSaveBehavior.applyDecision)
-        || (!plan.tunSaveBehavior.applyDecision.requiresAdminForConfiguredTun
-            && previousConfig.ui().showRealtimeTraffic != updatedConfig.ui().showRealtimeTraffic);
+        previousConfig,
+        updatedConfig,
+        plan.tunSaveBehavior.applyDecision);
     plan.autoRunChanged = previousConfig.ui().autoRunEnabled != updatedConfig.ui().autoRunEnabled;
     // Normalised the same way as the general-page comparison above. An unset port and the default
     // it stands for are one value; treating them as two made a save with nothing edited reapply

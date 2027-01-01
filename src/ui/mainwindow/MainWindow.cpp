@@ -58,6 +58,7 @@
 
 #include "domain/models/RoutingProfiles.h"
 #include "ui/mainwindow/LogItemDelegate.h"
+#include "ui/mainwindow/ConnectionsPanelWidget.h"
 #include "ui/mainwindow/LogPanelWidget.h"
 #include "ui/mainwindow/BackgroundTaskActionsController.h"
 #include "ui/mainwindow/ProxyToolbarController.h"
@@ -609,6 +610,24 @@ void MainWindow::setCoreSelectedNodeText(const QString& text)
     }
 }
 
+void MainWindow::setConnections(
+    const QVector<CoreControlApiParsing::ConnectionInfo>& connections)
+{
+    if (serverWorkspace_ != nullptr && serverWorkspace_->connectionsPanel() != nullptr) {
+        serverWorkspace_->connectionsPanel()->setConnections(connections);
+    }
+}
+
+void MainWindow::setConnectionsTabAvailable(bool available)
+{
+    if (serverWorkspace_ != nullptr) {
+        serverWorkspace_->setConnectionsTabAvailable(available);
+        if (!available && serverWorkspace_->connectionsPanel() != nullptr) {
+            serverWorkspace_->connectionsPanel()->clearConnections();
+        }
+    }
+}
+
 void MainWindow::applyRuntimeState(const RuntimeStateSnapshot& snapshot)
 {
     currentServerName_ = snapshot.currentServerName.trimmed();
@@ -654,6 +673,9 @@ void MainWindow::restoreUiState(const Config& config)
     qrPreviewVisible_ = config.ui().mainQrPreviewVisible;
     if (sharePanel_ != nullptr) {
         sharePanel_->setPreviewVisible(qrPreviewVisible_);
+    }
+    if (serverWorkspace_ != nullptr) {
+        serverWorkspace_->setDiagnosticsTab(config.ui().mainDiagnosticsTab);
     }
     setLogPanelVisible(config.ui().mainLogPanelVisible);
     proxyUiState_ = ProxyUiState::Idle;
@@ -769,6 +791,8 @@ void MainWindow::captureUiState(Config& config) const
     }
     config.ui().mainQrPreviewVisible = qrPreviewVisible_;
     config.ui().mainLogPanelVisible = logPanelVisible_;
+    config.ui().mainDiagnosticsTab = serverWorkspace_ != nullptr
+        ? serverWorkspace_->diagnosticsTab() : 0;
     // The location selection is captured here rather than through the controller's
     // persistedSelectionId(): a location tab is "no subscription" from that method's point of
     // view, and the two selections are independent, so each is written by the one place that
@@ -1308,6 +1332,11 @@ void MainWindow::setupServerWorkspace()
     subscriptionTabBar_ = serverWorkspace_->subscriptionTabBar();
     serverFilterEdit_ = serverWorkspace_->serverFilterEdit();
     sharePanel_ = serverWorkspace_->sharePanel();
+    if (serverWorkspace_->connectionsPanel() != nullptr) {
+        connect(serverWorkspace_->connectionsPanel(),
+                &ConnectionsPanelWidget::closeConnectionRequested,
+                this, &MainWindow::closeConnectionRequested);
+    }
     windowLayoutStateController_ = new WindowLayoutStateController(
         this,
         serverWorkspace_,
@@ -2274,8 +2303,8 @@ void MainWindow::setLogPanelVisible(bool visible)
     if (visible) {
         logPanelUnseenError_ = false;
     }
-    if (serverWorkspace_ != nullptr && serverWorkspace_->logPanel() != nullptr) {
-        QWidget* logPanel = serverWorkspace_->logPanel();
+    if (serverWorkspace_ != nullptr && serverWorkspace_->diagnosticsPanel() != nullptr) {
+        QWidget* logPanel = serverWorkspace_->diagnosticsPanel();
         logPanel->setVisible(visible);
         if (visible) {
             if (auto* rootSplitter = findChild<QSplitter*>(QStringLiteral("rootSplitter"))) {

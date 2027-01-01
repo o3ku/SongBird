@@ -117,6 +117,7 @@ QJsonObject toUiStateObject(const Config& config)
     writeIfNotDefault(ui, QStringLiteral("mainServerQrSplitPercent"), config.ui().mainServerQrSplitPercent, 78);
     writeIfTrue(ui, QStringLiteral("mainQrPreviewVisible"), config.ui().mainQrPreviewVisible);
     writeIfTrue(ui, QStringLiteral("mainLogPanelVisible"), config.ui().mainLogPanelVisible);
+    writeIfNotDefault(ui, QStringLiteral("mainDiagnosticsTab"), config.ui().mainDiagnosticsTab, 0);
     writeIfTrue(ui, QStringLiteral("mainProxyEnabled"), config.ui().mainProxyEnabled);
     writeIfTrue(ui, QStringLiteral("terminalProxyEnabled"), config.ui().terminalProxyEnabled);
     writeIfTrue(ui, QStringLiteral("showRealtimeTraffic"), config.ui().showRealtimeTraffic);
@@ -272,6 +273,8 @@ void readUserState(const QJsonObject& root, Config& config)
             readBool(ui, QStringLiteral("mainQrPreviewVisible"), config.ui().mainQrPreviewVisible);
         config.ui().mainLogPanelVisible =
             readBool(ui, QStringLiteral("mainLogPanelVisible"), config.ui().mainLogPanelVisible);
+        config.ui().mainDiagnosticsTab =
+            qBound(0, readInt(ui, QStringLiteral("mainDiagnosticsTab"), config.ui().mainDiagnosticsTab), 1);
         config.ui().mainProxyEnabled =
             readBool(ui, QStringLiteral("mainProxyEnabled"), config.ui().mainProxyEnabled);
         config.ui().terminalProxyEnabled =

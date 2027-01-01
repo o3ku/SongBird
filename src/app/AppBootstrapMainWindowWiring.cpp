@@ -408,6 +408,18 @@ void AppBootstrap::wireProxySessionSignals()
                                      .arg(connectionCount));
                          });
         QObject::connect(objects_->coreControlApiClient.get(),
+                         &CoreControlApiClient::connectionsUpdated,
+                         objects_->mainWindow.get(),
+                         [this](const QVector<CoreControlApiParsing::ConnectionInfo>& connections) {
+                             if (objects_->mainWindow != nullptr) {
+                                 objects_->mainWindow->setConnections(connections);
+                             }
+                         });
+        QObject::connect(objects_->mainWindow.get(),
+                         &MainWindow::closeConnectionRequested,
+                         objects_->coreControlApiClient.get(),
+                         &CoreControlApiClient::closeConnection);
+        QObject::connect(objects_->coreControlApiClient.get(),
                          &CoreControlApiClient::availabilityChanged,
                          objects_->mainWindow.get(),
                          [this](bool available) {

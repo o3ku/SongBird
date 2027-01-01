@@ -1406,9 +1406,10 @@ bool AppBootstrap::groupPlanActuallyActive() const
 
 std::optional<LoopbackControlEndpoint::Endpoint> AppBootstrap::prepareControlEndpoint(bool groupPrepared)
 {
-    if (!groupPrepared && !config_.ui().showRealtimeTraffic) {
-        return std::nullopt;
-    }
+    Q_UNUSED(groupPrepared)
+    // The endpoint is prepared for every sing-box/mihomo session: the
+    // connections table reads it whether or not the status-bar traffic
+    // readout is on. It stays loopback-only with a random secret.
     // Xray has no Clash-compatible control API and a Custom config is
     // copied verbatim: neither can embed an endpoint, so none is
     // generated for them. (The writer strips it again as a second line
@@ -1459,8 +1460,13 @@ void AppBootstrap::startControlApiPolling()
     const std::optional<LoopbackControlEndpoint::Endpoint> rendered =
         objects_->proxySession->renderedControlEndpoint();
     if (!rendered.has_value()) {
+        // Xray / Custom: no per-connection API, the diagnostics panel
+        // drops its tab bar and shows the log alone.
         stopControlApiPolling();
         return;
+    }
+    if (objects_->mainWindow != nullptr) {
+        objects_->mainWindow->setConnectionsTabAvailable(true);
     }
     CoreControlApiClient::Endpoint endpoint;
     endpoint.baseUrl = rendered->baseUrl();
@@ -1479,6 +1485,7 @@ void AppBootstrap::stopControlApiPolling()
     if (objects_->mainWindow != nullptr) {
         objects_->mainWindow->setRealtimeTrafficText(QString());
         objects_->mainWindow->setCoreSelectedNodeText(QString());
+        objects_->mainWindow->setConnectionsTabAvailable(false);
     }
 }
 

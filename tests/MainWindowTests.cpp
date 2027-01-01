@@ -17,6 +17,7 @@
 #include <QListView>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QTabBar>
 #include <QComboBox>
 #include <QMenu>
 #include <QMouseEvent>
@@ -663,6 +664,18 @@ void MainWindowTests::appendLogPreservesViewportWhenFilterActive()
     QCoreApplication::processEvents();
     QVERIFY(logView->isVisible());
     QVERIFY(!logToggleButton->property("hasUnseenError").toBool());
+    // No core session yet: single-tab panel, no tab bar. A sing-box/mihomo
+    // session reveals the Connections tab; Xray drops it again.
+    auto* diagnosticsTabBar = window.findChild<QTabBar*>(
+        QStringLiteral("diagnosticsTabBar"));
+    QVERIFY(diagnosticsTabBar != nullptr);
+    QVERIFY(!diagnosticsTabBar->isVisible());
+    window.setConnectionsTabAvailable(true);
+    QCoreApplication::processEvents();
+    QVERIFY(diagnosticsTabBar->isVisible());
+    window.setConnectionsTabAvailable(false);
+    QCoreApplication::processEvents();
+    QVERIFY(!diagnosticsTabBar->isVisible());
     QVERIFY(logView != nullptr);
     QVERIFY(filterEdit != nullptr);
 

@@ -20,6 +20,8 @@ class ServerFilterProxyModel;
 class ServerTableView;
 class SharePanelWidget;
 class LogPanelWidget;
+class ConnectionsPanelWidget;
+class QStackedWidget;
 class ServerTableEmptyStateWidget;
 
 class ServerWorkspaceWidget final : public QWidget {
@@ -40,6 +42,15 @@ public:
     QLineEdit* serverFilterEdit() const;
     SharePanelWidget* sharePanel() const;
     LogPanelWidget* logPanel() const;
+    ConnectionsPanelWidget* connectionsPanel() const;
+    // The bottom diagnostics container (log / connections tabs) the
+    // status-bar Information entry toggles.
+    QWidget* diagnosticsPanel() const;
+    // Xray has no per-connection API: the tab bar hides and the panel is
+    // the log alone. The remembered tab survives the switch back.
+    void setConnectionsTabAvailable(bool available);
+    void setDiagnosticsTab(int index);
+    int diagnosticsTab() const;
     QSplitter* topSplitter() const;
     QSplitter* rootSplitter() const;
 
@@ -158,6 +169,11 @@ private:
     QLineEdit* serverFilterEdit_ = nullptr;
     SharePanelWidget* sharePanel_ = nullptr;
     LogPanelWidget* logPanel_ = nullptr;
+    ConnectionsPanelWidget* connectionsPanel_ = nullptr;
+    QWidget* diagnosticsPanel_ = nullptr;
+    QTabBar* diagnosticsTabBar_ = nullptr;
+    QStackedWidget* diagnosticsStack_ = nullptr;
+    int rememberedDiagnosticsTab_ = 0;
     QWidget* subscriptionTabBarContainer_ = nullptr;
     QVBoxLayout* compactPanelLayout_ = nullptr;
     QWidget* compactPanel_ = nullptr;

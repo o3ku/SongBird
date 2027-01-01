@@ -177,6 +177,10 @@ QToolButton#statusBarLogToggleButton { background: transparent; border: 1px soli
 QToolButton#statusBarLogToggleButton:hover { background: @hover@; color: @text@; }
 QToolButton#statusBarLogToggleButton:checked { background: @selection@; border: 1px solid @accentHover@; color: @text@; }
 QToolButton#statusBarLogToggleButton[hasUnseenError="true"] { color: @error@; font-weight: 600; }
+QTabBar#diagnosticsTabBar::tab { background: transparent; color: @textMuted@; font-weight: 600; padding: 4px 10px; border: none; border-bottom: 2px solid transparent; }
+QTabBar#diagnosticsTabBar::tab:selected { color: @accent@; border-bottom: 2px solid @accent@; }
+QTabBar#diagnosticsTabBar::tab:hover:!selected { color: @text@; }
+QLabel#connectionsCountLabel { color: @textMuted@; padding: 2px 6px; }
 QToolButton#logCopyAllButton, QToolButton#logClearButton { background: transparent; border: 1px solid @subtleButtonBorder@; padding: 2px; }
 QToolButton#logCopyAllButton:hover, QToolButton#logClearButton:hover { background: @hover@; border: 1px solid @accentHover@; }
 QToolButton#logCopyAllButton:pressed, QToolButton#logClearButton:pressed { background: @selection@; border: 1px solid @accentHover@; }
