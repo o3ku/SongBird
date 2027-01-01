@@ -63,7 +63,7 @@ RoutingModeCapsule::RoutingModeCapsule(QWidget* parent)
     layout->addWidget(globalButton_);
     layout->addWidget(directButton_);
 
-    connect(group_, &QButtonGroup::buttonClicked, this, [this](QAbstractButton* button) {
+    connect(group_, qOverload<QAbstractButton*>(&QButtonGroup::buttonClicked), this, [this](QAbstractButton* button) {
         const QString modeId = button == globalButton_ ? kGlobalId
             : button == directButton_ ? kDirectId
                                       : kRuleId;
