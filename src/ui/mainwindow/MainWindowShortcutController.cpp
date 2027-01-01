@@ -27,6 +27,7 @@ void MainWindowShortcutController::setup()
     setupProxyShortcuts();
     setupShortcutsCheatSheetShortcut();
     setupProxyToggleShortcuts();
+    setupSettingsShortcut();
 }
 
 void MainWindowShortcutController::setupFilterShortcut()
@@ -181,4 +182,17 @@ void MainWindowShortcutController::setupProxyShortcuts()
         }
     });
     context_.owner->addAction(toggleAutoSwitchShortcutAction);
+}
+
+void MainWindowShortcutController::setupSettingsShortcut()
+{
+    if (context_.owner == nullptr || context_.settingsAction == nullptr) {
+        return;
+    }
+
+    // Ctrl+, is the conventional settings chord; it rides on the settings
+    // action itself so the menu shows it and enablement matches.
+    context_.settingsAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Comma));
+    context_.settingsAction->setShortcutContext(Qt::WindowShortcut);
+    context_.owner->addAction(context_.settingsAction);
 }

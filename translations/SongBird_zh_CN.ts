@@ -5469,6 +5469,14 @@ Fix the reason above, then import again. The log panel below has the full report
 <context>
     <name>ShortcutsCheatSheetDialog</name>
     <message>
+        <source>Ctrl+,</source>
+        <translation>Ctrl+,</translation>
+    </message>
+    <message>
+        <source>Open Settings</source>
+        <translation>打开设置</translation>
+    </message>
+    <message>
         <source>Action</source>
         <translation>操作</translation>
     </message>

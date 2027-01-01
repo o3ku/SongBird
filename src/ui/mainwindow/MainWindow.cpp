@@ -1848,7 +1848,8 @@ void MainWindow::setupShortcutController()
             updateCurrentSubscriptionShortcutAction_,
             shortcutsAction_,
             proxyToggleAction_,
-            tunToggleAction_},
+            tunToggleAction_,
+            settingsAction_},
         {
             [this]() { triggerCurrentSubscriptionUpdate(); },
             [this]() { requestExit(); },
