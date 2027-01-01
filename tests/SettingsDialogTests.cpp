@@ -23,6 +23,7 @@
 #include <QSpinBox>
 #include <QStackedLayout>
 #include <QTextEdit>
+#include <QToolButton>
 #include <QWidget>
 #include <QTabBar>
 #include <QTabWidget>
@@ -68,11 +69,13 @@ private slots:
     void tunToggleControlsCoreLegacyProtect();
     void mux4SboxProtocolComboRoundTripsConfig();
     void updateTabDoesNotExposeRemovedTls13Option();
-    void coreTypeTableIncludesHttpProtocol();
-    void coreTypeTableUsesComboForSingleCoreProtocol();
-    void coreTypeTableDefaultsUseConfiguredValue();
+    void preferredCoreShowsAutomaticForDefaultMatrix();
+    void preferredCoreShowsUnifiedCoreForEquivalentMatrix();
+    void preferredCoreMixedMatrixShowsAutomaticAndSurvivesSave();
+    void preferredCoreChangeWritesUnifiedMatrix();
+    void settingsDialogOpenAndOkIsNoOpForLegacyConfig();
     void corePageUsesPlainContentWithoutGroupBoxes();
-    void corePageShowsProtocolAndCoreSectionTitles();
+    void corePageShowsPreferredCoreAndDownloadTabs();
     void routingRuleNetworkAndProcessRoundTripConfig();
     void routingCustomRuleProcessRoundTripsThroughListEditor();
     void routingCustomRuleWithMultipleFieldKindsIsPreservedVerbatim();
@@ -86,7 +89,7 @@ private slots:
     void dnsPageRoundTripsFields();
     void dnsPageBootstrapHintFollowsTheAddressesAboveIt();
     void dnsPageKeepsTheSameRowRhythmAsTheOtherFormPages();
-    void corePageOwnsTheSingleCoreDnsOptions();
+    void dnsPageOwnsTheSingleCoreDnsOptionsInAdvanced();
     void subscriptionTableUsesServerTableStyle();
     void subscriptionTableUsesDarkThemePalette();
     void serverTableDarkThemePaintsAlternateRowsDark();
@@ -818,71 +821,219 @@ void SettingsDialogTests::updateTabDoesNotExposeRemovedTls13Option()
     }
 }
 
-void SettingsDialogTests::coreTypeTableIncludesHttpProtocol()
-{
-    Config config;
 
-    SettingsDialog dialog;
-    dialog.setConfig(config);
-
-    auto* httpCombo = dialog.findChild<QComboBox*>(QStringLiteral("coreTypeCombo_11"));
-    QVERIFY(httpCombo != nullptr);
-    QCOMPARE(httpCombo->currentText(), QStringLiteral("sing-box"));
-
-    httpCombo->setCurrentText(QStringLiteral("Xray"));
-
-    const Config updated = dialog.config();
-    auto it = std::find_if(
-        updated.policy().coreTypeItems.cbegin(),
-        updated.policy().coreTypeItems.cend(),
-        [](const CoreTypeItem& item) { return item.configType == static_cast<int>(ConfigType::HTTP); });
-    QVERIFY(it != updated.policy().coreTypeItems.cend());
-    QCOMPARE(it->coreType, static_cast<int>(CoreType::Xray));
-}
-
-void SettingsDialogTests::coreTypeTableUsesComboForSingleCoreProtocol()
-{
-    // AnyTLS is supported by sing-box only, but it must still render as a
-    // combo box so every protocol row uses the same control type.
-    SettingsDialog dialog;
-    dialog.setConfig(Config());
-
-    auto* anytlsCombo = dialog.findChild<QComboBox*>(
-        QStringLiteral("coreTypeCombo_%1").arg(static_cast<int>(ConfigType::AnyTLS)));
-    QVERIFY(anytlsCombo != nullptr);
-    QCOMPARE(anytlsCombo->count(), 1);
-    QCOMPARE(anytlsCombo->currentText(), QStringLiteral("sing-box"));
-
-    const Config updated = dialog.config();
-    auto it = std::find_if(
-        updated.policy().coreTypeItems.cbegin(),
-        updated.policy().coreTypeItems.cend(),
-        [](const CoreTypeItem& item) { return item.configType == static_cast<int>(ConfigType::AnyTLS); });
-    QVERIFY(it != updated.policy().coreTypeItems.cend());
-    QCOMPARE(it->coreType, static_cast<int>(CoreType::SingBox));
-}
-
-void SettingsDialogTests::coreTypeTableDefaultsUseConfiguredValue()
+void SettingsDialogTests::preferredCoreShowsAutomaticForDefaultMatrix()
 {
     SettingsDialog dialog;
     dialog.setConfig(Config());
 
-    auto* vmessCombo = dialog.findChild<QComboBox*>(QStringLiteral("coreTypeCombo_1"));
-    QVERIFY(vmessCombo != nullptr);
-    QCOMPARE(vmessCombo->currentText(), QStringLiteral("sing-box"));
+    auto* preferredCombo = dialog.findChild<QComboBox*>(
+        QStringLiteral("settingsPreferredCoreCombo"));
+    QVERIFY(preferredCombo != nullptr);
+    QCOMPARE(preferredCombo->currentText(), QStringLiteral("Automatic"));
+    // The per-protocol matrix and Set All buttons are gone.
+    QVERIFY(dialog.findChild<QComboBox*>(QStringLiteral("coreTypeCombo_1")) == nullptr);
+    QVERIFY(dialog.findChild<QPushButton*>(
+        QStringLiteral("coreSetAllButton_%1").arg(static_cast<int>(CoreType::SingBox))) == nullptr);
+}
 
-    dialog.setExistingCoreTypes({CoreType::Xray});
-    QCOMPARE(vmessCombo->currentText(), QStringLiteral("sing-box"));
 
-    dialog.setExistingCoreTypes({CoreType::Xray, CoreType::SingBox});
-    QCOMPARE(vmessCombo->currentText(), QStringLiteral("sing-box"));
+void SettingsDialogTests::preferredCoreShowsUnifiedCoreForEquivalentMatrix()
+{
+    // A matrix that already equals "Xray everywhere it can run, default
+    // elsewhere" reads back as the Xray choice. Build it through the
+    // dialog itself: pick Xray, save, reopen.
+    SettingsDialog dialog;
+    dialog.setConfig(Config());
+    auto* preferredCombo = dialog.findChild<QComboBox*>(
+        QStringLiteral("settingsPreferredCoreCombo"));
+    QVERIFY(preferredCombo != nullptr);
+    preferredCombo->setCurrentText(QStringLiteral("Xray"));
+    const Config unified = dialog.config();
 
+    SettingsDialog reopened;
+    reopened.setConfig(unified);
+    auto* reopenedCombo = reopened.findChild<QComboBox*>(
+        QStringLiteral("settingsPreferredCoreCombo"));
+    QVERIFY(reopenedCombo != nullptr);
+    QCOMPARE(reopenedCombo->currentText(), QStringLiteral("Xray"));
+    // Untouched on reopen: the matrix round-trips byte-for-byte.
+    QVERIFY(reopened.config().policy().coreTypeItems == unified.policy().coreTypeItems);
+}
+
+
+void SettingsDialogTests::preferredCoreMixedMatrixShowsAutomaticAndSurvivesSave()
+{
     Config config;
     config.policy().coreTypeItems = {
-        CoreTypeItem{static_cast<int>(ConfigType::VMess), static_cast<int>(CoreType::Xray)}
-    };
+        CoreTypeItem{static_cast<int>(ConfigType::VMess), static_cast<int>(CoreType::Xray)},
+        CoreTypeItem{static_cast<int>(ConfigType::VLESS), static_cast<int>(CoreType::Mihomo)},
+        CoreTypeItem{static_cast<int>(ConfigType::Trojan), static_cast<int>(CoreType::SingBox)}};
+
+    SettingsDialog dialog;
     dialog.setConfig(config);
-    QCOMPARE(vmessCombo->currentText(), QStringLiteral("Xray"));
+    auto* preferredCombo = dialog.findChild<QComboBox*>(
+        QStringLiteral("settingsPreferredCoreCombo"));
+    QVERIFY(preferredCombo != nullptr);
+    QCOMPARE(preferredCombo->currentText(), QStringLiteral("Automatic"));
+
+    // Saving without touching the dropdown must not rewrite the matrix.
+    const Config updated = dialog.config();
+    QVERIFY(updated.policy().coreTypeItems == config.policy().coreTypeItems);
+}
+
+void SettingsDialogTests::preferredCoreChangeWritesUnifiedMatrix()
+{
+    Config config;
+    config.policy().coreTypeItems = {
+        CoreTypeItem{static_cast<int>(ConfigType::VMess), static_cast<int>(CoreType::Xray)}};
+
+    SettingsDialog dialog;
+    dialog.setConfig(config);
+    auto* preferredCombo = dialog.findChild<QComboBox*>(
+        QStringLiteral("settingsPreferredCoreCombo"));
+    QVERIFY(preferredCombo != nullptr);
+    preferredCombo->setCurrentText(QStringLiteral("Mihomo"));
+
+    const Config updated = dialog.config();
+    const auto coreFor = [&updated](ConfigType configType) {
+        for (const CoreTypeItem& item : updated.policy().coreTypeItems) {
+            if (item.configType == static_cast<int>(configType)) {
+                return item.coreType;
+            }
+        }
+        return -1;
+    };
+    QCOMPARE(coreFor(ConfigType::VMess), static_cast<int>(CoreType::Mihomo));
+    QCOMPARE(coreFor(ConfigType::VLESS), static_cast<int>(CoreType::Mihomo));
+    // AnyTLS is sing-box only: it keeps its default instead of Mihomo.
+    QCOMPARE(coreFor(ConfigType::AnyTLS), static_cast<int>(CoreType::SingBox));
+}
+
+void SettingsDialogTests::settingsDialogOpenAndOkIsNoOpForLegacyConfig()
+{
+    // Hard compatibility gate: a legacy config full of non-default values
+    // (mixed core matrix, every DNS/TUN/General long-tail field) must come
+    // back from the dialog field-for-field identical, and the dialog must
+    // not report unsaved changes.
+    Config config;
+    config.localPort = 0; // sentinel: built-in default
+    config.allowLanConnection = true;
+    config.sniffingEnabled = true;
+    config.routeOnly = true;
+    config.skipOutboundCheck = true;
+    config.mux4SboxProtocol = QStringLiteral("yamux");
+    config.ui().showMainOnStartup = false;
+    config.ui().autoRunEnabled = true;
+    config.ui().languageCode = QStringLiteral("zh_CN");
+    config.ui().themeName = QStringLiteral("Dark");
+    config.ui().terminalProxyEnabled = true;
+    config.ui().showRealtimeTraffic = false;
+    config.ui().logToFileEnabled = false;
+    config.ui().autoBackupConfig = false;
+    config.ui().autoBackupCount = 3;
+    config.defaults().speedPingTestUrl = QStringLiteral("https://example.com/generate_204");
+    config.dns().enableFragment = true;
+    config.dns().enableCacheFile4Sbox = false;
+    config.dns().defaultFingerprint = QStringLiteral("firefox");
+    config.dns().defaultUserAgent = QStringLiteral("edge");
+    config.dns().directDns = QStringLiteral("https://dns.example/dns-query");
+    config.dns().remoteDns = QStringLiteral("tls://9.9.9.9");
+    config.dns().bootstrapDns = QStringLiteral("1.1.1.1");
+    config.dns().proxyServerDns = QStringLiteral("https://node-dns.example/dns-query");
+    config.dns().fakeIp = true;
+    config.dns().globalFakeIp = true;
+    config.dns().serveStale = true;
+    config.dns().parallelQuery = true;
+    config.dns().directExpectedIps = QStringLiteral("geoip:private");
+    config.dns().useSystemHosts = true;
+    config.dns().addCommonHosts = false;
+    config.dns().blockBindingQuery = false;
+    config.dns().domainStrategyForFreedom = QStringLiteral("UseIPv6");
+    config.dns().domainStrategyForProxy = QStringLiteral("UseIPv4");
+    config.dns().dnsHosts = QStringLiteral("example.com 1.2.3.4");
+    config.dns().defaultAllowInsecure = true;
+    config.tun().tunModeItem.enableTun = true;
+    config.tun().tunModeItem.autoRoute = false;
+    config.tun().tunModeItem.strictRoute = false;
+    config.tun().tunModeItem.stack = QStringLiteral("gvisor");
+    config.tun().tunModeItem.mtu = 1400;
+    config.tun().tunModeItem.enableIPv6Address = true;
+    config.tun().tunModeItem.icmpRouting = QStringLiteral("drop");
+    config.tun().tunModeItem.udpRouting = QStringLiteral("direct");
+    config.tun().tunModeItem.enableLegacyProtect = true;
+    config.tun().tunModeItem.routeExcludeAddress = {
+        QStringLiteral("192.168.0.0/16"), QStringLiteral("10.0.0.0/8")};
+    config.policy().coreTypeItems = {
+        CoreTypeItem{static_cast<int>(ConfigType::VMess), static_cast<int>(CoreType::Xray)},
+        CoreTypeItem{static_cast<int>(ConfigType::VLESS), static_cast<int>(CoreType::Mihomo)}};
+
+    SettingsDialog dialog;
+    dialog.setConfig(config);
+    QCOMPARE(dialog.windowTitle(), QStringLiteral("Settings"));
+
+    const Config updated = dialog.config();
+    QCOMPARE(updated.localPort, config.localPort);
+    QCOMPARE(updated.allowLanConnection, config.allowLanConnection);
+    QCOMPARE(updated.sniffingEnabled, config.sniffingEnabled);
+    QCOMPARE(updated.routeOnly, config.routeOnly);
+    QCOMPARE(updated.skipOutboundCheck, config.skipOutboundCheck);
+    QCOMPARE(updated.mux4SboxProtocol, config.mux4SboxProtocol);
+    QCOMPARE(updated.ui().showMainOnStartup, config.ui().showMainOnStartup);
+    QCOMPARE(updated.ui().autoRunEnabled, config.ui().autoRunEnabled);
+    QCOMPARE(updated.ui().languageCode, config.ui().languageCode);
+    QCOMPARE(updated.ui().themeName, config.ui().themeName);
+    QCOMPARE(updated.ui().terminalProxyEnabled, config.ui().terminalProxyEnabled);
+    QCOMPARE(updated.ui().showRealtimeTraffic, config.ui().showRealtimeTraffic);
+    QCOMPARE(updated.ui().logToFileEnabled, config.ui().logToFileEnabled);
+    QCOMPARE(updated.ui().autoBackupConfig, config.ui().autoBackupConfig);
+    QCOMPARE(updated.ui().autoBackupCount, config.ui().autoBackupCount);
+    QCOMPARE(updated.defaults().speedPingTestUrl, config.defaults().speedPingTestUrl);
+    QCOMPARE(updated.dns().enableFragment, config.dns().enableFragment);
+    QCOMPARE(updated.dns().enableCacheFile4Sbox, config.dns().enableCacheFile4Sbox);
+    QCOMPARE(updated.dns().defaultFingerprint, config.dns().defaultFingerprint);
+    QCOMPARE(updated.dns().defaultUserAgent, config.dns().defaultUserAgent);
+    QCOMPARE(updated.dns().directDns, config.dns().directDns);
+    QCOMPARE(updated.dns().remoteDns, config.dns().remoteDns);
+    QCOMPARE(updated.dns().bootstrapDns, config.dns().bootstrapDns);
+    QCOMPARE(updated.dns().proxyServerDns, config.dns().proxyServerDns);
+    QCOMPARE(updated.dns().fakeIp, config.dns().fakeIp);
+    QCOMPARE(updated.dns().globalFakeIp, config.dns().globalFakeIp);
+    QCOMPARE(updated.dns().serveStale, config.dns().serveStale);
+    QCOMPARE(updated.dns().parallelQuery, config.dns().parallelQuery);
+    QCOMPARE(updated.dns().directExpectedIps, config.dns().directExpectedIps);
+    QCOMPARE(updated.dns().useSystemHosts, config.dns().useSystemHosts);
+    QCOMPARE(updated.dns().addCommonHosts, config.dns().addCommonHosts);
+    QCOMPARE(updated.dns().blockBindingQuery, config.dns().blockBindingQuery);
+    QCOMPARE(updated.dns().domainStrategyForFreedom, config.dns().domainStrategyForFreedom);
+    QCOMPARE(updated.dns().domainStrategyForProxy, config.dns().domainStrategyForProxy);
+    QCOMPARE(updated.dns().dnsHosts, config.dns().dnsHosts);
+    QCOMPARE(updated.dns().defaultAllowInsecure, config.dns().defaultAllowInsecure);
+    QCOMPARE(updated.tun().tunModeItem.enableTun, config.tun().tunModeItem.enableTun);
+    QCOMPARE(updated.tun().tunModeItem.autoRoute, config.tun().tunModeItem.autoRoute);
+    QCOMPARE(updated.tun().tunModeItem.strictRoute, config.tun().tunModeItem.strictRoute);
+    QCOMPARE(updated.tun().tunModeItem.stack, config.tun().tunModeItem.stack);
+    QCOMPARE(updated.tun().tunModeItem.mtu, config.tun().tunModeItem.mtu);
+    QCOMPARE(updated.tun().tunModeItem.enableIPv6Address, config.tun().tunModeItem.enableIPv6Address);
+    QCOMPARE(updated.tun().tunModeItem.icmpRouting, config.tun().tunModeItem.icmpRouting);
+    QCOMPARE(updated.tun().tunModeItem.udpRouting, config.tun().tunModeItem.udpRouting);
+    QCOMPARE(updated.tun().tunModeItem.enableLegacyProtect, config.tun().tunModeItem.enableLegacyProtect);
+    QCOMPARE(updated.tun().tunModeItem.routeExcludeAddress, config.tun().tunModeItem.routeExcludeAddress);
+    QVERIFY(updated.policy().coreTypeItems == config.policy().coreTypeItems);
+
+    // Changing one main-area field leaves every stored long-tail value alone.
+    auto* localPortSpin = dialog.findChild<QSpinBox*>(
+        QStringLiteral("settingsLocalPortSpin"));
+    QVERIFY(localPortSpin != nullptr);
+    localPortSpin->setValue(10809);
+    const Config edited = dialog.config();
+    QCOMPARE(edited.localPort, 10809);
+    QCOMPARE(edited.dns().proxyServerDns, config.dns().proxyServerDns);
+    QCOMPARE(edited.dns().domainStrategyForProxy, config.dns().domainStrategyForProxy);
+    QCOMPARE(edited.tun().tunModeItem.stack, config.tun().tunModeItem.stack);
+    QCOMPARE(edited.tun().tunModeItem.routeExcludeAddress,
+        config.tun().tunModeItem.routeExcludeAddress);
+    QVERIFY(edited.policy().coreTypeItems == config.policy().coreTypeItems);
 }
 
 void SettingsDialogTests::corePageUsesPlainContentWithoutGroupBoxes()
@@ -890,8 +1041,9 @@ void SettingsDialogTests::corePageUsesPlainContentWithoutGroupBoxes()
     SettingsDialog dialog;
     dialog.setConfig(Config());
 
-    auto* vmessCombo = dialog.findChild<QComboBox*>(QStringLiteral("coreTypeCombo_1"));
-    QVERIFY(vmessCombo != nullptr);
+    auto* preferredCombo = dialog.findChild<QComboBox*>(
+        QStringLiteral("settingsPreferredCoreCombo"));
+    QVERIFY(preferredCombo != nullptr);
 
     const QList<QGroupBox*> groups = dialog.findChildren<QGroupBox*>();
     for (QGroupBox* group : groups) {
@@ -900,19 +1052,25 @@ void SettingsDialogTests::corePageUsesPlainContentWithoutGroupBoxes()
     }
 }
 
-void SettingsDialogTests::corePageShowsProtocolAndCoreSectionTitles()
+
+void SettingsDialogTests::corePageShowsPreferredCoreAndDownloadTabs()
 {
     SettingsDialog dialog;
     dialog.setConfig(Config());
 
-    auto* protocolTitle = dialog.findChild<QLabel*>(QStringLiteral("coreProtocolSectionTitle"));
-    auto* coreTitle = dialog.findChild<QLabel*>(QStringLiteral("coreStatusSectionTitle"));
-    QVERIFY(protocolTitle != nullptr);
-    QVERIFY(coreTitle != nullptr);
-    QCOMPARE(protocolTitle->text(), QStringLiteral("By Protocol"));
-    QCOMPARE(coreTitle->text(), QStringLiteral("By Core"));
-    QVERIFY(protocolTitle->font().bold());
-    QVERIFY(coreTitle->font().bold());
+    auto* preferredCombo = dialog.findChild<QComboBox*>(
+        QStringLiteral("settingsPreferredCoreCombo"));
+    auto* coreTabs = dialog.findChild<QTabWidget*>(QStringLiteral("coreDetailTabs"));
+    QVERIFY(preferredCombo != nullptr);
+    QVERIFY(coreTabs != nullptr);
+    QCOMPARE(preferredCombo->count(), 4);
+    QCOMPARE(preferredCombo->itemText(0), QStringLiteral("Automatic"));
+    QVERIFY(coreTabs->count() >= 3);
+    // Long-tail core options start collapsed.
+    auto* advancedToggle = dialog.findChild<QToolButton*>(
+        QStringLiteral("settingsCoreAdvancedSectionToggle"));
+    QVERIFY(advancedToggle != nullptr);
+    QVERIFY(!advancedToggle->isChecked());
 }
 
 void SettingsDialogTests::routingRuleNetworkAndProcessRoundTripConfig()
@@ -1367,6 +1525,14 @@ void SettingsDialogTests::dnsPageKeepsTheSameRowRhythmAsTheOtherFormPages()
     QCoreApplication::processEvents();
     QCoreApplication::processEvents();
 
+    // The hosts editor lives in the collapsed Advanced section now.
+    auto* dnsAdvancedToggle = dialog.findChild<QToolButton*>(
+        QStringLiteral("settingsDnsAdvancedSectionToggle"));
+    QVERIFY(dnsAdvancedToggle != nullptr);
+    QVERIFY(!dnsAdvancedToggle->isChecked());
+    dnsAdvancedToggle->setChecked(true);
+    QCoreApplication::processEvents();
+
     auto* hostsEdit = dialog.findChild<QTextEdit*>(QStringLiteral("settingsDnsHostsEdit"));
     QVERIFY(hostsEdit != nullptr);
     QVERIFY(hostsEdit->maximumHeight() == QWIDGETSIZE_MAX);
@@ -1374,7 +1540,7 @@ void SettingsDialogTests::dnsPageKeepsTheSameRowRhythmAsTheOtherFormPages()
 
     // The filler carries the leftover once the hosts box has grown, so it must stay
     // zero-height and expanding or the slack comes back as row gaps.
-    auto* filler = hostsEdit->parentWidget()->findChild<QWidget*>(QStringLiteral("settingsBottomFiller"));
+    auto* filler = dialog.findChild<QWidget*>(QStringLiteral("settingsBottomFiller"));
     QVERIFY(filler != nullptr);
     QCOMPARE(filler->height(), 0);
     QCOMPARE(filler->sizePolicy().verticalPolicy(), QSizePolicy::Expanding);
@@ -1435,19 +1601,6 @@ void SettingsDialogTests::dnsPageKeepsTheSameRowRhythmAsTheOtherFormPages()
                             .arg(dnsPitch)
                             .arg(generalPitch)));
 
-    // The hosts editor must reach the bottom rather than leave a dead void behind it.
-    // Below the box the layout's own spacing and bottom margin remain -- the filler row
-    // is pinned to zero height above and nothing else absorbs them -- which reads 15px on
-    // Windows (6px spacing + 9px margin) and 22px on both macOS runners, so the threshold
-    // has to sit above the platform's own composition. What it guards is the capped-hosts
-    // regression, where the leftover page height piled up below the box instead of growing
-    // it: that measured 120px on Windows, far above any spacing/margin a style reports.
-    qWarning("dns page: height=%d sizeHint=%d hostsTop=%d hosts=%d filler=%d",
-             dnsPage->height(),
-             dnsPage->sizeHint().height(),
-             hostsEdit->mapTo(dnsPage, QPoint(0, 0)).y(),
-             hostsEdit->height(),
-             filler->height());
     const int hostsBottom = hostsEdit->mapTo(dnsPage, QPoint(0, 0)).y() + hostsEdit->height();
     QVERIFY2(dnsPage->height() - hostsBottom <= 28,
              qPrintable(QStringLiteral("DNS page leaves %1px of unused space below the hosts editor")
@@ -1455,69 +1608,41 @@ void SettingsDialogTests::dnsPageKeepsTheSameRowRhythmAsTheOtherFormPages()
 }
 
 
-// The DNS page used to show every option to every user, including six that only one core
-// reads: the sing-box ones (Proxy Server DNS / Block binding query / Global FakeIP) and the
-// Xray ones (Serve stale / Parallel query / Direct Expected IPs). They now sit on the Core
-// page under the core that honours them, next to the sing-box and Xray options that were
-// already there. This pins that split so a future edit cannot quietly move them back.
-void SettingsDialogTests::corePageOwnsTheSingleCoreDnsOptions()
+// The six single-core DNS options (sing-box: Proxy Server DNS / Block binding query /
+// Global FakeIP; Xray: Serve stale / Parallel query / Direct Expected IPs) live in the
+// DNS page's collapsed Advanced section, so the main area stays at three rows for a
+// first-time user while stored values keep round-tripping.
+
+void SettingsDialogTests::dnsPageOwnsTheSingleCoreDnsOptionsInAdvanced()
 {
     SettingsDialog dialog;
     dialog.setConfig(Config());
 
     auto* coreTabs = dialog.findChild<QTabWidget*>(QStringLiteral("coreDetailTabs"));
     QVERIFY(coreTabs != nullptr);
+    auto* dnsAdvanced = dialog.findChild<QWidget*>(
+        QStringLiteral("settingsDnsAdvancedSectionContent"));
+    QVERIFY(dnsAdvanced != nullptr);
 
-    // Each core's options live on the tab page that also carries that core's Install button.
-    const auto pageForCore = [coreTabs](CoreType core) -> QWidget* {
-        auto* button = coreTabs->findChild<QPushButton*>(
-            QStringLiteral("coreDownloadButton_%1").arg(static_cast<int>(core)));
-        if (button == nullptr) {
-            return nullptr;
-        }
-        for (int index = 0; index < coreTabs->count(); ++index) {
-            if (coreTabs->widget(index)->isAncestorOf(button)) {
-                return coreTabs->widget(index);
-            }
-        }
-        return nullptr;
-    };
+    // The six single-core DNS options moved back to the DNS page's
+    // collapsed Advanced section; none of them sits on a core tab page.
+    const QList<QWidget*> moved = {
+        dialog.findChild<QLineEdit*>(QStringLiteral("settingsProxyServerDnsEdit")),
+        dialog.findChild<QCheckBox*>(QStringLiteral("settingsBlockBindingQueryCheck")),
+        dialog.findChild<QCheckBox*>(QStringLiteral("dnsGlobalFakeIpCheck")),
+        dialog.findChild<QCheckBox*>(QStringLiteral("settingsServeStaleCheck")),
+        dialog.findChild<QCheckBox*>(QStringLiteral("settingsParallelQueryCheck")),
+        dialog.findChild<QLineEdit*>(QStringLiteral("settingsDirectExpectedIpsEdit"))};
+    for (QWidget* widget : moved) {
+        QVERIFY(widget != nullptr);
+        QVERIFY(dnsAdvanced->isAncestorOf(widget));
+        QVERIFY(!coreTabs->isAncestorOf(widget));
+    }
 
-    QWidget* singBoxPage = pageForCore(CoreType::SingBox);
-    QWidget* xrayPage = pageForCore(CoreType::Xray);
-    QVERIFY(singBoxPage != nullptr);
-    QVERIFY(xrayPage != nullptr);
-
-    const auto onPage = [](QWidget* page, QWidget* widget) {
-        return page != nullptr && widget != nullptr && page->isAncestorOf(widget);
-    };
-
-    auto* proxyServerDns = dialog.findChild<QLineEdit*>(QStringLiteral("settingsProxyServerDnsEdit"));
-    auto* blockBinding = dialog.findChild<QCheckBox*>(QStringLiteral("settingsBlockBindingQueryCheck"));
-    auto* globalFakeIp = dialog.findChild<QCheckBox*>(QStringLiteral("dnsGlobalFakeIpCheck"));
-    auto* serveStale = dialog.findChild<QCheckBox*>(QStringLiteral("settingsServeStaleCheck"));
-    auto* parallelQuery = dialog.findChild<QCheckBox*>(QStringLiteral("settingsParallelQueryCheck"));
-    auto* expectedIps = dialog.findChild<QLineEdit*>(QStringLiteral("settingsDirectExpectedIpsEdit"));
-    QVERIFY(proxyServerDns != nullptr);
-    QVERIFY(blockBinding != nullptr);
-    QVERIFY(globalFakeIp != nullptr);
-    QVERIFY(serveStale != nullptr);
-    QVERIFY(parallelQuery != nullptr);
-    QVERIFY(expectedIps != nullptr);
-
-    // The sing-box rows live under the sing-box page, the Xray rows under the Xray page.
-    QVERIFY(onPage(singBoxPage, proxyServerDns));
-    QVERIFY(onPage(singBoxPage, blockBinding));
-    QVERIFY(onPage(singBoxPage, globalFakeIp));
-    QVERIFY(onPage(xrayPage, serveStale));
-    QVERIFY(onPage(xrayPage, parallelQuery));
-    QVERIFY(onPage(xrayPage, expectedIps));
-
-    // FakeIP stayed shared -- two cores read it -- so its checkbox is still the DNS page's.
+    // FakeIP itself is a main-area row, outside the Advanced section.
     auto* fakeIp = dialog.findChild<QCheckBox*>(QStringLiteral("dnsFakeIpCheck"));
     QVERIFY(fakeIp != nullptr);
-    QVERIFY(!onPage(singBoxPage, fakeIp));
-    QVERIFY(!onPage(xrayPage, fakeIp));
+    QVERIFY(!dnsAdvanced->isAncestorOf(fakeIp));
 }
 
 void SettingsDialogTests::subscriptionTableUsesServerTableStyle()
