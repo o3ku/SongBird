@@ -161,9 +161,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             # Parallel ctest truncates a failing suite's output before
             # the FAIL line; surface just those lines from the re-run.
-            ctest --test-dir build -LE smoke --rerun-failed -V --test-output-size-failed 10485760 2>&1 |
+            ctest --test-dir build -LE smoke --rerun-failed -V 2>&1 |
               Select-String -Pattern 'FAIL|Actual|Expected|Totals:'
-            exit $LASTEXITCODE
+            $code = $LASTEXITCODE
+            # ctest truncates a long suite's output before its FAIL line;
+            # run the main-window suite directly so the line survives.
+            $exe = Get-ChildItem build -Recurse -Filter songbird_main_window_tests.exe |
+              Select-Object -First 1
+            if ($exe) {
+              $env:QT_QPA_PLATFORM = 'windows'
+              & $exe.FullName 2>&1 |
+                Select-String -Pattern 'FAIL|Actual|Expected|Totals:'
+            }
+            exit $code
           }
 
       - name: Stage release asset
