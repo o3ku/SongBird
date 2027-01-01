@@ -154,7 +154,7 @@ void RoutingServiceTests::customRuleLinesRoundTripMixedKinds()
     // Editing the lines: a bare IP and a geoip: line join the ip rule, a
     // comment and a blank line are ignored, duplicates collapse.
     QMap<QString, QStringList> lines = partitioned.linesByAction;
-    lines[QStringLiteral("direct")] = {
+    lines[QStringLiteral("direct")] = QStringList{
         QStringLiteral("intranet.local"),
         QStringLiteral("10.0.0.0/8"),
         QStringLiteral("geoip:cn"),
