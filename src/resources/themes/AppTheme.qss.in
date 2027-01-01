@@ -78,6 +78,9 @@ QTableView#serverTableView[serverTableStyle="true"][compactServerTable="true"] {
 QTableWidget#uwpLoopbackTable[serverTableStyle="true"] { border: 1px solid @border@; }
 QSplitter#rootSplitter { background: @surface@; }
 QWidget#settingsStackContainer { background: @surface@; border: none; }
+QToolButton[settingsAdvancedToggle="true"] { background: transparent; border: none; padding: 2px 0px; color: @text@; }
+QToolButton[settingsAdvancedToggle="true"]:hover { background: transparent; color: @accent@; }
+QToolButton[settingsAdvancedToggle="true"]:checked { background: transparent; border: none; color: @text@; }
 QWidget#settingsTabBarContainer { background: transparent; border: none; border-bottom: 1px solid @panelBorder@; }
 QWidget#subscriptionTabBarContainer { background: @sectionHeader@; border: none; border-top: 1px solid @borderMuted@; border-bottom: 1px solid @border@; }
 QToolButton#compactSubscriptionHeader { background: @surface@; border: 1px solid @border@; color: @textMuted@; text-align: left; padding: 4px 10px; }

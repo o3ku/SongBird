@@ -9,6 +9,7 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QPlainTextEdit;
+class SettingsAdvancedSection;
 class QSpinBox;
 
 class TunSettingsPageWidget final : public QWidget
@@ -52,4 +53,10 @@ private:
     QPlainTextEdit* tunRouteExcludeEdit_ = nullptr;
     QLabel* tunRouteExcludeHintLabel_ = nullptr;
     QLabel* tunRouteExcludeWarningLabel_ = nullptr;
+    SettingsAdvancedSection* advancedSection_ = nullptr;
+    // Loaded values, so untouched fields write back byte-for-byte (an empty
+    // stack stays empty instead of becoming the displayed "system", and the
+    // exclusion list keeps its stored order/spelling).
+    TunModeItem loadedTun_;
+    bool hasLoadedTun_ = false;
 };

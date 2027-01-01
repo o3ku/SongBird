@@ -10,6 +10,7 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class SettingsAdvancedSection;
 class QSpinBox;
 
 class GeneralSettingsPageWidget final : public QWidget
@@ -60,4 +61,14 @@ private:
     QString backupDirectoryPath_;
     QDateTime latestBackup_;
     QLabel* routeOnlyDisabledReason_ = nullptr;
+    SettingsAdvancedSection* advancedSection_ = nullptr;
+    // Loaded sentinel values: an untouched field writes back what was
+    // stored (port 0 = default, empty language = system, clamped backup
+    // count) instead of the normalised value the widget displays.
+    int loadedLocalPort_ = 0;
+    int loadedAutoBackupCount_ = 0;
+    QString loadedLanguageCode_;
+    QString loadedThemeName_;
+    QString loadedSpeedPingTestUrl_;
+    bool hasLoadedConfig_ = false;
 };

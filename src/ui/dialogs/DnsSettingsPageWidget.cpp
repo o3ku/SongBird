@@ -9,9 +9,12 @@
 #include <QLineEdit>
 #include <QPalette>
 #include <QSizePolicy>
+#include <QAbstractSocket>
+#include <QHostAddress>
 #include <QTextEdit>
 #include <QUrl>
 
+#include "ui/dialogs/SettingsAdvancedSection.h"
 #include "ui/theme/AppTheme.h"
 
 #include "runtime/DnsAddressParser.h"
@@ -62,17 +65,6 @@ bool bootstrapPlaceholderNeeded(const QString& remoteDns, const QString& directD
                && !DnsHosts::isIpAddress(host);
     };
     return isHostnameAddressed(remoteDns) || isHostnameAddressed(directDns);
-}
-
-QLabel* makeSectionTitle(QWidget* parent, const QString& text, const QString& objectName)
-{
-    auto* label = new QLabel(text, parent);
-    label->setObjectName(objectName);
-    AppTheme::applyCompactFont(label);
-    QFont titleFont = label->font();
-    titleFont.setBold(true);
-    label->setFont(titleFont);
-    return label;
 }
 
 QLabel* makeMutedNote(QWidget* parent, const QString& text, const QString& objectName)
@@ -144,6 +136,39 @@ bool isValidDnsAddress(const QString& text)
     return true;
 }
 
+bool isValidExpectedIpToken(const QString& token)
+{
+    const QString trimmed = token.trimmed();
+    if (trimmed.isEmpty()) {
+        return false;
+    }
+    if (trimmed.startsWith(QStringLiteral("geoip:"), Qt::CaseInsensitive)) {
+        return !trimmed.mid(6).trimmed().isEmpty();
+    }
+    const int slash = trimmed.indexOf(QChar('/'));
+    if (slash >= 0) {
+        bool ok = false;
+        const int prefix = trimmed.mid(slash + 1).toInt(&ok);
+        const QHostAddress address(trimmed.left(slash));
+        if (!ok || address.isNull()) {
+            return false;
+        }
+        const int maxPrefix = address.protocol() == QAbstractSocket::IPv6Protocol ? 128 : 32;
+        return prefix >= 0 && prefix <= maxPrefix;
+    }
+    return !QHostAddress(trimmed).isNull();
+}
+
+// Untouched fields keep their loaded bytes: trimming is an edit-time
+// cleanup, not something opening Settings may do to a stored value.
+QString preservedText(const QString& loaded, const QString& edited, bool hasLoaded)
+{
+    if (hasLoaded && edited.trimmed() == loaded.trimmed()) {
+        return loaded;
+    }
+    return edited.trimmed();
+}
+
 void setComboValue(QComboBox* combo, const QString& value)
 {
     const QString trimmed = value.trimmed();
@@ -159,6 +184,7 @@ void setComboValue(QComboBox* combo, const QString& value)
 
 } // namespace
 
+
 DnsSettingsPageWidget::DnsSettingsPageWidget(QWidget* parent)
     : QWidget(parent)
 {
@@ -167,30 +193,48 @@ DnsSettingsPageWidget::DnsSettingsPageWidget(QWidget* parent)
 
 void DnsSettingsPageWidget::setConfig(const Config& config)
 {
+    loadedDns_ = config.dns();
+    hasLoadedDns_ = true;
     remoteDnsEdit_->setText(config.dns().remoteDns);
     directDnsEdit_->setText(config.dns().directDns);
+    fakeIpCheck_->setChecked(config.dns().fakeIp);
     bootstrapDnsEdit_->setText(config.dns().bootstrapDns);
+    proxyServerDnsEdit_->setText(config.dns().proxyServerDns);
     setComboValue(domainStrategyForFreedomCombo_, config.dns().domainStrategyForFreedom);
     setComboValue(domainStrategyForProxyCombo_, config.dns().domainStrategyForProxy);
     useSystemHostsCheck_->setChecked(config.dns().useSystemHosts);
     addCommonHostsCheck_->setChecked(config.dns().addCommonHosts);
-    fakeIpCheck_->setChecked(config.dns().fakeIp);
+    globalFakeIpCheck_->setChecked(config.dns().globalFakeIp);
+    blockBindingQueryCheck_->setChecked(config.dns().blockBindingQuery);
+    serveStaleCheck_->setChecked(config.dns().serveStale);
+    parallelQueryCheck_->setChecked(config.dns().parallelQuery);
+    directExpectedIpsEdit_->setText(config.dns().directExpectedIps);
     dnsHostsEdit_->setPlainText(config.dns().dnsHosts);
+    updateFieldState();
 }
 
 void DnsSettingsPageWidget::applyToConfig(Config& config) const
 {
-    config.dns().remoteDns = remoteDnsEdit_->text().trimmed();
-    config.dns().directDns = directDnsEdit_->text().trimmed();
-    config.dns().bootstrapDns = bootstrapDnsEdit_->text().trimmed();
-    config.dns().domainStrategyForFreedom =
-        domainStrategyForFreedomCombo_->currentData().toString().trimmed();
-    config.dns().domainStrategyForProxy =
-        domainStrategyForProxyCombo_->currentData().toString().trimmed();
+    config.dns().remoteDns = preservedText(loadedDns_.remoteDns, remoteDnsEdit_->text(), hasLoadedDns_);
+    config.dns().directDns = preservedText(loadedDns_.directDns, directDnsEdit_->text(), hasLoadedDns_);
+    config.dns().fakeIp = fakeIpCheck_->isChecked();
+    config.dns().bootstrapDns = preservedText(loadedDns_.bootstrapDns, bootstrapDnsEdit_->text(), hasLoadedDns_);
+    config.dns().proxyServerDns = preservedText(loadedDns_.proxyServerDns, proxyServerDnsEdit_->text(), hasLoadedDns_);
+    config.dns().domainStrategyForFreedom = preservedText(
+        loadedDns_.domainStrategyForFreedom,
+        domainStrategyForFreedomCombo_->currentData().toString(), hasLoadedDns_);
+    config.dns().domainStrategyForProxy = preservedText(
+        loadedDns_.domainStrategyForProxy,
+        domainStrategyForProxyCombo_->currentData().toString(), hasLoadedDns_);
     config.dns().useSystemHosts = useSystemHostsCheck_->isChecked();
     config.dns().addCommonHosts = addCommonHostsCheck_->isChecked();
-    config.dns().fakeIp = fakeIpCheck_->isChecked();
-    config.dns().dnsHosts = dnsHostsEdit_->toPlainText().trimmed();
+    config.dns().globalFakeIp = globalFakeIpCheck_->isChecked();
+    config.dns().blockBindingQuery = blockBindingQueryCheck_->isChecked();
+    config.dns().serveStale = serveStaleCheck_->isChecked();
+    config.dns().parallelQuery = parallelQueryCheck_->isChecked();
+    config.dns().directExpectedIps = preservedText(
+        loadedDns_.directExpectedIps, directExpectedIpsEdit_->text(), hasLoadedDns_);
+    config.dns().dnsHosts = preservedText(loadedDns_.dnsHosts, dnsHostsEdit_->toPlainText(), hasLoadedDns_);
 }
 
 bool DnsSettingsPageWidget::validate(QString* errorMessage)
@@ -198,19 +242,23 @@ bool DnsSettingsPageWidget::validate(QString* errorMessage)
     struct Field {
         QLineEdit* edit;
         QString label;
+        bool advanced;
     };
     const QList<Field> fields = {
-        {remoteDnsEdit_, tr("Remote DNS")},
-        {directDnsEdit_, tr("Direct DNS")},
-        {bootstrapDnsEdit_, tr("Bootstrap DNS")}};
+        {remoteDnsEdit_, tr("Remote DNS"), false},
+        {directDnsEdit_, tr("Direct DNS"), false},
+        {bootstrapDnsEdit_, tr("Bootstrap DNS"), true},
+        {proxyServerDnsEdit_, tr("Proxy Server DNS"), true}};
     QWidget* firstInvalid = nullptr;
     QString firstError;
+    bool firstAdvanced = false;
     for (const Field& field : fields) {
         const QString text = field.edit->text().trimmed();
         const bool valid = text.isEmpty() || isValidDnsAddress(text);
         markInvalid(field.edit, !valid);
         if (!valid && firstInvalid == nullptr) {
             firstInvalid = field.edit;
+            firstAdvanced = field.advanced;
             firstError = tr(
                 "%1 is not a valid DNS address. Use an IP/hostname, optionally with a "
                 "port, or a URL such as https://1.1.1.1/dns-query or tls://1.1.1.1. "
@@ -218,7 +266,32 @@ bool DnsSettingsPageWidget::validate(QString* errorMessage)
                              .arg(field.label);
         }
     }
+    const QString expectedIps = directExpectedIpsEdit_->text().trimmed();
+    QString badToken;
+    if (!expectedIps.isEmpty()) {
+        for (const QString& token : expectedIps.split(QChar(','))) {
+            if (!isValidExpectedIpToken(token)) {
+                badToken = token.trimmed();
+                break;
+            }
+        }
+    }
+    markInvalid(directExpectedIpsEdit_, !badToken.isEmpty());
+    if (!badToken.isEmpty() && firstInvalid == nullptr) {
+        firstInvalid = directExpectedIpsEdit_;
+        firstAdvanced = true;
+        firstError = tr(
+            "Direct Expected IPs entry \"%1\" is not valid. Use comma-separated IP "
+            "addresses, CIDR ranges such as 1.2.3.0/24, or geoip: entries such as "
+            "geoip:private - or leave it empty.")
+                         .arg(badToken);
+    }
     if (firstInvalid != nullptr) {
+        // The field may sit in the collapsed section; open it so focus and
+        // the invalid marking are actually visible.
+        if (firstAdvanced && advancedSection_ != nullptr) {
+            advancedSection_->setExpanded(true);
+        }
         if (errorMessage != nullptr) {
             *errorMessage = firstError;
         }
@@ -231,6 +304,17 @@ bool DnsSettingsPageWidget::validate(QString* errorMessage)
     return true;
 }
 
+void DnsSettingsPageWidget::updateFieldState()
+{
+    const bool fakeIpEnabled = fakeIpCheck_ != nullptr && fakeIpCheck_->isChecked();
+    if (globalFakeIpCheck_ != nullptr) {
+        globalFakeIpCheck_->setEnabled(fakeIpEnabled);
+    }
+    if (globalFakeIpDisabledReason_ != nullptr) {
+        globalFakeIpDisabledReason_->setVisible(!fakeIpEnabled);
+    }
+}
+
 void DnsSettingsPageWidget::setupUi()
 {
     auto* dnsLayout = new QFormLayout(this);
@@ -239,19 +323,26 @@ void DnsSettingsPageWidget::setupUi()
     remoteDnsEdit_ = new QLineEdit(this);
     remoteDnsEdit_->setObjectName(QStringLiteral("settingsRemoteDnsEdit"));
     remoteDnsEdit_->setPlaceholderText(QStringLiteral("https://1.1.1.1/dns-query"));
-    // The three addresses are not three interchangeable servers: Remote is queried through the
-    // proxy, Direct outside it, and Bootstrap exists only to name the two above when their
-    // address is a hostname. The tooltips carry that so the page does not have to.
     remoteDnsEdit_->setToolTip(tr("Queried through the proxy. Used for domains that must not be resolved directly."));
     directDnsEdit_ = new QLineEdit(this);
     directDnsEdit_->setObjectName(QStringLiteral("settingsDirectDnsEdit"));
     directDnsEdit_->setPlaceholderText(QStringLiteral("https://223.5.5.5/dns-query"));
     directDnsEdit_->setToolTip(tr("Queried directly, without the proxy. Used for domains that resolve best locally."));
+    fakeIpCheck_ = new QCheckBox(tr("Enable FakeIP"), this);
+    fakeIpCheck_->setObjectName(QStringLiteral("dnsFakeIpCheck"));
+    fakeIpCheck_->setToolTip(tr(
+        "FakeIP answers with placeholder addresses and resolves the real address at the "
+        "proxy, so routing can still see the domain name."));
 
     bootstrapDnsEdit_ = new QLineEdit(this);
     bootstrapDnsEdit_->setObjectName(QStringLiteral("settingsBootstrapDnsEdit"));
     bootstrapDnsEdit_->setPlaceholderText(QStringLiteral("https://223.5.5.5/dns-query"));
     bootstrapDnsEdit_->setToolTip(tr("Resolves the hostnames of the two servers above. Only needed when Remote DNS or Direct DNS is a hostname rather than an IP; leave empty when they are IP addresses."));
+
+    proxyServerDnsEdit_ = new QLineEdit(this);
+    proxyServerDnsEdit_->setObjectName(QStringLiteral("settingsProxyServerDnsEdit"));
+    proxyServerDnsEdit_->setPlaceholderText(tr("Leave empty to use the direct DNS"));
+    proxyServerDnsEdit_->setToolTip(tr("Resolves the proxy server's own hostname. Empty uses the direct DNS."));
 
     // Not editable: a typed value outside this list reaches a core verbatim
     // and is rejected or silently unmapped there (see domainStrategyOptions).
@@ -265,7 +356,6 @@ void DnsSettingsPageWidget::setupUi()
     domainStrategyForFreedomCombo_ = new QComboBox(this);
     domainStrategyForFreedomCombo_->setObjectName(QStringLiteral("settingsDomainStrategyForFreedomCombo"));
     fillDomainStrategyCombo(domainStrategyForFreedomCombo_);
-
     domainStrategyForProxyCombo_ = new QComboBox(this);
     domainStrategyForProxyCombo_->setObjectName(QStringLiteral("settingsDomainStrategyForProxyCombo"));
     fillDomainStrategyCombo(domainStrategyForProxyCombo_);
@@ -274,23 +364,45 @@ void DnsSettingsPageWidget::setupUi()
     useSystemHostsCheck_->setObjectName(QStringLiteral("settingsUseSystemHostsCheck"));
     addCommonHostsCheck_ = new QCheckBox(tr("Add common hosts (google, github, etc.)"), this);
     addCommonHostsCheck_->setObjectName(QStringLiteral("settingsAddCommonHostsCheck"));
-    fakeIpCheck_ = new QCheckBox(tr("Enable FakeIP"), this);
-    fakeIpCheck_->setObjectName(QStringLiteral("dnsFakeIpCheck"));
+    globalFakeIpCheck_ = new QCheckBox(tr("Global FakeIP"), this);
+    globalFakeIpCheck_->setObjectName(QStringLiteral("dnsGlobalFakeIpCheck"));
+    globalFakeIpCheck_->setToolTip(tr("Resolve every domain through FakeIP, not only proxied ones. Requires FakeIP above."));
+    globalFakeIpDisabledReason_ = makeMutedNote(
+        this,
+        tr("Requires FakeIP above."),
+        QStringLiteral("settingsGlobalFakeIpDisabledReason"));
+    blockBindingQueryCheck_ = new QCheckBox(tr("Block binding query"), this);
+    blockBindingQueryCheck_->setObjectName(QStringLiteral("settingsBlockBindingQueryCheck"));
+    serveStaleCheck_ = new QCheckBox(tr("Serve stale DNS cache"), this);
+    serveStaleCheck_->setObjectName(QStringLiteral("settingsServeStaleCheck"));
+    parallelQueryCheck_ = new QCheckBox(tr("Parallel DNS query"), this);
+    parallelQueryCheck_->setObjectName(QStringLiteral("settingsParallelQueryCheck"));
+    directExpectedIpsEdit_ = new QLineEdit(this);
+    directExpectedIpsEdit_->setObjectName(QStringLiteral("settingsDirectExpectedIpsEdit"));
+    directExpectedIpsEdit_->setPlaceholderText(
+        tr("Comma-separated IPs, CIDR or geoip: entries; empty = no expectation"));
 
     dnsHostsEdit_ = new QTextEdit(this);
     dnsHostsEdit_->setObjectName(QStringLiteral("settingsDnsHostsEdit"));
     dnsHostsEdit_->setTabChangesFocus(true);
     dnsHostsEdit_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     dnsHostsEdit_->setPlaceholderText(QStringLiteral("domain ip\nexample.com 1.2.3.4"));
+
     AppTheme::applyCompactFont({
         remoteDnsEdit_,
         directDnsEdit_,
+        fakeIpCheck_,
         bootstrapDnsEdit_,
+        proxyServerDnsEdit_,
         domainStrategyForFreedomCombo_,
         domainStrategyForProxyCombo_,
         useSystemHostsCheck_,
         addCommonHostsCheck_,
-        fakeIpCheck_,
+        globalFakeIpCheck_,
+        blockBindingQueryCheck_,
+        serveStaleCheck_,
+        parallelQueryCheck_,
+        directExpectedIpsEdit_,
         dnsHostsEdit_});
     AppTheme::capComboBoxWidth(domainStrategyForFreedomCombo_);
     AppTheme::capComboBoxWidth(domainStrategyForProxyCombo_);
@@ -298,45 +410,47 @@ void DnsSettingsPageWidget::setupUi()
     const auto addSpanning = [dnsLayout](QWidget* widget) {
         dnsLayout->setWidget(dnsLayout->rowCount(), QFormLayout::SpanningRole, widget);
     };
-    addSpanning(makeSectionTitle(this, tr("DNS Servers"), QStringLiteral("settingsDnsServersTitle")));
-    dnsLayout->addRow(tr("Remote DNS"), remoteDnsEdit_);
     dnsLayout->addRow(tr("Direct DNS"), directDnsEdit_);
-    dnsLayout->addRow(tr("Bootstrap DNS"), bootstrapDnsEdit_);
+    dnsLayout->addRow(tr("Remote DNS"), remoteDnsEdit_);
+    addSpanning(fakeIpCheck_);
     addSpanning(makeMutedNote(
         this,
         tr("Leave a field empty to use the built-in default for that role."),
         QStringLiteral("settingsDnsEmptyNote")));
-    addSpanning(makeSectionTitle(
-        this, tr("Address Family"), QStringLiteral("settingsDnsStrategyTitle")));
-    dnsLayout->addRow(tr("Domain strategy for direct connections"), domainStrategyForFreedomCombo_);
-    dnsLayout->addRow(tr("Domain strategy for proxied connections"), domainStrategyForProxyCombo_);
-    addSpanning(makeSectionTitle(
-        this, tr("Hosts and FakeIP"), QStringLiteral("settingsDnsHostsTitle")));
-    addSpanning(useSystemHostsCheck_);
-    addSpanning(addCommonHostsCheck_);
-    addSpanning(fakeIpCheck_);
-    addSpanning(makeMutedNote(
-        this,
-        tr("FakeIP answers with placeholder addresses and resolves the real address at the "
-           "proxy, so routing can still see the domain name."),
-        QStringLiteral("settingsDnsFakeIpNote")));
-    dnsLayout->addRow(tr("DNS Hosts"), dnsHostsEdit_);
-    // The hosts box used to be capped at 120px, and QFormLayout spends a row's surplus height on
-    // its resizable rows, so the leftover went into the gaps between rows instead of anywhere
-    // useful: this page read 35-37px between rows while General and TUN read 24-26px, and the
-    // extra space vanished. Letting the box expand vertically takes that slack itself, which
-    // restores the 24-26px rhythm and gives the hosts text somewhere to go at the same time.
-    // QFormLayout has no addStretch, so the row after it is a zero-height spacer that keeps the
-    // dialog's height from growing further once the box has absorbed the slack.
+
+    advancedSection_ = new SettingsAdvancedSection(
+        QStringLiteral("settingsDnsAdvancedSection"), this);
+    QFormLayout* advancedForm = advancedSection_->formLayout();
+    const auto addAdvancedSpanning = [advancedForm](QWidget* widget) {
+        advancedForm->setWidget(advancedForm->rowCount(), QFormLayout::SpanningRole, widget);
+    };
+    advancedForm->addRow(tr("Bootstrap DNS"), bootstrapDnsEdit_);
+    advancedForm->addRow(tr("Proxy Server DNS"), proxyServerDnsEdit_);
+    advancedForm->addRow(tr("Domain strategy for direct connections"), domainStrategyForFreedomCombo_);
+    advancedForm->addRow(tr("Domain strategy for proxied connections"), domainStrategyForProxyCombo_);
+    addAdvancedSpanning(useSystemHostsCheck_);
+    addAdvancedSpanning(addCommonHostsCheck_);
+    addAdvancedSpanning(globalFakeIpCheck_);
+    addAdvancedSpanning(globalFakeIpDisabledReason_);
+    addAdvancedSpanning(blockBindingQueryCheck_);
+    addAdvancedSpanning(serveStaleCheck_);
+    addAdvancedSpanning(parallelQueryCheck_);
+    advancedForm->addRow(tr("Direct Expected IPs"), directExpectedIpsEdit_);
+    advancedForm->addRow(tr("DNS Hosts"), dnsHostsEdit_);
+    addSpanning(advancedSection_);
+
+    // Absorbs the form's leftover height so the row rhythm matches the
+    // other pages instead of spreading over the gaps (see the hosts-box
+    // history: an expanding editor plus this zero-height filler).
     formFiller_ = new QWidget(this);
     formFiller_->setObjectName(QStringLiteral("settingsBottomFiller"));
     formFiller_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     formFiller_->setFixedHeight(0);
     dnsLayout->setWidget(dnsLayout->rowCount(), QFormLayout::SpanningRole, formFiller_);
 
-    // The sing-box-only "Global FakeIP" moved to the Core page with the rest of the
-    // sing-box settings, so that page needs to follow this checkbox.
-    connect(fakeIpCheck_, &QCheckBox::toggled, this, &DnsSettingsPageWidget::fakeIpEnabledChanged);
+    connect(fakeIpCheck_, &QCheckBox::toggled, this, [this](bool) {
+        updateFieldState();
+    });
 
     // Bootstrap DNS is only reached when the two servers above are addressed by hostname, so
     // its hint says so rather than asking the user to guess: with the default IP addresses it
@@ -352,10 +466,11 @@ void DnsSettingsPageWidget::setupUi()
     };
     connect(remoteDnsEdit_, &QLineEdit::textChanged, this, refreshBootstrapHint);
     connect(directDnsEdit_, &QLineEdit::textChanged, this, refreshBootstrapHint);
-    for (QLineEdit* edit : {remoteDnsEdit_, directDnsEdit_, bootstrapDnsEdit_}) {
+    for (QLineEdit* edit : {remoteDnsEdit_, directDnsEdit_, bootstrapDnsEdit_, proxyServerDnsEdit_, directExpectedIpsEdit_}) {
         connect(edit, &QLineEdit::textChanged, this, [edit]() {
             markInvalid(edit, false);
         });
     }
     refreshBootstrapHint();
+    updateFieldState();
 }

@@ -9,17 +9,21 @@
 
 #include "domain/models/Config.h"
 #include "domain/models/CoreTypeItem.h"
-#include "ui/dialogs/CoreSettingsPageSupport.h"
 
 class QCheckBox;
 class QComboBox;
 class QLabel;
-class QLineEdit;
 class QProgressBar;
 class QPushButton;
+class SettingsAdvancedSection;
 class QTabWidget;
-class QVBoxLayout;
 
+// Core page, simplified for first-time users: one Preferred core dropdown
+// (Automatic / sing-box / Mihomo / Xray) instead of the per-protocol
+// matrix, the per-core install/update tabs, and a collapsed Advanced
+// section for the long-tail per-core options. The stored coreTypeItems
+// matrix is preserved verbatim unless the user changes the dropdown, so a
+// mixed matrix written by an older version survives untouched.
 class CoreSettingsPageWidget final : public QWidget
 {
     Q_OBJECT
@@ -35,20 +39,6 @@ public:
     bool xrayFragmentEnabled() const;
     QString xrayDefaultUserAgent() const;
     bool legacyProtectEnabled() const;
-    // sing-box-only DNS settings that used to sit on the DNS page. They are written
-    // by the sing-box generator only, so they belong next to the other sing-box
-    // options instead of appearing to apply to every core.
-    QString proxyServerDns() const;
-    bool blockBindingQuery() const;
-    bool globalFakeIp() const;
-    // Xray-only DNS settings, same reasoning: LegacyDnsConfigBuilder is the only
-    // reader.
-    bool serveStale() const;
-    bool parallelQuery() const;
-    QString directExpectedIps() const;
-    // Enables/disables the sing-box "Global FakeIP" row from the DNS page's FakeIP
-    // checkbox, which stayed shared.
-    void setFakeIpEnabled(bool enabled);
     bool validate(QString* errorMessage);
     void setCoreVersion(CoreType coreType, const QString& version);
     void beginCoreUpdate(CoreType coreType);
@@ -70,9 +60,7 @@ private:
         QProgressBar* downloadProgress = nullptr;
         QPushButton* downloadButton = nullptr;
         QPushButton* cancelButton = nullptr;
-        QPushButton* setAllButton = nullptr;
         QWidget* page = nullptr;
-        QVBoxLayout* optionsLayout = nullptr;
         QString versionText;
         QString progressText;
         qint64 downloadReceivedBytes = 0;
@@ -86,34 +74,22 @@ private:
     };
 
     void setupUi();
-    void reloadCoreTypeTable();
     void refreshCoreStatusPresentation();
-    // The shared label column for the "label + input" option rows, so their editors start at
-    // the same x the way QFormLayout aligns the other settings pages.
-    int coreOptionLabelWidthFor(const QStringList& labels) const;
-    void alignCoreOptionLabel(QLabel* label) const;
+
+    QComboBox* preferredCoreCombo_ = nullptr;
     QCheckBox* enableCacheFile4SboxCheck_ = nullptr;
     QComboBox* mux4SboxProtocolCombo_ = nullptr;
     QCheckBox* xrayEnableFragmentCheck_ = nullptr;
     QComboBox* xrayDefaultUserAgentCombo_ = nullptr;
     QCheckBox* tunEnableLegacyProtectCheck_ = nullptr;
-    QLineEdit* proxyServerDnsEdit_ = nullptr;
-    QCheckBox* blockBindingQueryCheck_ = nullptr;
-    QCheckBox* globalFakeIpCheck_ = nullptr;
-    QCheckBox* serveStaleCheck_ = nullptr;
-    QCheckBox* parallelQueryCheck_ = nullptr;
-    QLineEdit* directExpectedIpsEdit_ = nullptr;
-    QLabel* globalFakeIpDisabledReason_ = nullptr;
     QLabel* legacyProtectDisabledReason_ = nullptr;
+    SettingsAdvancedSection* advancedSection_ = nullptr;
     QList<CoreTypeItem> coreTypeItems_;
-    QList<QComboBox*> coreTypeCombos_;
-    QList<CoreSettingsPageSupport::CoreProtocolEntry> coreProtocolEntries_;
+    // True only after the user changes the Preferred core dropdown; while
+    // false, collectCoreTypeItems() returns the stored matrix verbatim.
+    bool preferredCoreTouched_ = false;
     QList<CoreType> existingCoreTypes_;
     QTabWidget* coreDetailTabs_ = nullptr;
-    // The per-protocol mapping table. Shown directly on the page; it used to be
-    // hidden behind an "Advanced" toggle.
-    QWidget* coreProtocolSection_ = nullptr;
-    int coreOptionLabelWidth_ = 0;
     QMap<int, CoreStatusRow> coreStatusRows_;
     CoreType updatingCoreType_ = CoreType::Unknown;
     std::function<void(CoreType)> coreDownloadHandler_;

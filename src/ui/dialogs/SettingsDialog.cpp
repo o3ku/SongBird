@@ -39,7 +39,6 @@
 #include "ui/dialogs/SubscriptionSettingsPageWidget.h"
 #include "ui/dialogs/TunSettingsPageWidget.h"
 #include "ui/theme/AppTheme.h"
-#include "runtime/ProtocolCoreCompat.h"
 
 namespace {
 
@@ -68,29 +67,6 @@ public:
         return hint;
     }
 };
-
-QList<CoreTypeItem> mergeCoreTypeItems(
-    const QList<CoreTypeItem>& previousItems,
-    const QList<CoreTypeItem>& visibleItems)
-{
-    QList<CoreTypeItem> merged = previousItems.isEmpty() ? defaultCoreTypeItems() : previousItems;
-
-    for (const CoreTypeItem& visibleItem : visibleItems) {
-        bool replaced = false;
-        for (CoreTypeItem& item : merged) {
-            if (item.configType == visibleItem.configType) {
-                item = visibleItem;
-                replaced = true;
-                break;
-            }
-        }
-        if (!replaced) {
-            merged.append(visibleItem);
-        }
-    }
-
-    return merged;
-}
 
 } // namespace
 
@@ -243,17 +219,9 @@ Config SettingsDialog::config() const
         updated.mux4SboxProtocol = coreSettingsPage_->mux4SboxProtocol();
         updated.dns().enableFragment = coreSettingsPage_->xrayFragmentEnabled();
         updated.dns().defaultUserAgent = coreSettingsPage_->xrayDefaultUserAgent();
-        // sing-box-only DNS options, now on the Core page.
-        updated.dns().proxyServerDns = coreSettingsPage_->proxyServerDns();
-        updated.dns().blockBindingQuery = coreSettingsPage_->blockBindingQuery();
-        updated.dns().globalFakeIp = coreSettingsPage_->globalFakeIp();
-        // Xray-only DNS options, now on the Core page.
-        updated.dns().serveStale = coreSettingsPage_->serveStale();
-        updated.dns().parallelQuery = coreSettingsPage_->parallelQuery();
-        updated.dns().directExpectedIps = coreSettingsPage_->directExpectedIps();
-        updated.policy().coreTypeItems = mergeCoreTypeItems(
-            updated.policy().coreTypeItems,
-            coreSettingsPage_->collectCoreTypeItems());
+        // Verbatim while the Preferred core dropdown is untouched, so a
+        // stored per-protocol matrix survives opening Settings.
+        updated.policy().coreTypeItems = coreSettingsPage_->collectCoreTypeItems();
     }
     if (tunSettingsPage_ != nullptr) {
         tunSettingsPage_->applyToConfig(updated);
@@ -421,14 +389,6 @@ void SettingsDialog::setupUi()
             coreSettingsPage_->setTunOptionsEnabled(enabled);
         }
     });
-    // The sing-box "Global FakeIP" row lives on the Core page but is gated by the
-    // shared FakeIP checkbox on the DNS page.
-    connect(dnsSettingsPage_, &DnsSettingsPageWidget::fakeIpEnabledChanged, this, [this](bool enabled) {
-        if (coreSettingsPage_ != nullptr) {
-            coreSettingsPage_->setFakeIpEnabled(enabled);
-        }
-    });
-
     wireDirtyTracking();
     updateDirtyPresentation();
 }
@@ -614,8 +574,7 @@ void SettingsDialog::wireDirtyTracking()
     for (QPushButton* button : findChildren<QPushButton*>()) {
         const QString name = button->objectName();
         const bool editsBuffer = name == QStringLiteral("settingsSubscriptionAddButton")
-            || name == QStringLiteral("settingsSubscriptionRemoveButton")
-            || name.startsWith(QStringLiteral("coreSetAllButton_"));
+            || name == QStringLiteral("settingsSubscriptionRemoveButton");
         if (editsBuffer && wireOnce(button)) {
             connect(button, &QPushButton::clicked, this, [this](bool) { markDirty(); });
         }

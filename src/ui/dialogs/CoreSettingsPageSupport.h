@@ -9,11 +9,6 @@
 
 namespace CoreSettingsPageSupport {
 
-struct CoreProtocolEntry {
-    QString name;
-    ConfigType configType = ConfigType::VMess;
-};
-
 struct CoreStatusInput {
     CoreType coreType = CoreType::Unknown;
     CoreType updatingCoreType = CoreType::Unknown;
@@ -40,7 +35,6 @@ struct CoreStatusPresentation {
     bool statusVisible = false;
     bool downloadButtonVisible = true;
     bool downloadButtonEnabled = true;
-    bool setAllButtonVisible = false;
     int downloadPercent = 0;
     bool downloadIndeterminate = false;
     bool downloadProgressVisible = false;
@@ -56,12 +50,19 @@ struct CoreStatusPresentation {
 
 QStringList singBoxMuxProtocolOptions();
 QStringList xrayUserAgentOptions();
-QList<CoreType> settingsCoreDisplayOrder(const QList<CoreType>& cores);
-QList<CoreProtocolEntry> coreProtocolEntries();
-int configuredCoreTypeValue(
-    const QList<CoreTypeItem>& coreTypeItems,
-    ConfigType configType,
-    int fallbackCoreType);
+// Preferred-core derivation for the single dropdown that replaced the
+// per-protocol matrix. Unknown means Automatic: either the stored items
+// are empty / exactly the default mapping, or they are a mixed matrix no
+// single choice expresses (shown as Automatic, preserved verbatim until
+// the user actually changes the dropdown).
+CoreType preferredCoreForItems(const QList<CoreTypeItem>& coreTypeItems);
+// The items a dropdown choice writes: every configurable protocol gets the
+// chosen core where it supports it and the default elsewhere (Automatic
+// writes the default mapping). Entries outside the configurable set and
+// the stored order are preserved.
+QList<CoreTypeItem> coreTypeItemsForPreferredCore(
+    const QList<CoreTypeItem>& storedItems,
+    CoreType preferredCore);
 QString coreStatusTextForProgress(const QString& message);
 CoreStatusPresentation coreStatusPresentation(const CoreStatusInput& input);
 

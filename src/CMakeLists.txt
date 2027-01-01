@@ -519,6 +519,8 @@ set(SONGBIRD_APP_SOURCES
     ui/dialogs/CoreSettingsPageSupport.cpp
     ui/dialogs/SubscriptionSettingsPageWidget.h
     ui/dialogs/SubscriptionSettingsPageWidget.cpp
+    ui/dialogs/SettingsAdvancedSection.h
+    ui/dialogs/SettingsAdvancedSection.cpp
     ui/dialogs/SettingsDialog.h
     ui/dialogs/SettingsDialog.cpp
     ui/dialogs/NetworkCheckDialog.h
