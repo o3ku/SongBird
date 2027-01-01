@@ -4,7 +4,6 @@
 
 #include <QList>
 #include <QPoint>
-#include <QSet>
 #include <QString>
 
 #include "common/SubscriptionOrder.h"
@@ -66,8 +65,6 @@ public:
     // subscriptions whose last update failed. Stored here because only this
     // controller knows which tab key each server/subscription lands on, and
     // re-applied after every rebuild recreates the tabs.
-    void setActiveServerId(const QString& indexId);
-    void setFailedSubscriptionIds(const QSet<QString>& subscriptionIds);
     void applyFilter(const QString& filterText);
     void applyCurrentTabFilter();
 
@@ -112,7 +109,6 @@ private:
     // holds mid-drag, not just after the release.
     void handleUngroupedDisplaced(int from, int to);
     QString subscriptionIdAtTab(int index) const;
-    void applyTabIndicators();
     void invokeMove(const QString& subscriptionId, SubscriptionOrder::MoveOperation operation);
     bool canMove(const QString& subscriptionId, SubscriptionOrder::MoveOperation operation) const;
     QStringList movableSubscriptionIds() const;
@@ -122,8 +118,6 @@ private:
     MenuCallbacks callbacks_;
     QList<SubItem> subscriptions_;
     QList<VmessItem> servers_;
-    QString activeServerId_;
-    QSet<QString> failedSubscriptionIds_;
     bool groupByLocation_ = false;
     // True while rebuildTabs() is tearing the bar down and putting it back. QTabBar emits
     // tabMoved for removeTab()/insertTab() too, so without this every refresh would report the

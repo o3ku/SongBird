@@ -285,9 +285,6 @@ void MainWindow::applyConfig(const Config& config)
         updateSelectionForVisibleRows();
     }
 
-    if (subscriptionViewController_ != nullptr) {
-        subscriptionViewController_->setActiveServerId(currentIndexId_);
-    }
     scheduleInitialCurrentServerReveal();
     updateQrPreview();
     updateActionState();
@@ -2056,19 +2053,16 @@ void MainWindow::setSubscriptionUpdateFailures(const QHash<QString, QString>& fa
 {
     subscriptionUpdateFailures_ = failures;
     refreshSubscriptionTabToolTips();
-    if (subscriptionViewController_ != nullptr) {
-        QSet<QString> failedIds;
-        for (auto it = failures.cbegin(); it != failures.cend(); ++it) {
-            if (!it.value().trimmed().isEmpty()) {
-                failedIds.insert(it.key());
-            }
+    QSet<QString> failedIds;
+    for (auto it = failures.cbegin(); it != failures.cend(); ++it) {
+        if (!it.value().trimmed().isEmpty()) {
+            failedIds.insert(it.key());
         }
-        subscriptionViewController_->setFailedSubscriptionIds(failedIds);
-        if (!failedIds.isEmpty()) {
-            showStatusMessage(
-                tr("%1 subscription(s) failed to update.").arg(failedIds.size()),
-                LogSeverity::Error);
-        }
+    }
+    if (!failedIds.isEmpty()) {
+        showStatusMessage(
+            tr("%1 subscription(s) failed to update.").arg(failedIds.size()),
+            LogSeverity::Error);
     }
 }
 
