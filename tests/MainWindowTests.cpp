@@ -253,6 +253,19 @@ QString checklistItem(ushort mark, const QString& text)
     return QStringLiteral("%1 %2").arg(emojiMark(mark), text);
 }
 
+// The diagnostics panel starts hidden behind the status-bar entry; tests
+// that exercise the log view open it the way a user does.
+void showDiagnosticsPanel(MainWindow& window)
+{
+    auto* toggle = window.findChild<QToolButton*>(
+        QStringLiteral("statusBarLogToggleButton"));
+    QVERIFY(toggle != nullptr);
+    if (!toggle->isChecked()) {
+        toggle->click();
+        QCoreApplication::processEvents();
+    }
+}
+
 void appendManyLogs(MainWindow& window, int count, const QString& prefix)
 {
     for (int index = 0; index < count; ++index) {
@@ -534,6 +547,7 @@ void MainWindowTests::appendLogKeepsBottomWhenCursorAtLastLine()
     window.resize(1000, 640);
     window.show();
     QCoreApplication::processEvents();
+    showDiagnosticsPanel(window);
 
     appendManyLogs(window, 200, QStringLiteral("tail"));
 
@@ -626,6 +640,7 @@ void MainWindowTests::appendLogPreservesViewportWhenCursorNotAtLastLine()
     window.resize(1000, 640);
     window.show();
     QCoreApplication::processEvents();
+    showDiagnosticsPanel(window);
 
     appendManyLogs(window, 200, QStringLiteral("keep"));
 
@@ -650,6 +665,8 @@ void MainWindowTests::appendLogPreservesViewportWhenFilterActive()
     QCoreApplication::processEvents();
 
     appendManyLogs(window, 200, QStringLiteral("match"));
+    window.appendLog(QStringLiteral("activation failed"), LogSeverity::Error);
+    QCoreApplication::processEvents();
 
     auto* logView = window.findChild<QListView*>(QStringLiteral("logView"));
     auto* filterEdit = window.findChild<QLineEdit*>(QStringLiteral("logFilterEdit"));
@@ -698,6 +715,7 @@ void MainWindowTests::logStickToBottomButtonMatchesFilterHeight()
     window.resize(1000, 640);
     window.show();
     QCoreApplication::processEvents();
+    showDiagnosticsPanel(window);
 
     auto* filterEdit = window.findChild<QLineEdit*>(QStringLiteral("logFilterEdit"));
     auto* stickButton = window.findChild<QToolButton*>(QStringLiteral("logStickToBottomButton"));
@@ -714,6 +732,7 @@ void MainWindowTests::informationHeaderClickTogglesLogCollapse()
     window.resize(1000, 640);
     window.show();
     QCoreApplication::processEvents();
+    showDiagnosticsPanel(window);
 
     auto* logHeaderRow = window.findChild<QWidget*>(QStringLiteral("logHeaderRow"));
     auto* logView = window.findChild<QListView*>(QStringLiteral("logView"));
@@ -743,6 +762,7 @@ void MainWindowTests::logContextMenuUsesViewportCoordinates()
     window.resize(1000, 640);
     window.show();
     QCoreApplication::processEvents();
+    showDiagnosticsPanel(window);
     appendManyLogs(window, 8, QStringLiteral("context"));
 
     auto* logView = window.findChild<QListView*>(QStringLiteral("logView"));
@@ -5391,6 +5411,7 @@ void MainWindowTests::logPanelHeaderOffersCopyClearCountAndScrollbar()
     window.resize(800, 640);
     window.show();
     QCoreApplication::processEvents();
+    showDiagnosticsPanel(window);
 
     window.appendLog(QStringLiteral("routine step"));
     window.appendLog(QStringLiteral("activation failed"), LogSeverity::Error);
