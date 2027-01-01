@@ -16,6 +16,7 @@
 #include <QSpinBox>
 
 #include "common/TunRouteExclusion.h"
+#include "ui/dialogs/SettingsAdvancedSection.h"
 #include "ui/theme/AppTheme.h"
 
 namespace {
@@ -30,17 +31,6 @@ QList<QPair<QString, QString>> tunRoutingPolicyOptions()
         {QStringLiteral("unreachable"), TunSettingsPageWidget::tr("Report unreachable (unreachable)")},
         {QStringLiteral("drop"), TunSettingsPageWidget::tr("Drop silently (drop)")},
         {QStringLiteral("reply"), TunSettingsPageWidget::tr("Reply locally (reply)")}};
-}
-
-QLabel* makeSectionTitle(QWidget* parent, const QString& text, const QString& objectName)
-{
-    auto* label = new QLabel(text, parent);
-    label->setObjectName(objectName);
-    AppTheme::applyCompactFont(label);
-    QFont titleFont = label->font();
-    titleFont.setBold(true);
-    label->setFont(titleFont);
-    return label;
 }
 
 QLabel* makeMutedNote(QWidget* parent, const QString& text, const QString& objectName)
@@ -126,6 +116,8 @@ TunSettingsPageWidget::TunSettingsPageWidget(QWidget* parent)
 
 void TunSettingsPageWidget::setConfig(const Config& config)
 {
+    loadedTun_ = config.tun().tunModeItem;
+    hasLoadedTun_ = true;
     const TunModeItem& tun = config.tun().tunModeItem;
     tunEnableCheck_->setChecked(tun.enableTun);
     tunAutoRouteCheck_->setChecked(tun.autoRoute);
@@ -151,14 +143,25 @@ void TunSettingsPageWidget::applyToConfig(Config& config) const
     tun.autoRoute = tunAutoRouteCheck_->isChecked();
     tun.strictRoute = tunStrictRouteCheck_->isChecked();
     tun.mtu = tunMtuSpin_->value();
-    tun.stack = tunStackCombo_->currentText().trimmed();
+    const QString stack = tunStackCombo_->currentText().trimmed();
+    // An empty stored stack displays as "system"; writing that back would
+    // pin a value the user never chose.
+    tun.stack = hasLoadedTun_ && loadedTun_.stack.trimmed().isEmpty()
+            && stack == QStringLiteral("system")
+        ? loadedTun_.stack
+        : stack;
     tun.enableIPv6Address = tunEnableIPv6AddressCheck_->isChecked();
     tun.icmpRouting = comboValue(tunIcmpRoutingCombo_);
     tun.udpRouting = comboValue(tunUdpRoutingCombo_);
     // Invalid entries are reported inline while editing and dropped here, so a
     // typo can never reach the core and make it refuse the whole config.
-    tun.routeExcludeAddress = TunRouteExclusion::normalizedCidrList(
+    const QStringList normalizedExclude = TunRouteExclusion::normalizedCidrList(
         TunRouteExclusion::splitEntries(tunRouteExcludeEdit_->toPlainText()));
+    tun.routeExcludeAddress = hasLoadedTun_
+            && normalizedExclude
+                == TunRouteExclusion::normalizedCidrList(loadedTun_.routeExcludeAddress)
+        ? loadedTun_.routeExcludeAddress
+        : normalizedExclude;
 }
 
 bool TunSettingsPageWidget::validate(QString* errorMessage)
@@ -172,6 +175,9 @@ bool TunSettingsPageWidget::validate(QString* errorMessage)
                 "MTU must be Auto (0) or between 576 and 9000. Values below 576 cannot "
                 "carry ordinary packets, and values above 9000 exceed what TUN adapters "
                 "accept.");
+        }
+        if (advancedSection_ != nullptr) {
+            advancedSection_->setExpanded(true);
         }
         tunMtuSpin_->setFocus();
         tunMtuSpin_->selectAll();
@@ -286,42 +292,49 @@ void TunSettingsPageWidget::setupUi()
     const auto addSpanning = [tunLayout](QWidget* widget) {
         tunLayout->setWidget(tunLayout->rowCount(), QFormLayout::SpanningRole, widget);
     };
-    addSpanning(makeSectionTitle(this, tr("TUN Mode"), QStringLiteral("settingsTunModeTitle")));
     addSpanning(tunEnableCheck_);
     tunDisabledReason_ = makeMutedNote(
         this,
         tr("Turn on TUN mode above to change the options below."),
         QStringLiteral("settingsTunDisabledReason"));
     addSpanning(tunDisabledReason_);
-    addSpanning(tunAutoRouteCheck_);
-    addSpanning(tunStrictRouteCheck_);
-    // Right under the route checkboxes: the exclusion list only applies with auto route.
+    // Right under the enable checkbox: the exclusion list is the one TUN
+    // option a first-time user may actually need (LAN / VPN subnets).
     addSpanning(tunRouteExcludeLabel_);
     addSpanning(tunRouteExcludeEdit_);
     addSpanning(tunRouteExcludeHintLabel_);
     addSpanning(tunRouteExcludeWarningLabel_);
-    addSpanning(tunEnableIPv6AddressCheck_);
-    addSpanning(makeSectionTitle(this, tr("Advanced"), QStringLiteral("settingsTunAdvancedTitle")));
-    tunLayout->addRow(tr("MTU"), tunMtuSpin_);
-    addSpanning(makeMutedNote(
+
+    advancedSection_ = new SettingsAdvancedSection(
+        QStringLiteral("settingsTunAdvancedSection"), this);
+    QFormLayout* advancedForm = advancedSection_->formLayout();
+    const auto addAdvancedSpanning = [advancedForm](QWidget* widget) {
+        advancedForm->setWidget(advancedForm->rowCount(), QFormLayout::SpanningRole, widget);
+    };
+    addAdvancedSpanning(tunAutoRouteCheck_);
+    addAdvancedSpanning(tunStrictRouteCheck_);
+    addAdvancedSpanning(tunEnableIPv6AddressCheck_);
+    advancedForm->addRow(tr("MTU"), tunMtuSpin_);
+    addAdvancedSpanning(makeMutedNote(
         this,
         tr("Auto lets the core choose (currently 9000). Leave it on Auto unless you know "
            "the path MTU."),
         QStringLiteral("settingsTunMtuNote")));
-    tunLayout->addRow(tr("Network stack"), tunStackCombo_);
-    addSpanning(makeMutedNote(
+    advancedForm->addRow(tr("Network stack"), tunStackCombo_);
+    addAdvancedSpanning(makeMutedNote(
         this,
         tr("System uses the operating system's network stack; gVisor is a user-space "
            "stack that can help when the system stack misbehaves; mixed combines both. "
            "Leave it on system unless you have a reason to change it."),
         QStringLiteral("settingsTunStackNote")));
-    tunLayout->addRow(tr("Ping (ICMP) handling"), tunIcmpRoutingCombo_);
-    tunLayout->addRow(tr("UDP handling"), tunUdpRoutingCombo_);
+    advancedForm->addRow(tr("Ping (ICMP) handling"), tunIcmpRoutingCombo_);
+    advancedForm->addRow(tr("UDP handling"), tunUdpRoutingCombo_);
     tunUdpRoutingHint_ = new QLabel(this);
     tunUdpRoutingHint_->setObjectName(QStringLiteral("settingsTunUdpRoutingHint"));
     tunUdpRoutingHint_->setWordWrap(true);
     AppTheme::applyCompactFont(tunUdpRoutingHint_);
-    addSpanning(tunUdpRoutingHint_);
+    addAdvancedSpanning(tunUdpRoutingHint_);
+    addSpanning(advancedSection_);
 
     connect(tunEnableCheck_, &QCheckBox::toggled, this, [this](bool enabled) {
         updateFieldState();

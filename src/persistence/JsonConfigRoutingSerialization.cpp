@@ -60,71 +60,23 @@ QJsonArray toRoutingRuleArray(const QList<RoutingRule>& items)
     return array;
 }
 
-QList<RoutingItem> parseCustomRoutingItems(const QJsonArray& array)
-{
-    QList<RoutingItem> items;
-    items.reserve(array.size());
-
-    for (const QJsonValue& value : array) {
-        if (!value.isObject()) {
-            continue;
-        }
-
-        const QJsonObject object = value.toObject();
-        RoutingItem item;
-        item.id = RoutingProfiles::customRoutingId(readString(object, QStringLiteral("id")), items.size());
-        item.remarks = readString(object, QStringLiteral("name"));
-        item.url = readString(object, QStringLiteral("url"));
-        item.enabled = readBool(object, QStringLiteral("enabled"), true);
-        item.locked = false;
-        item.builtin = false;
-        item.customIcon = readString(object, QStringLiteral("customIcon"));
-        item.rules = parseRoutingRules(object.value(QStringLiteral("rules")).toArray());
-        items.append(item);
-    }
-
-    return items;
-}
-
-QJsonArray toCustomRoutingArray(const QList<RoutingItem>& items)
-{
-    QJsonArray array;
-    for (const RoutingItem& item : items) {
-        QJsonObject object;
-        const QString id = item.id.startsWith(QStringLiteral("custom:"))
-            ? item.id.mid(QStringLiteral("custom:").size())
-            : item.id;
-        writeIfNotEmpty(object, QStringLiteral("id"), id);
-        writeIfNotEmpty(object, QStringLiteral("name"), item.remarks);
-        writeIfNotEmpty(object, QStringLiteral("url"), item.url);
-        writeIfNotDefault(object, QStringLiteral("enabled"), item.enabled, true);
-        writeIfNotEmpty(object, QStringLiteral("customIcon"), item.customIcon);
-        const QJsonArray rules = toRoutingRuleArray(item.rules);
-        writeArrayIfNotEmpty(object, QStringLiteral("rules"), rules);
-        array.append(object);
-    }
-
-    return array;
-}
-
 } // namespace
 
 namespace JsonConfigRoutingSerialization {
 
-void readRouting(const QJsonObject& root, CollectionConfigState& config)
+bool readRouting(const QJsonObject& root, CollectionConfigState& config)
 {
     config.routingModeId = readString(root, QStringLiteral("routingModeId"), RoutingProfiles::defaultRoutingModeId());
-    config.customRoutingItems = parseCustomRoutingItems(root.value(QStringLiteral("customRoutingItems")).toArray());
+    // A legacy "customRoutingItems" array is ignored: custom routing items
+    // were removed, and normalizeRoutingConfig reports a config that still
+    // selected one so the load path can warn about the fallback to Rule.
     config.routingCustomRules = parseRoutingRules(root.value(QStringLiteral("routingCustomRules")).toArray());
-    RoutingProfiles::normalizeRoutingConfig(config);
+    return RoutingProfiles::normalizeRoutingConfig(config);
 }
 
 void writeRouting(QJsonObject& root, const CollectionConfigState& config)
 {
     writeIfNotDefault(root, QStringLiteral("routingModeId"), config.routingModeId, RoutingProfiles::defaultRoutingModeId());
-
-    const QJsonArray customRoutingItems = toCustomRoutingArray(config.customRoutingItems);
-    writeArrayIfNotEmpty(root, QStringLiteral("customRoutingItems"), customRoutingItems);
 
     const QJsonArray routingCustomRules = toRoutingRuleArray(config.routingCustomRules);
     writeArrayIfNotEmpty(root, QStringLiteral("routingCustomRules"), routingCustomRules);

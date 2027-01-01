@@ -23,6 +23,7 @@
 #include <QSpinBox>
 #include <QStackedLayout>
 #include <QTextEdit>
+#include <QToolButton>
 #include <QWidget>
 #include <QTabBar>
 #include <QTabWidget>
@@ -68,29 +69,27 @@ private slots:
     void tunToggleControlsCoreLegacyProtect();
     void mux4SboxProtocolComboRoundTripsConfig();
     void updateTabDoesNotExposeRemovedTls13Option();
-    void coreTypeTableIncludesHttpProtocol();
-    void coreTypeTableUsesComboForSingleCoreProtocol();
-    void coreTypeTableDefaultsUseConfiguredValue();
+    void preferredCoreShowsAutomaticForDefaultMatrix();
+    void preferredCoreShowsUnifiedCoreForEquivalentMatrix();
+    void preferredCoreMixedMatrixShowsAutomaticAndSurvivesSave();
+    void preferredCoreChangeWritesUnifiedMatrix();
+    void settingsDialogOpenAndOkIsNoOpForLegacyConfig();
     void corePageUsesPlainContentWithoutGroupBoxes();
-    void corePageShowsProtocolAndCoreSectionTitles();
+    void corePageShowsPreferredCoreAndDownloadTabs();
     void routingRuleNetworkAndProcessRoundTripConfig();
-    void routingCustomRuleProcessRoundTripsThroughProcessEditor();
+    void routingCustomRuleProcessRoundTripsThroughListEditor();
     void routingCustomRuleWithMultipleFieldKindsIsPreservedVerbatim();
     void routingCustomRuleWithMultipleFieldKindsRoundTripsThroughDialog();
     void routingCustomRuleOrderSurvivesPartitionAndCollect();
     void routingCustomRuleOrderSurvivesTheDialog();
-    void routingCustomRuleTabsRoundTripConfig();
-    void routingPageReportsValuesNoCoreCanHonour();
-    void routingCustomRuleTabsDefaultToDirectAndPersistSelection();
-    void routingPageUsesCompactCardsAndPlainCustomRuleForms();
-    void routingBaseRouteCardsCollapseAroundSelectedCard();
-    void routingPageShowsExplicitEmptyStateWithoutBaseRoutes();
+    void routingCustomRuleListsRoundTripConfig();
+    void routingPageShowsThreeAlwaysListsAndNoBaseRoute();
     void settingsDialogUsesCompactUiFontBaseline();
     void fakeIpToggleControlsGlobalFakeIpCheckbox();
     void dnsPageRoundTripsFields();
     void dnsPageBootstrapHintFollowsTheAddressesAboveIt();
     void dnsPageKeepsTheSameRowRhythmAsTheOtherFormPages();
-    void corePageOwnsTheSingleCoreDnsOptions();
+    void dnsPageOwnsTheSingleCoreDnsOptionsInAdvanced();
     void subscriptionTableUsesServerTableStyle();
     void subscriptionTableUsesDarkThemePalette();
     void serverTableDarkThemePaintsAlternateRowsDark();
@@ -822,71 +821,219 @@ void SettingsDialogTests::updateTabDoesNotExposeRemovedTls13Option()
     }
 }
 
-void SettingsDialogTests::coreTypeTableIncludesHttpProtocol()
-{
-    Config config;
 
-    SettingsDialog dialog;
-    dialog.setConfig(config);
-
-    auto* httpCombo = dialog.findChild<QComboBox*>(QStringLiteral("coreTypeCombo_11"));
-    QVERIFY(httpCombo != nullptr);
-    QCOMPARE(httpCombo->currentText(), QStringLiteral("sing-box"));
-
-    httpCombo->setCurrentText(QStringLiteral("Xray"));
-
-    const Config updated = dialog.config();
-    auto it = std::find_if(
-        updated.policy().coreTypeItems.cbegin(),
-        updated.policy().coreTypeItems.cend(),
-        [](const CoreTypeItem& item) { return item.configType == static_cast<int>(ConfigType::HTTP); });
-    QVERIFY(it != updated.policy().coreTypeItems.cend());
-    QCOMPARE(it->coreType, static_cast<int>(CoreType::Xray));
-}
-
-void SettingsDialogTests::coreTypeTableUsesComboForSingleCoreProtocol()
-{
-    // AnyTLS is supported by sing-box only, but it must still render as a
-    // combo box so every protocol row uses the same control type.
-    SettingsDialog dialog;
-    dialog.setConfig(Config());
-
-    auto* anytlsCombo = dialog.findChild<QComboBox*>(
-        QStringLiteral("coreTypeCombo_%1").arg(static_cast<int>(ConfigType::AnyTLS)));
-    QVERIFY(anytlsCombo != nullptr);
-    QCOMPARE(anytlsCombo->count(), 1);
-    QCOMPARE(anytlsCombo->currentText(), QStringLiteral("sing-box"));
-
-    const Config updated = dialog.config();
-    auto it = std::find_if(
-        updated.policy().coreTypeItems.cbegin(),
-        updated.policy().coreTypeItems.cend(),
-        [](const CoreTypeItem& item) { return item.configType == static_cast<int>(ConfigType::AnyTLS); });
-    QVERIFY(it != updated.policy().coreTypeItems.cend());
-    QCOMPARE(it->coreType, static_cast<int>(CoreType::SingBox));
-}
-
-void SettingsDialogTests::coreTypeTableDefaultsUseConfiguredValue()
+void SettingsDialogTests::preferredCoreShowsAutomaticForDefaultMatrix()
 {
     SettingsDialog dialog;
     dialog.setConfig(Config());
 
-    auto* vmessCombo = dialog.findChild<QComboBox*>(QStringLiteral("coreTypeCombo_1"));
-    QVERIFY(vmessCombo != nullptr);
-    QCOMPARE(vmessCombo->currentText(), QStringLiteral("sing-box"));
+    auto* preferredCombo = dialog.findChild<QComboBox*>(
+        QStringLiteral("settingsPreferredCoreCombo"));
+    QVERIFY(preferredCombo != nullptr);
+    QCOMPARE(preferredCombo->currentText(), QStringLiteral("Automatic"));
+    // The per-protocol matrix and Set All buttons are gone.
+    QVERIFY(dialog.findChild<QComboBox*>(QStringLiteral("coreTypeCombo_1")) == nullptr);
+    QVERIFY(dialog.findChild<QPushButton*>(
+        QStringLiteral("coreSetAllButton_%1").arg(static_cast<int>(CoreType::SingBox))) == nullptr);
+}
 
-    dialog.setExistingCoreTypes({CoreType::Xray});
-    QCOMPARE(vmessCombo->currentText(), QStringLiteral("sing-box"));
 
-    dialog.setExistingCoreTypes({CoreType::Xray, CoreType::SingBox});
-    QCOMPARE(vmessCombo->currentText(), QStringLiteral("sing-box"));
+void SettingsDialogTests::preferredCoreShowsUnifiedCoreForEquivalentMatrix()
+{
+    // A matrix that already equals "Xray everywhere it can run, default
+    // elsewhere" reads back as the Xray choice. Build it through the
+    // dialog itself: pick Xray, save, reopen.
+    SettingsDialog dialog;
+    dialog.setConfig(Config());
+    auto* preferredCombo = dialog.findChild<QComboBox*>(
+        QStringLiteral("settingsPreferredCoreCombo"));
+    QVERIFY(preferredCombo != nullptr);
+    preferredCombo->setCurrentText(QStringLiteral("Xray"));
+    const Config unified = dialog.config();
 
+    SettingsDialog reopened;
+    reopened.setConfig(unified);
+    auto* reopenedCombo = reopened.findChild<QComboBox*>(
+        QStringLiteral("settingsPreferredCoreCombo"));
+    QVERIFY(reopenedCombo != nullptr);
+    QCOMPARE(reopenedCombo->currentText(), QStringLiteral("Xray"));
+    // Untouched on reopen: the matrix round-trips byte-for-byte.
+    QVERIFY(reopened.config().policy().coreTypeItems == unified.policy().coreTypeItems);
+}
+
+
+void SettingsDialogTests::preferredCoreMixedMatrixShowsAutomaticAndSurvivesSave()
+{
     Config config;
     config.policy().coreTypeItems = {
-        CoreTypeItem{static_cast<int>(ConfigType::VMess), static_cast<int>(CoreType::Xray)}
-    };
+        CoreTypeItem{static_cast<int>(ConfigType::VMess), static_cast<int>(CoreType::Xray)},
+        CoreTypeItem{static_cast<int>(ConfigType::VLESS), static_cast<int>(CoreType::Mihomo)},
+        CoreTypeItem{static_cast<int>(ConfigType::Trojan), static_cast<int>(CoreType::SingBox)}};
+
+    SettingsDialog dialog;
     dialog.setConfig(config);
-    QCOMPARE(vmessCombo->currentText(), QStringLiteral("Xray"));
+    auto* preferredCombo = dialog.findChild<QComboBox*>(
+        QStringLiteral("settingsPreferredCoreCombo"));
+    QVERIFY(preferredCombo != nullptr);
+    QCOMPARE(preferredCombo->currentText(), QStringLiteral("Automatic"));
+
+    // Saving without touching the dropdown must not rewrite the matrix.
+    const Config updated = dialog.config();
+    QVERIFY(updated.policy().coreTypeItems == config.policy().coreTypeItems);
+}
+
+void SettingsDialogTests::preferredCoreChangeWritesUnifiedMatrix()
+{
+    Config config;
+    config.policy().coreTypeItems = {
+        CoreTypeItem{static_cast<int>(ConfigType::VMess), static_cast<int>(CoreType::Xray)}};
+
+    SettingsDialog dialog;
+    dialog.setConfig(config);
+    auto* preferredCombo = dialog.findChild<QComboBox*>(
+        QStringLiteral("settingsPreferredCoreCombo"));
+    QVERIFY(preferredCombo != nullptr);
+    preferredCombo->setCurrentText(QStringLiteral("Mihomo"));
+
+    const Config updated = dialog.config();
+    const auto coreFor = [&updated](ConfigType configType) {
+        for (const CoreTypeItem& item : updated.policy().coreTypeItems) {
+            if (item.configType == static_cast<int>(configType)) {
+                return item.coreType;
+            }
+        }
+        return -1;
+    };
+    QCOMPARE(coreFor(ConfigType::VMess), static_cast<int>(CoreType::Mihomo));
+    QCOMPARE(coreFor(ConfigType::VLESS), static_cast<int>(CoreType::Mihomo));
+    // AnyTLS is sing-box only: it keeps its default instead of Mihomo.
+    QCOMPARE(coreFor(ConfigType::AnyTLS), static_cast<int>(CoreType::SingBox));
+}
+
+void SettingsDialogTests::settingsDialogOpenAndOkIsNoOpForLegacyConfig()
+{
+    // Hard compatibility gate: a legacy config full of non-default values
+    // (mixed core matrix, every DNS/TUN/General long-tail field) must come
+    // back from the dialog field-for-field identical, and the dialog must
+    // not report unsaved changes.
+    Config config;
+    config.localPort = 0; // sentinel: built-in default
+    config.allowLanConnection = true;
+    config.sniffingEnabled = true;
+    config.routeOnly = true;
+    config.skipOutboundCheck = true;
+    config.mux4SboxProtocol = QStringLiteral("yamux");
+    config.ui().showMainOnStartup = false;
+    config.ui().autoRunEnabled = true;
+    config.ui().languageCode = QStringLiteral("zh_CN");
+    config.ui().themeName = QStringLiteral("Dark");
+    config.ui().terminalProxyEnabled = true;
+    config.ui().showRealtimeTraffic = false;
+    config.ui().logToFileEnabled = false;
+    config.ui().autoBackupConfig = false;
+    config.ui().autoBackupCount = 3;
+    config.defaults().speedPingTestUrl = QStringLiteral("https://example.com/generate_204");
+    config.dns().enableFragment = true;
+    config.dns().enableCacheFile4Sbox = false;
+    config.dns().defaultFingerprint = QStringLiteral("firefox");
+    config.dns().defaultUserAgent = QStringLiteral("edge");
+    config.dns().directDns = QStringLiteral("https://dns.example/dns-query");
+    config.dns().remoteDns = QStringLiteral("tls://9.9.9.9");
+    config.dns().bootstrapDns = QStringLiteral("1.1.1.1");
+    config.dns().proxyServerDns = QStringLiteral("https://node-dns.example/dns-query");
+    config.dns().fakeIp = true;
+    config.dns().globalFakeIp = true;
+    config.dns().serveStale = true;
+    config.dns().parallelQuery = true;
+    config.dns().directExpectedIps = QStringLiteral("geoip:private");
+    config.dns().useSystemHosts = true;
+    config.dns().addCommonHosts = false;
+    config.dns().blockBindingQuery = false;
+    config.dns().domainStrategyForFreedom = QStringLiteral("UseIPv6");
+    config.dns().domainStrategyForProxy = QStringLiteral("UseIPv4");
+    config.dns().dnsHosts = QStringLiteral("example.com 1.2.3.4");
+    config.dns().defaultAllowInsecure = true;
+    config.tun().tunModeItem.enableTun = true;
+    config.tun().tunModeItem.autoRoute = false;
+    config.tun().tunModeItem.strictRoute = false;
+    config.tun().tunModeItem.stack = QStringLiteral("gvisor");
+    config.tun().tunModeItem.mtu = 1400;
+    config.tun().tunModeItem.enableIPv6Address = true;
+    config.tun().tunModeItem.icmpRouting = QStringLiteral("drop");
+    config.tun().tunModeItem.udpRouting = QStringLiteral("direct");
+    config.tun().tunModeItem.enableLegacyProtect = true;
+    config.tun().tunModeItem.routeExcludeAddress = {
+        QStringLiteral("192.168.0.0/16"), QStringLiteral("10.0.0.0/8")};
+    config.policy().coreTypeItems = {
+        CoreTypeItem{static_cast<int>(ConfigType::VMess), static_cast<int>(CoreType::Xray)},
+        CoreTypeItem{static_cast<int>(ConfigType::VLESS), static_cast<int>(CoreType::Mihomo)}};
+
+    SettingsDialog dialog;
+    dialog.setConfig(config);
+    QCOMPARE(dialog.windowTitle(), QStringLiteral("Settings"));
+
+    const Config updated = dialog.config();
+    QCOMPARE(updated.localPort, config.localPort);
+    QCOMPARE(updated.allowLanConnection, config.allowLanConnection);
+    QCOMPARE(updated.sniffingEnabled, config.sniffingEnabled);
+    QCOMPARE(updated.routeOnly, config.routeOnly);
+    QCOMPARE(updated.skipOutboundCheck, config.skipOutboundCheck);
+    QCOMPARE(updated.mux4SboxProtocol, config.mux4SboxProtocol);
+    QCOMPARE(updated.ui().showMainOnStartup, config.ui().showMainOnStartup);
+    QCOMPARE(updated.ui().autoRunEnabled, config.ui().autoRunEnabled);
+    QCOMPARE(updated.ui().languageCode, config.ui().languageCode);
+    QCOMPARE(updated.ui().themeName, config.ui().themeName);
+    QCOMPARE(updated.ui().terminalProxyEnabled, config.ui().terminalProxyEnabled);
+    QCOMPARE(updated.ui().showRealtimeTraffic, config.ui().showRealtimeTraffic);
+    QCOMPARE(updated.ui().logToFileEnabled, config.ui().logToFileEnabled);
+    QCOMPARE(updated.ui().autoBackupConfig, config.ui().autoBackupConfig);
+    QCOMPARE(updated.ui().autoBackupCount, config.ui().autoBackupCount);
+    QCOMPARE(updated.defaults().speedPingTestUrl, config.defaults().speedPingTestUrl);
+    QCOMPARE(updated.dns().enableFragment, config.dns().enableFragment);
+    QCOMPARE(updated.dns().enableCacheFile4Sbox, config.dns().enableCacheFile4Sbox);
+    QCOMPARE(updated.dns().defaultFingerprint, config.dns().defaultFingerprint);
+    QCOMPARE(updated.dns().defaultUserAgent, config.dns().defaultUserAgent);
+    QCOMPARE(updated.dns().directDns, config.dns().directDns);
+    QCOMPARE(updated.dns().remoteDns, config.dns().remoteDns);
+    QCOMPARE(updated.dns().bootstrapDns, config.dns().bootstrapDns);
+    QCOMPARE(updated.dns().proxyServerDns, config.dns().proxyServerDns);
+    QCOMPARE(updated.dns().fakeIp, config.dns().fakeIp);
+    QCOMPARE(updated.dns().globalFakeIp, config.dns().globalFakeIp);
+    QCOMPARE(updated.dns().serveStale, config.dns().serveStale);
+    QCOMPARE(updated.dns().parallelQuery, config.dns().parallelQuery);
+    QCOMPARE(updated.dns().directExpectedIps, config.dns().directExpectedIps);
+    QCOMPARE(updated.dns().useSystemHosts, config.dns().useSystemHosts);
+    QCOMPARE(updated.dns().addCommonHosts, config.dns().addCommonHosts);
+    QCOMPARE(updated.dns().blockBindingQuery, config.dns().blockBindingQuery);
+    QCOMPARE(updated.dns().domainStrategyForFreedom, config.dns().domainStrategyForFreedom);
+    QCOMPARE(updated.dns().domainStrategyForProxy, config.dns().domainStrategyForProxy);
+    QCOMPARE(updated.dns().dnsHosts, config.dns().dnsHosts);
+    QCOMPARE(updated.dns().defaultAllowInsecure, config.dns().defaultAllowInsecure);
+    QCOMPARE(updated.tun().tunModeItem.enableTun, config.tun().tunModeItem.enableTun);
+    QCOMPARE(updated.tun().tunModeItem.autoRoute, config.tun().tunModeItem.autoRoute);
+    QCOMPARE(updated.tun().tunModeItem.strictRoute, config.tun().tunModeItem.strictRoute);
+    QCOMPARE(updated.tun().tunModeItem.stack, config.tun().tunModeItem.stack);
+    QCOMPARE(updated.tun().tunModeItem.mtu, config.tun().tunModeItem.mtu);
+    QCOMPARE(updated.tun().tunModeItem.enableIPv6Address, config.tun().tunModeItem.enableIPv6Address);
+    QCOMPARE(updated.tun().tunModeItem.icmpRouting, config.tun().tunModeItem.icmpRouting);
+    QCOMPARE(updated.tun().tunModeItem.udpRouting, config.tun().tunModeItem.udpRouting);
+    QCOMPARE(updated.tun().tunModeItem.enableLegacyProtect, config.tun().tunModeItem.enableLegacyProtect);
+    QCOMPARE(updated.tun().tunModeItem.routeExcludeAddress, config.tun().tunModeItem.routeExcludeAddress);
+    QVERIFY(updated.policy().coreTypeItems == config.policy().coreTypeItems);
+
+    // Changing one main-area field leaves every stored long-tail value alone.
+    auto* localPortSpin = dialog.findChild<QSpinBox*>(
+        QStringLiteral("settingsLocalPortSpin"));
+    QVERIFY(localPortSpin != nullptr);
+    localPortSpin->setValue(10809);
+    const Config edited = dialog.config();
+    QCOMPARE(edited.localPort, 10809);
+    QCOMPARE(edited.dns().proxyServerDns, config.dns().proxyServerDns);
+    QCOMPARE(edited.dns().domainStrategyForProxy, config.dns().domainStrategyForProxy);
+    QCOMPARE(edited.tun().tunModeItem.stack, config.tun().tunModeItem.stack);
+    QCOMPARE(edited.tun().tunModeItem.routeExcludeAddress,
+        config.tun().tunModeItem.routeExcludeAddress);
+    QVERIFY(edited.policy().coreTypeItems == config.policy().coreTypeItems);
 }
 
 void SettingsDialogTests::corePageUsesPlainContentWithoutGroupBoxes()
@@ -894,8 +1041,9 @@ void SettingsDialogTests::corePageUsesPlainContentWithoutGroupBoxes()
     SettingsDialog dialog;
     dialog.setConfig(Config());
 
-    auto* vmessCombo = dialog.findChild<QComboBox*>(QStringLiteral("coreTypeCombo_1"));
-    QVERIFY(vmessCombo != nullptr);
+    auto* preferredCombo = dialog.findChild<QComboBox*>(
+        QStringLiteral("settingsPreferredCoreCombo"));
+    QVERIFY(preferredCombo != nullptr);
 
     const QList<QGroupBox*> groups = dialog.findChildren<QGroupBox*>();
     for (QGroupBox* group : groups) {
@@ -904,52 +1052,55 @@ void SettingsDialogTests::corePageUsesPlainContentWithoutGroupBoxes()
     }
 }
 
-void SettingsDialogTests::corePageShowsProtocolAndCoreSectionTitles()
+
+void SettingsDialogTests::corePageShowsPreferredCoreAndDownloadTabs()
 {
     SettingsDialog dialog;
     dialog.setConfig(Config());
 
-    auto* protocolTitle = dialog.findChild<QLabel*>(QStringLiteral("coreProtocolSectionTitle"));
-    auto* coreTitle = dialog.findChild<QLabel*>(QStringLiteral("coreStatusSectionTitle"));
-    QVERIFY(protocolTitle != nullptr);
-    QVERIFY(coreTitle != nullptr);
-    QCOMPARE(protocolTitle->text(), QStringLiteral("By Protocol"));
-    QCOMPARE(coreTitle->text(), QStringLiteral("By Core"));
-    QVERIFY(protocolTitle->font().bold());
-    QVERIFY(coreTitle->font().bold());
+    auto* preferredCombo = dialog.findChild<QComboBox*>(
+        QStringLiteral("settingsPreferredCoreCombo"));
+    auto* coreTabs = dialog.findChild<QTabWidget*>(QStringLiteral("coreDetailTabs"));
+    QVERIFY(preferredCombo != nullptr);
+    QVERIFY(coreTabs != nullptr);
+    QCOMPARE(preferredCombo->count(), 4);
+    QCOMPARE(preferredCombo->itemText(0), QStringLiteral("Automatic"));
+    QVERIFY(coreTabs->count() >= 3);
+    // Long-tail core options start collapsed.
+    auto* advancedToggle = dialog.findChild<QToolButton*>(
+        QStringLiteral("settingsCoreAdvancedSectionToggle"));
+    QVERIFY(advancedToggle != nullptr);
+    QVERIFY(!advancedToggle->isChecked());
 }
 
 void SettingsDialogTests::routingRuleNetworkAndProcessRoundTripConfig()
 {
+    // A rule carrying network+process cannot be expressed in the lists; it
+    // is preserved verbatim through the dialog.
     Config config;
     RoutingRule rule;
     rule.type = QStringLiteral("field");
+    rule.enabled = true;
     rule.outboundTag = QStringLiteral("proxy");
     rule.network = QStringLiteral("tcp,udp");
     rule.process = QStringList{
         QStringLiteral("self/"),
         QStringLiteral("C:/Program Files/Test/test.exe")};
-
-    RoutingItem routing;
-    routing.remarks = QStringLiteral("route");
-    routing.locked = true;
-    routing.rules = {rule};
-    config.collection().customRoutingItems = {routing};
+    config.collection().routingCustomRules = {rule};
 
     SettingsDialog dialog;
     dialog.setConfig(config);
 
     const Config updated = dialog.config();
-    QCOMPARE(updated.collection().customRoutingItems.size(), 1);
-    QCOMPARE(updated.collection().customRoutingItems.constFirst().rules.size(), 1);
-    const RoutingRule updatedRule = updated.collection().customRoutingItems.constFirst().rules.constFirst();
+    QCOMPARE(updated.collection().routingCustomRules.size(), 1);
+    const RoutingRule updatedRule = updated.collection().routingCustomRules.constFirst();
     QCOMPARE(updatedRule.network, QStringLiteral("tcp,udp"));
     QCOMPARE(
         updatedRule.process,
         QStringList({QStringLiteral("self/"), QStringLiteral("C:/Program Files/Test/test.exe")}));
 }
 
-void SettingsDialogTests::routingCustomRuleProcessRoundTripsThroughProcessEditor()
+void SettingsDialogTests::routingCustomRuleProcessRoundTripsThroughListEditor()
 {
     Config config;
     RoutingRule proxyProcessRule;
@@ -964,17 +1115,17 @@ void SettingsDialogTests::routingCustomRuleProcessRoundTripsThroughProcessEditor
     SettingsDialog dialog;
     dialog.setConfig(config);
 
-    auto* processEdit = dialog.findChild<QTextEdit*>(QStringLiteral("routingCustomproxyProcessEdit"));
-    QVERIFY(processEdit != nullptr);
+    auto* proxyEdit = dialog.findChild<QPlainTextEdit*>(QStringLiteral("routingCustomproxyEdit"));
+    QVERIFY(proxyEdit != nullptr);
     QCOMPARE(
-        processEdit->toPlainText().trimmed(),
-        QStringLiteral("chrome.exe\nC:/Program Files/Test/test.exe"));
+        proxyEdit->toPlainText().trimmed(),
+        QStringLiteral("process:chrome.exe\nprocess:C:/Program Files/Test/test.exe"));
 
-    // The process column exists on every action tab, not just PROXY.
-    QVERIFY(dialog.findChild<QTextEdit*>(QStringLiteral("routingCustomblockProcessEdit")) != nullptr);
-    QVERIFY(dialog.findChild<QTextEdit*>(QStringLiteral("routingCustomdirectProcessEdit")) != nullptr);
+    // All three lists exist side by side.
+    QVERIFY(dialog.findChild<QPlainTextEdit*>(QStringLiteral("routingCustomdirectEdit")) != nullptr);
+    QVERIFY(dialog.findChild<QPlainTextEdit*>(QStringLiteral("routingCustomblockEdit")) != nullptr);
 
-    processEdit->setPlainText(QStringLiteral("firefox.exe"));
+    proxyEdit->setPlainText(QStringLiteral("process:firefox.exe"));
 
     const Config updated = dialog.config();
     QCOMPARE(updated.collection().routingCustomRules.size(), 1);
@@ -986,13 +1137,10 @@ void SettingsDialogTests::routingCustomRuleProcessRoundTripsThroughProcessEditor
 
 void SettingsDialogTests::routingCustomRuleWithMultipleFieldKindsIsPreservedVerbatim()
 {
-    // The custom-rule editor is a flat grid: one list per (action, field kind). A rule that
+    // The custom-rule editor is three plain lists. A rule that
     // combines kinds cannot be expressed there, and flattening it would turn its AND into an
     // OR -- `{domain: X, process: Y}` would come back as two rules, widening what is routed.
     // Such a rule must therefore survive the partition/collect round trip untouched.
-    const QStringList supportedActions{
-        QStringLiteral("block"), QStringLiteral("direct"), QStringLiteral("proxy")};
-
     RoutingRule combined;
     combined.type = QStringLiteral("field");
     combined.enabled = true;
@@ -1001,12 +1149,12 @@ void SettingsDialogTests::routingCustomRuleWithMultipleFieldKindsIsPreservedVerb
     combined.process = QStringList{QStringLiteral("chrome.exe")};
 
     const RoutingCustomRuleSupport::PartitionedRules partitioned =
-        RoutingCustomRuleSupport::partitionEditableRules({combined}, supportedActions);
-    QVERIFY(partitioned.valuesByAction.isEmpty());
+        RoutingCustomRuleSupport::partitionEditableRules({combined});
+    QVERIFY(partitioned.linesByAction.isEmpty());
     QCOMPARE(partitioned.preservedRules.size(), 1);
 
     const QList<RoutingRule> collected =
-        RoutingCustomRuleSupport::collectRules(partitioned.preservedRules, partitioned.valuesByAction);
+        RoutingCustomRuleSupport::collectRules(partitioned.preservedRules, partitioned.linesByAction);
     QCOMPARE(collected.size(), 1);
     QCOMPARE(collected.constFirst().domain, combined.domain);
     QCOMPARE(collected.constFirst().process, combined.process);
@@ -1016,14 +1164,14 @@ void SettingsDialogTests::routingCustomRuleWithMultipleFieldKindsIsPreservedVerb
     RoutingRule processOnly = combined;
     processOnly.domain.clear();
     const RoutingCustomRuleSupport::PartitionedRules single =
-        RoutingCustomRuleSupport::partitionEditableRules({processOnly}, supportedActions);
+        RoutingCustomRuleSupport::partitionEditableRules({processOnly});
     QCOMPARE(single.preservedRules.size(), 0);
     QCOMPARE(
-        single.valuesByAction.value(QStringLiteral("proxy")).processes,
-        QStringList{QStringLiteral("chrome.exe")});
+        single.linesByAction.value(QStringLiteral("proxy")),
+        QStringList{QStringLiteral("process:chrome.exe")});
 
     const QList<RoutingRule> singleCollected =
-        RoutingCustomRuleSupport::collectRules(single.preservedRules, single.valuesByAction);
+        RoutingCustomRuleSupport::collectRules(single.preservedRules, single.linesByAction);
     QCOMPARE(singleCollected.size(), 1);
     QCOMPARE(singleCollected.constFirst().process, QStringList{QStringLiteral("chrome.exe")});
 }
@@ -1073,7 +1221,7 @@ QStringList ruleSignatures(const QList<RoutingRule>& rules)
     return signatures;
 }
 
-// One editable domain rule, one rule that combines two field kinds (so the grid cannot express it
+// One editable domain rule, one rule that combines two field kinds (so the lists cannot express it
 // and has to preserve it), and one editable process rule -- all on the same action, so the only
 // thing that can move is the preserved one.
 QList<RoutingRule> mixedEditableAndPreservedRules()
@@ -1104,24 +1252,22 @@ QList<RoutingRule> mixedEditableAndPreservedRules()
 
 void SettingsDialogTests::routingCustomRuleOrderSurvivesPartitionAndCollect()
 {
-    // The grid cannot express a rule that combines field kinds, so those are preserved verbatim
+    // The lists cannot express a rule that combines field kinds, so those are preserved verbatim
     // -- but they used to be re-emitted ahead of every editable rule. Route rules are matched in
     // order, so a preserved rule that sat between two editable ones started being evaluated
     // before the rule it used to follow.
-    const QStringList supportedActions{
-        QStringLiteral("block"), QStringLiteral("direct"), QStringLiteral("proxy")};
-
     const QList<RoutingRule> input = mixedEditableAndPreservedRules();
     const RoutingCustomRuleSupport::PartitionedRules partitioned =
-        RoutingCustomRuleSupport::partitionEditableRules(input, supportedActions);
+        RoutingCustomRuleSupport::partitionEditableRules(input);
 
     QCOMPARE(partitioned.preservedRules.size(), 1);
     QCOMPARE(partitioned.preservedRules.constFirst().originalIndex, 1);
-    QCOMPARE(partitioned.valuesByAction.value(QStringLiteral("direct")).domains,
-             QStringList{QStringLiteral("domain:first.example.com")});
+    QCOMPARE(partitioned.linesByAction.value(QStringLiteral("direct")),
+             QStringList({QStringLiteral("domain:first.example.com"),
+                 QStringLiteral("process:last.exe")}));
 
     const QList<RoutingRule> collected =
-        RoutingCustomRuleSupport::collectRules(partitioned.preservedRules, partitioned.valuesByAction);
+        RoutingCustomRuleSupport::collectRules(partitioned.preservedRules, partitioned.linesByAction);
     QCOMPARE(ruleSignatures(collected), ruleSignatures(input));
 }
 
@@ -1140,311 +1286,86 @@ void SettingsDialogTests::routingCustomRuleOrderSurvivesTheDialog()
     QCOMPARE(ruleSignatures(updated.collection().routingCustomRules), ruleSignatures(input));
 }
 
-void SettingsDialogTests::routingCustomRuleTabsRoundTripConfig()
-{
-    Config config;
-    RoutingRule blockRule;
-    blockRule.type = QStringLiteral("field");
-    blockRule.outboundTag = QStringLiteral("block");
-    blockRule.domain = QStringList{QStringLiteral("geosite:category-ads-all")};
-    RoutingRule blockDomainRule;
-    blockDomainRule.type = QStringLiteral("field");
-    blockDomainRule.outboundTag = QStringLiteral("block");
-    blockDomainRule.domain = QStringList{QStringLiteral("domain:tracking.example.com")};
-    RoutingRule directRule;
-    directRule.type = QStringLiteral("field");
-    directRule.outboundTag = QStringLiteral("direct");
-    directRule.ip = QStringList{QStringLiteral("geoip:private")};
-    RoutingRule directIpRule;
-    directIpRule.type = QStringLiteral("field");
-    directIpRule.outboundTag = QStringLiteral("direct");
-    directIpRule.ip = QStringList{QStringLiteral("10.0.0.0/8")};
-    RoutingRule proxyRule;
-    proxyRule.type = QStringLiteral("field");
-    proxyRule.outboundTag = QStringLiteral("proxy");
-    proxyRule.port = QStringLiteral("443");
-    proxyRule.protocol = QStringList{QStringLiteral("tls")};
-    config.collection().routingCustomRules = {blockRule, blockDomainRule, directRule, directIpRule, proxyRule};
-
-    SettingsDialog dialog;
-    dialog.setConfig(config);
-
-    auto* tabs = dialog.findChild<QTabWidget*>(QStringLiteral("routingCustomRuleTabs"));
-    QVERIFY(tabs != nullptr);
-    QCOMPARE(tabs->count(), 3);
-    QCOMPARE(tabs->tabText(0), QStringLiteral("BLOCK"));
-    QCOMPARE(tabs->tabText(1), QStringLiteral("DIRECT"));
-    QCOMPARE(tabs->tabText(2), QStringLiteral("PROXY"));
-
-    auto* blockDomainEdit = dialog.findChild<QTextEdit*>(QStringLiteral("routingCustomblockDomainEdit"));
-    auto* directIpEdit = dialog.findChild<QTextEdit*>(QStringLiteral("routingCustomdirectIpEdit"));
-    auto* proxyProtocolEdit = dialog.findChild<QTextEdit*>(QStringLiteral("routingCustomproxyProtocolEdit"));
-    auto* proxyPortEdit = dialog.findChild<QLineEdit*>(QStringLiteral("routingCustomproxyPortEdit"));
-    QVERIFY(blockDomainEdit != nullptr);
-    QVERIFY(directIpEdit != nullptr);
-    QVERIFY(proxyProtocolEdit != nullptr);
-    QVERIFY(proxyPortEdit != nullptr);
-
-    QCOMPARE(
-        blockDomainEdit->toPlainText().trimmed(),
-        QStringLiteral("geosite:category-ads-all\ndomain:tracking.example.com"));
-    QCOMPARE(directIpEdit->toPlainText().trimmed(), QStringLiteral("geoip:private\n10.0.0.0/8"));
-    QCOMPARE(proxyProtocolEdit->toPlainText().trimmed(), QStringLiteral("tls"));
-    QCOMPARE(proxyPortEdit->text(), QStringLiteral("443"));
-
-    blockDomainEdit->setPlainText(QStringLiteral("domain:ads.example.com"));
-    directIpEdit->setPlainText(QStringLiteral("192.168.0.0/16"));
-    proxyProtocolEdit->setPlainText(QStringLiteral("bittorrent"));
-    proxyPortEdit->setText(QStringLiteral("6881-6999"));
-
-    const Config updated = dialog.config();
-    QCOMPARE(updated.collection().routingCustomRules.size(), 3);
-    QCOMPARE(updated.collection().routingCustomRules.at(0).outboundTag, QStringLiteral("block"));
-    QCOMPARE(updated.collection().routingCustomRules.at(0).domain, QStringList{QStringLiteral("domain:ads.example.com")});
-    QCOMPARE(updated.collection().routingCustomRules.at(1).outboundTag, QStringLiteral("direct"));
-    QCOMPARE(updated.collection().routingCustomRules.at(1).ip, QStringList{QStringLiteral("192.168.0.0/16")});
-    QCOMPARE(updated.collection().routingCustomRules.at(2).outboundTag, QStringLiteral("proxy"));
-    QCOMPARE(updated.collection().routingCustomRules.at(2).protocol, QStringList{QStringLiteral("bittorrent")});
-    QCOMPARE(updated.collection().routingCustomRules.at(2).port, QStringLiteral("6881-6999"));
-}
-
-void SettingsDialogTests::routingPageReportsValuesNoCoreCanHonour()
-{
-    Config config;
-    RoutingRule directRule;
-    directRule.type = QStringLiteral("field");
-    directRule.enabled = true;
-    directRule.outboundTag = QStringLiteral("direct");
-    directRule.domain = QStringList{QStringLiteral("domain:example.com")};
-    config.collection().routingCustomRules = {directRule};
-
-    SettingsDialog dialog;
-    dialog.setConfig(config);
-
-    auto* warnings = dialog.findChild<QLabel*>(QStringLiteral("routingCustomRuleWarnings"));
-    auto* directDomainEdit = dialog.findChild<QTextEdit*>(QStringLiteral("routingCustomdirectDomainEdit"));
-    auto* directIpEdit = dialog.findChild<QTextEdit*>(QStringLiteral("routingCustomdirectIpEdit"));
-    QVERIFY(warnings != nullptr);
-    QVERIFY(directDomainEdit != nullptr);
-    QVERIFY(directIpEdit != nullptr);
-
-    // Every value here is honoured by every core, so nothing is reported. Asserted with
-    // isHidden() rather than !isVisible(): the dialog is never shown, so a visible widget would
-    // still report isVisible() == false.
-    QVERIFY(warnings->isHidden());
-    QVERIFY(warnings->text().isEmpty());
-
-    // A "word:" prefix no core defines is reported rather than reaching the generated config as
-    // a keyword rule matching its own prefix text, which could never match a host.
-    directDomainEdit->setPlainText(QStringLiteral("nosuchprefix:example.com"));
-    QVERIFY(!warnings->isHidden());
-    QVERIFY(warnings->text().contains(QStringLiteral("nosuchprefix:")));
-
-    // So is a prefix the ip field does not accept.
-    directDomainEdit->setPlainText(QStringLiteral("domain:example.com"));
-    directIpEdit->setPlainText(QStringLiteral("keyword:1.2.3.4"));
-    QVERIFY(!warnings->isHidden());
-    QVERIFY(warnings->text().contains(QStringLiteral("keyword:1.2.3.4")));
-
-    // Clearing the offending value clears the warning again.
-    directIpEdit->setPlainText(QStringLiteral("geoip:cn"));
-    QVERIFY(warnings->isHidden());
-    QVERIFY(warnings->text().isEmpty());
-}
-
-void SettingsDialogTests::routingCustomRuleTabsDefaultToDirectAndPersistSelection()
-{
-    SettingsDialog dialog;
-    dialog.setConfig(Config());
-
-    auto* tabs = dialog.findChild<QTabWidget*>(QStringLiteral("routingCustomRuleTabs"));
-    QVERIFY(tabs != nullptr);
-    QCOMPARE(tabs->tabText(tabs->currentIndex()), QStringLiteral("DIRECT"));
-    QCOMPARE(dialog.config().ui().settingsRoutingRuleTabKey, QStringLiteral("direct"));
-
-    Config config;
-    config.ui().settingsRoutingRuleTabKey = QStringLiteral("proxy");
-    dialog.setConfig(config);
-    QCOMPARE(tabs->tabText(tabs->currentIndex()), QStringLiteral("PROXY"));
-
-    int blockIndex = -1;
-    for (int index = 0; index < tabs->count(); ++index) {
-        if (tabs->tabText(index) == QStringLiteral("BLOCK")) {
-            blockIndex = index;
-            break;
-        }
-    }
-    QVERIFY(blockIndex >= 0);
-    tabs->setCurrentIndex(blockIndex);
-    QCOMPARE(dialog.config().ui().settingsRoutingRuleTabKey, QStringLiteral("block"));
-}
-
-void SettingsDialogTests::routingPageUsesCompactCardsAndPlainCustomRuleForms()
+void SettingsDialogTests::routingCustomRuleListsRoundTripConfig()
 {
     Config config;
     RoutingRule blockRule;
     blockRule.type = QStringLiteral("field");
     blockRule.enabled = true;
     blockRule.outboundTag = QStringLiteral("block");
-    blockRule.domain = QStringList{
-        QStringLiteral("geosite:category-ads-all"),
-        QStringLiteral("domain:very-long-domain-name-that-should-not-expand-the-card-width.example.com")};
+    blockRule.domain = QStringList{QStringLiteral("geosite:category-ads-all")};
     RoutingRule directRule;
     directRule.type = QStringLiteral("field");
     directRule.enabled = true;
     directRule.outboundTag = QStringLiteral("direct");
-    directRule.ip = QStringList{QStringLiteral("geoip:private")};
+    directRule.ip = QStringList{QStringLiteral("geoip:private"), QStringLiteral("10.0.0.0/8")};
+    // Port/protocol rules have no list syntax: preserved, not edited.
     RoutingRule proxyRule;
     proxyRule.type = QStringLiteral("field");
     proxyRule.enabled = true;
     proxyRule.outboundTag = QStringLiteral("proxy");
-    proxyRule.protocol = QStringList{QStringLiteral("tls")};
     proxyRule.port = QStringLiteral("443");
-    RoutingItem routing;
-    routing.remarks = QStringLiteral("Builtin");
-    routing.rules = {blockRule, directRule, proxyRule};
-    config.collection().customRoutingItems = {routing};
-    config.collection().routingModeId = QStringLiteral("custom:1");
+    proxyRule.protocol = QStringList{QStringLiteral("tls")};
+    config.collection().routingCustomRules = {blockRule, directRule, proxyRule};
 
     SettingsDialog dialog;
     dialog.setConfig(config);
 
-    const QList<QLabel*> labels = dialog.findChildren<QLabel*>();
-    for (QLabel* label : labels) {
-        QVERIFY(label->text() != QStringLiteral("Custom rules are applied first in this order: block, direct, proxy, then the selected base route."));
-    }
+    auto* blockEdit = dialog.findChild<QPlainTextEdit*>(QStringLiteral("routingCustomblockEdit"));
+    auto* directEdit = dialog.findChild<QPlainTextEdit*>(QStringLiteral("routingCustomdirectEdit"));
+    auto* proxyEdit = dialog.findChild<QPlainTextEdit*>(QStringLiteral("routingCustomproxyEdit"));
+    QVERIFY(blockEdit != nullptr);
+    QVERIFY(directEdit != nullptr);
+    QVERIFY(proxyEdit != nullptr);
+    QCOMPARE(blockEdit->toPlainText().trimmed(), QStringLiteral("geosite:category-ads-all"));
+    QCOMPARE(directEdit->toPlainText().trimmed(), QStringLiteral("geoip:private\n10.0.0.0/8"));
+    QVERIFY(proxyEdit->toPlainText().trimmed().isEmpty());
 
-    auto* card = dialog.findChild<QPushButton*>(QStringLiteral("routingBaseRouteCard_3"));
-    QVERIFY(card != nullptr);
-    QVERIFY(card->styleSheet().isEmpty());
-    QVERIFY(card->text().contains(QStringLiteral("BLOCK: geosite:category-ads-all")));
-    QVERIFY(card->text().contains(QStringLiteral("DIRECT: geoip:private")));
-    QVERIFY(card->text().contains(QStringLiteral("PROXY: Port: 443, Protocol: tls")));
-    QVERIFY(card->toolTip().contains(QStringLiteral("BLOCK: geosite:category-ads-all, domain:very-long-domain-name-that-should-not-expand-the-card-width.example.com")));
-    QVERIFY(card->toolTip().contains(QStringLiteral("DIRECT: geoip:private")));
-    QVERIFY(card->toolTip().contains(QStringLiteral("PROXY: Port: 443, Protocol: tls")));
-    QVERIFY(card->toolTip().indexOf(QStringLiteral("BLOCK:")) < card->toolTip().indexOf(QStringLiteral("DIRECT:")));
-    QVERIFY(card->toolTip().indexOf(QStringLiteral("DIRECT:")) < card->toolTip().indexOf(QStringLiteral("PROXY:")));
-    QVERIFY(card->toolTip().contains(QStringLiteral("domain:very-long-domain-name-that-should-not-expand-the-card-width.example.com")));
-    QVERIFY(card->minimumHeight() == 0);
-    QVERIFY(card->maximumHeight() == QWIDGETSIZE_MAX);
+    blockEdit->setPlainText(QStringLiteral("domain:ads.example.com"));
+    directEdit->setPlainText(QStringLiteral("192.168.0.0/16\nintranet.local"));
+    proxyEdit->setPlainText(QStringLiteral("example.com\nprocess:Telegram.exe"));
 
-    auto* tabs = dialog.findChild<QTabWidget*>(QStringLiteral("routingCustomRuleTabs"));
-    QVERIFY(tabs != nullptr);
-    for (int index = 0; index < tabs->count(); ++index) {
-        QVERIFY(tabs->widget(index)->findChildren<QGroupBox*>().isEmpty());
-    }
-    QVERIFY(dialog.findChild<QTextEdit*>(QStringLiteral("routingCustomproxyProtocolEdit")) != nullptr);
+    const Config updated = dialog.config();
+    const QList<RoutingRule>& rules = updated.collection().routingCustomRules;
+    // Editable rules collect in action order; the preserved port/protocol
+    // rule keeps its original slot (index 2).
+    QCOMPARE(rules.size(), 6);
+    QCOMPARE(rules.at(0).outboundTag, QStringLiteral("proxy"));
+    QCOMPARE(rules.at(0).domain, QStringList{QStringLiteral("example.com")});
+    QCOMPARE(rules.at(1).outboundTag, QStringLiteral("proxy"));
+    QCOMPARE(rules.at(1).process, QStringList{QStringLiteral("Telegram.exe")});
+    QCOMPARE(rules.at(2).outboundTag, QStringLiteral("proxy"));
+    QCOMPARE(rules.at(2).protocol, QStringList{QStringLiteral("tls")});
+    QCOMPARE(rules.at(2).port, QStringLiteral("443"));
+    QCOMPARE(rules.at(3).outboundTag, QStringLiteral("direct"));
+    QCOMPARE(rules.at(3).domain, QStringList{QStringLiteral("intranet.local")});
+    QCOMPARE(rules.at(4).outboundTag, QStringLiteral("direct"));
+    QCOMPARE(rules.at(4).ip, QStringList{QStringLiteral("192.168.0.0/16")});
+    QCOMPARE(rules.at(5).outboundTag, QStringLiteral("block"));
+    QCOMPARE(rules.at(5).domain, QStringList{QStringLiteral("domain:ads.example.com")});
 }
 
-void SettingsDialogTests::routingBaseRouteCardsCollapseAroundSelectedCard()
-{
-    Config config;
-    for (int index = 0; index < 3; ++index) {
-        RoutingItem item;
-        item.remarks = QStringLiteral("Route %1").arg(index + 1);
-        if (index == 2) {
-            RoutingRule rule;
-            rule.type = QStringLiteral("field");
-            rule.enabled = true;
-            rule.outboundTag = QStringLiteral("block");
-            rule.domain = QStringList{
-                QStringLiteral("geosite:category-ads-all"),
-                QStringLiteral("domain:very-long-domain-name-that-should-wrap-in-expanded-card.example.com")};
-            item.rules = {rule};
-        }
-        config.collection().customRoutingItems.append(item);
-    }
-    config.collection().routingModeId = QStringLiteral("custom:1");
-
-    SettingsDialog dialog;
-    dialog.setConfig(config);
-
-    auto* first = dialog.findChild<QPushButton*>(QStringLiteral("routingBaseRouteCard_3"));
-    auto* second = dialog.findChild<QPushButton*>(QStringLiteral("routingBaseRouteCard_4"));
-    auto* third = dialog.findChild<QPushButton*>(QStringLiteral("routingBaseRouteCard_5"));
-    QVERIFY(first != nullptr);
-    QVERIFY(second != nullptr);
-    QVERIFY(third != nullptr);
-
-    auto* routeLayout = dialog.findChild<QHBoxLayout*>(QStringLiteral("routingBaseRouteLayout"));
-    QVERIFY(routeLayout != nullptr);
-    QCOMPARE(routeLayout->count(), 6);
-    QCOMPARE(routeLayout->stretch(3), 1);
-    QCOMPARE(routeLayout->stretch(4), 0);
-    QCOMPARE(routeLayout->stretch(5), 0);
-
-    QCOMPARE(first->maximumWidth(), QWIDGETSIZE_MAX);
-    QCOMPARE(second->maximumWidth(), 100);
-    QCOMPARE(third->maximumWidth(), 100);
-    QCOMPARE(first->sizePolicy().horizontalPolicy(), QSizePolicy::Expanding);
-    QCOMPARE(second->sizePolicy().horizontalPolicy(), QSizePolicy::Fixed);
-
-    third->click();
-
-    QCOMPARE(first->maximumWidth(), 100);
-    QCOMPARE(second->maximumWidth(), 100);
-    QCOMPARE(third->maximumWidth(), QWIDGETSIZE_MAX);
-    QCOMPARE(routeLayout->count(), 6);
-    QCOMPARE(routeLayout->stretch(3), 0);
-    QCOMPARE(routeLayout->stretch(4), 0);
-    QCOMPARE(routeLayout->stretch(5), 1);
-    QCOMPARE(third->sizePolicy().horizontalPolicy(), QSizePolicy::Expanding);
-    QVERIFY(!third->text().contains(QStringLiteral("...")));
-    QVERIFY(third->text().contains(QStringLiteral("domain:very-long-domain-name-that-should-wrap-in-expanded-card.example.com")));
-
-    auto* tabs = dialog.findChild<QTabWidget*>(QStringLiteral("routingCustomRuleTabs"));
-    QVERIFY(tabs != nullptr);
-    auto* tabLayout = qobject_cast<QHBoxLayout*>(tabs->widget(0)->layout());
-    QVERIFY(tabLayout != nullptr);
-    QMargins margins = tabLayout->contentsMargins();
-    QCOMPARE(margins.left(), 9);
-    QCOMPARE(margins.top(), 9);
-    QCOMPARE(margins.right(), 9);
-    QCOMPARE(margins.bottom(), 9);
-    QCOMPARE(tabLayout->stretch(0), 1);
-    QCOMPARE(tabLayout->stretch(1), 1);
-    QCOMPARE(tabLayout->stretch(2), 1);
-
-    auto* protocolEdit = dialog.findChild<QTextEdit*>(QStringLiteral("routingCustomblockProtocolEdit"));
-    QVERIFY(protocolEdit != nullptr);
-    QCOMPARE(protocolEdit->maximumHeight(), QWIDGETSIZE_MAX);
-    QVERIFY(protocolEdit->styleSheet().isEmpty());
-
-    auto* baseRouteTitle = dialog.findChild<QLabel*>(QStringLiteral("routingBaseRouteTitle"));
-    auto* customRulesTitle = dialog.findChild<QLabel*>(QStringLiteral("routingCustomRulesTitle"));
-    QVERIFY(baseRouteTitle != nullptr);
-    QVERIFY(customRulesTitle != nullptr);
-    QVERIFY(baseRouteTitle->font().bold());
-    QVERIFY(customRulesTitle->font().bold());
-    QVERIFY(first->property("routeTitleBold").toBool());
-}
-
-void SettingsDialogTests::routingPageShowsExplicitEmptyStateWithoutBaseRoutes()
+void SettingsDialogTests::routingPageShowsThreeAlwaysListsAndNoBaseRoute()
 {
     SettingsDialog dialog;
     dialog.setConfig(Config());
 
-    auto* baseRouteTitle = dialog.findChild<QLabel*>(QStringLiteral("routingBaseRouteTitle"));
-    auto* customRulesTitle = dialog.findChild<QLabel*>(QStringLiteral("routingCustomRulesTitle"));
-    auto* customRuleTabs = dialog.findChild<QTabWidget*>(QStringLiteral("routingCustomRuleTabs"));
-    QVERIFY(baseRouteTitle != nullptr);
-    QVERIFY(customRulesTitle != nullptr);
-    QVERIFY(customRuleTabs != nullptr);
-
-    QCOMPARE(baseRouteTitle->text(), QStringLiteral("Base Route"));
-    QCOMPARE(customRulesTitle->text(), QStringLiteral("Custom Rules"));
-    QVERIFY(baseRouteTitle->toolTip().isEmpty());
-    QCOMPARE(customRuleTabs->toolTip(), customRulesTitle->toolTip());
-
-    Config config;
-    RoutingItem routing;
-    routing.remarks = QStringLiteral("Builtin");
-    config.collection().customRoutingItems = {routing};
-    dialog.setConfig(config);
-
-    QCOMPARE(baseRouteTitle->text(), QStringLiteral("Base Route"));
-    QCOMPARE(customRulesTitle->text(), QStringLiteral("Custom Rules"));
+    // No base-route cards and no rule tabs: the mode lives on the toolbar
+    // capsule, the page is only the three lists.
+    QVERIFY(dialog.findChild<QWidget*>(QStringLiteral("routingBaseRouteTitle")) == nullptr);
+    QVERIFY(dialog.findChild<QTabWidget*>(QStringLiteral("routingCustomRuleTabs")) == nullptr);
+    auto* proxyTitle = dialog.findChild<QLabel*>(QStringLiteral("routingCustomproxyTitle"));
+    auto* directTitle = dialog.findChild<QLabel*>(QStringLiteral("routingCustomdirectTitle"));
+    auto* blockTitle = dialog.findChild<QLabel*>(QStringLiteral("routingCustomblockTitle"));
+    QVERIFY(proxyTitle != nullptr);
+    QVERIFY(directTitle != nullptr);
+    QVERIFY(blockTitle != nullptr);
+    QCOMPARE(proxyTitle->text(), QStringLiteral("Always Proxy"));
+    QCOMPARE(directTitle->text(), QStringLiteral("Always Direct"));
+    QCOMPARE(blockTitle->text(), QStringLiteral("Always Block"));
+    auto* note = dialog.findChild<QLabel*>(QStringLiteral("routingCustomRulesNote"));
+    QVERIFY(note != nullptr);
+    QVERIFY(note->text().contains(QStringLiteral("geosite:/geoip:/process:")));
 }
 
 void SettingsDialogTests::settingsDialogUsesCompactUiFontBaseline()
@@ -1604,6 +1525,14 @@ void SettingsDialogTests::dnsPageKeepsTheSameRowRhythmAsTheOtherFormPages()
     QCoreApplication::processEvents();
     QCoreApplication::processEvents();
 
+    // The hosts editor lives in the collapsed Advanced section now.
+    auto* dnsAdvancedToggle = dialog.findChild<QToolButton*>(
+        QStringLiteral("settingsDnsAdvancedSectionToggle"));
+    QVERIFY(dnsAdvancedToggle != nullptr);
+    QVERIFY(!dnsAdvancedToggle->isChecked());
+    dnsAdvancedToggle->setChecked(true);
+    QCoreApplication::processEvents();
+
     auto* hostsEdit = dialog.findChild<QTextEdit*>(QStringLiteral("settingsDnsHostsEdit"));
     QVERIFY(hostsEdit != nullptr);
     QVERIFY(hostsEdit->maximumHeight() == QWIDGETSIZE_MAX);
@@ -1611,7 +1540,7 @@ void SettingsDialogTests::dnsPageKeepsTheSameRowRhythmAsTheOtherFormPages()
 
     // The filler carries the leftover once the hosts box has grown, so it must stay
     // zero-height and expanding or the slack comes back as row gaps.
-    auto* filler = hostsEdit->parentWidget()->findChild<QWidget*>(QStringLiteral("settingsBottomFiller"));
+    auto* filler = dialog.findChild<QWidget*>(QStringLiteral("settingsBottomFiller"));
     QVERIFY(filler != nullptr);
     QCOMPARE(filler->height(), 0);
     QCOMPARE(filler->sizePolicy().verticalPolicy(), QSizePolicy::Expanding);
@@ -1672,19 +1601,6 @@ void SettingsDialogTests::dnsPageKeepsTheSameRowRhythmAsTheOtherFormPages()
                             .arg(dnsPitch)
                             .arg(generalPitch)));
 
-    // The hosts editor must reach the bottom rather than leave a dead void behind it.
-    // Below the box the layout's own spacing and bottom margin remain -- the filler row
-    // is pinned to zero height above and nothing else absorbs them -- which reads 15px on
-    // Windows (6px spacing + 9px margin) and 22px on both macOS runners, so the threshold
-    // has to sit above the platform's own composition. What it guards is the capped-hosts
-    // regression, where the leftover page height piled up below the box instead of growing
-    // it: that measured 120px on Windows, far above any spacing/margin a style reports.
-    qWarning("dns page: height=%d sizeHint=%d hostsTop=%d hosts=%d filler=%d",
-             dnsPage->height(),
-             dnsPage->sizeHint().height(),
-             hostsEdit->mapTo(dnsPage, QPoint(0, 0)).y(),
-             hostsEdit->height(),
-             filler->height());
     const int hostsBottom = hostsEdit->mapTo(dnsPage, QPoint(0, 0)).y() + hostsEdit->height();
     QVERIFY2(dnsPage->height() - hostsBottom <= 28,
              qPrintable(QStringLiteral("DNS page leaves %1px of unused space below the hosts editor")
@@ -1692,69 +1608,41 @@ void SettingsDialogTests::dnsPageKeepsTheSameRowRhythmAsTheOtherFormPages()
 }
 
 
-// The DNS page used to show every option to every user, including six that only one core
-// reads: the sing-box ones (Proxy Server DNS / Block binding query / Global FakeIP) and the
-// Xray ones (Serve stale / Parallel query / Direct Expected IPs). They now sit on the Core
-// page under the core that honours them, next to the sing-box and Xray options that were
-// already there. This pins that split so a future edit cannot quietly move them back.
-void SettingsDialogTests::corePageOwnsTheSingleCoreDnsOptions()
+// The six single-core DNS options (sing-box: Proxy Server DNS / Block binding query /
+// Global FakeIP; Xray: Serve stale / Parallel query / Direct Expected IPs) live in the
+// DNS page's collapsed Advanced section, so the main area stays at three rows for a
+// first-time user while stored values keep round-tripping.
+
+void SettingsDialogTests::dnsPageOwnsTheSingleCoreDnsOptionsInAdvanced()
 {
     SettingsDialog dialog;
     dialog.setConfig(Config());
 
     auto* coreTabs = dialog.findChild<QTabWidget*>(QStringLiteral("coreDetailTabs"));
     QVERIFY(coreTabs != nullptr);
+    auto* dnsAdvanced = dialog.findChild<QWidget*>(
+        QStringLiteral("settingsDnsAdvancedSectionContent"));
+    QVERIFY(dnsAdvanced != nullptr);
 
-    // Each core's options live on the tab page that also carries that core's Install button.
-    const auto pageForCore = [coreTabs](CoreType core) -> QWidget* {
-        auto* button = coreTabs->findChild<QPushButton*>(
-            QStringLiteral("coreDownloadButton_%1").arg(static_cast<int>(core)));
-        if (button == nullptr) {
-            return nullptr;
-        }
-        for (int index = 0; index < coreTabs->count(); ++index) {
-            if (coreTabs->widget(index)->isAncestorOf(button)) {
-                return coreTabs->widget(index);
-            }
-        }
-        return nullptr;
-    };
+    // The six single-core DNS options moved back to the DNS page's
+    // collapsed Advanced section; none of them sits on a core tab page.
+    const QList<QWidget*> moved = {
+        dialog.findChild<QLineEdit*>(QStringLiteral("settingsProxyServerDnsEdit")),
+        dialog.findChild<QCheckBox*>(QStringLiteral("settingsBlockBindingQueryCheck")),
+        dialog.findChild<QCheckBox*>(QStringLiteral("dnsGlobalFakeIpCheck")),
+        dialog.findChild<QCheckBox*>(QStringLiteral("settingsServeStaleCheck")),
+        dialog.findChild<QCheckBox*>(QStringLiteral("settingsParallelQueryCheck")),
+        dialog.findChild<QLineEdit*>(QStringLiteral("settingsDirectExpectedIpsEdit"))};
+    for (QWidget* widget : moved) {
+        QVERIFY(widget != nullptr);
+        QVERIFY(dnsAdvanced->isAncestorOf(widget));
+        QVERIFY(!coreTabs->isAncestorOf(widget));
+    }
 
-    QWidget* singBoxPage = pageForCore(CoreType::SingBox);
-    QWidget* xrayPage = pageForCore(CoreType::Xray);
-    QVERIFY(singBoxPage != nullptr);
-    QVERIFY(xrayPage != nullptr);
-
-    const auto onPage = [](QWidget* page, QWidget* widget) {
-        return page != nullptr && widget != nullptr && page->isAncestorOf(widget);
-    };
-
-    auto* proxyServerDns = dialog.findChild<QLineEdit*>(QStringLiteral("settingsProxyServerDnsEdit"));
-    auto* blockBinding = dialog.findChild<QCheckBox*>(QStringLiteral("settingsBlockBindingQueryCheck"));
-    auto* globalFakeIp = dialog.findChild<QCheckBox*>(QStringLiteral("dnsGlobalFakeIpCheck"));
-    auto* serveStale = dialog.findChild<QCheckBox*>(QStringLiteral("settingsServeStaleCheck"));
-    auto* parallelQuery = dialog.findChild<QCheckBox*>(QStringLiteral("settingsParallelQueryCheck"));
-    auto* expectedIps = dialog.findChild<QLineEdit*>(QStringLiteral("settingsDirectExpectedIpsEdit"));
-    QVERIFY(proxyServerDns != nullptr);
-    QVERIFY(blockBinding != nullptr);
-    QVERIFY(globalFakeIp != nullptr);
-    QVERIFY(serveStale != nullptr);
-    QVERIFY(parallelQuery != nullptr);
-    QVERIFY(expectedIps != nullptr);
-
-    // The sing-box rows live under the sing-box page, the Xray rows under the Xray page.
-    QVERIFY(onPage(singBoxPage, proxyServerDns));
-    QVERIFY(onPage(singBoxPage, blockBinding));
-    QVERIFY(onPage(singBoxPage, globalFakeIp));
-    QVERIFY(onPage(xrayPage, serveStale));
-    QVERIFY(onPage(xrayPage, parallelQuery));
-    QVERIFY(onPage(xrayPage, expectedIps));
-
-    // FakeIP stayed shared -- two cores read it -- so its checkbox is still the DNS page's.
+    // FakeIP itself is a main-area row, outside the Advanced section.
     auto* fakeIp = dialog.findChild<QCheckBox*>(QStringLiteral("dnsFakeIpCheck"));
     QVERIFY(fakeIp != nullptr);
-    QVERIFY(!onPage(singBoxPage, fakeIp));
-    QVERIFY(!onPage(xrayPage, fakeIp));
+    QVERIFY(!dnsAdvanced->isAncestorOf(fakeIp));
 }
 
 void SettingsDialogTests::subscriptionTableUsesServerTableStyle()
@@ -2289,20 +2177,15 @@ void SettingsDialogTests::settingsDialogTabBarUsesImageReferenceStyleHooks()
     auto* settingsActionBar = dialog.findChild<QWidget*>(QStringLiteral("settingsActionBar"));
     auto* settingsStackContainer = dialog.findChild<QWidget*>(QStringLiteral("settingsStackContainer"));
     auto* settingsStackLayout = dialog.findChild<QStackedLayout*>(QStringLiteral("settingsStackLayout"));
-    auto* routingCustomRuleTabs = dialog.findChild<QTabWidget*>(QStringLiteral("routingCustomRuleTabs"));
     QVERIFY(settingsTabBar != nullptr);
     QVERIFY(settingsTabBarContainer != nullptr);
     QVERIFY(settingsActionBar != nullptr);
     QVERIFY(settingsStackContainer != nullptr);
     QVERIFY(settingsStackLayout != nullptr);
-    QVERIFY(routingCustomRuleTabs != nullptr);
     QCOMPARE(settingsTabBar->objectName(), QStringLiteral("settingsTabBar"));
     QVERIFY(!settingsTabBar->expanding());
     QVERIFY(!settingsTabBar->drawBase());
     QCOMPARE(settingsTabBar->count(), settingsStackLayout->count());
-    QVERIFY(routingCustomRuleTabs->documentMode());
-    QVERIFY(!routingCustomRuleTabs->tabBar()->drawBase());
-    QVERIFY(!routingCustomRuleTabs->tabBar()->expanding());
 
     const QMargins margins = settingsTabBar->contentsMargins();
     QCOMPARE(margins.left(), 0);

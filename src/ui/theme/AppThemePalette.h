@@ -50,7 +50,6 @@ struct ThemePalette {
     const char* navigationSelectedBackground;
     const char* navigationSelectedText;
     const char* navigationSelectedBorder;
-    const char* qrPressedBackground;
     const char* hover;
     const char* selection;
     const char* success;

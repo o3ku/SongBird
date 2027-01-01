@@ -13,6 +13,7 @@
 #include <QUrl>
 
 #include "common/LocalPortOption.h"
+#include "ui/dialogs/SettingsAdvancedSection.h"
 #include "ui/theme/AppTheme.h"
 
 namespace {
@@ -30,17 +31,6 @@ QStringList defaultFingerprintOptions()
         QStringLiteral("qq"),
         QStringLiteral("random"),
         QStringLiteral("randomized")};
-}
-
-QLabel* makeSectionTitle(QWidget* parent, const QString& text, const QString& objectName)
-{
-    auto* label = new QLabel(text, parent);
-    label->setObjectName(objectName);
-    AppTheme::applyCompactFont(label);
-    QFont titleFont = label->font();
-    titleFont.setBold(true);
-    label->setFont(titleFont);
-    return label;
 }
 
 // Always-visible small print under a risky option. A tooltip alone is not a
@@ -104,6 +94,12 @@ GeneralSettingsPageWidget::GeneralSettingsPageWidget(QWidget* parent)
 
 void GeneralSettingsPageWidget::setConfig(const Config& config)
 {
+    loadedLocalPort_ = config.localPort;
+    loadedAutoBackupCount_ = config.ui().autoBackupCount;
+    loadedLanguageCode_ = config.ui().languageCode;
+    loadedThemeName_ = config.ui().themeName;
+    loadedSpeedPingTestUrl_ = config.defaults().speedPingTestUrl;
+    hasLoadedConfig_ = true;
     showMainOnStartupCheck_->setChecked(config.ui().showMainOnStartup);
     autoRunCheck_->setChecked(config.ui().autoRunEnabled);
     allowLanConnectionCheck_->setChecked(config.allowLanConnection);
@@ -150,21 +146,40 @@ void GeneralSettingsPageWidget::applyToConfig(Config& config) const
     config.allowLanConnection = allowLanConnectionCheck_->isChecked();
     config.sniffingEnabled = sniffingEnabledCheck_->isChecked();
     config.routeOnly = routeOnlyCheck_->isChecked();
-    config.localPort = localPortSpin_->value();
+    config.localPort = hasLoadedConfig_
+            && localPortSpin_->value() == effectiveLocalPort(loadedLocalPort_)
+        ? loadedLocalPort_
+        : localPortSpin_->value();
     config.dns().defaultAllowInsecure = defaultAllowInsecureCheck_->isChecked();
     config.dns().defaultFingerprint = defaultFingerprintCombo_->currentData().toString().trimmed();
-    config.defaults().speedPingTestUrl = speedPingTestUrlEdit_->text().trimmed();
+    config.defaults().speedPingTestUrl = hasLoadedConfig_
+            && speedPingTestUrlEdit_->text().trimmed() == loadedSpeedPingTestUrl_.trimmed()
+        ? loadedSpeedPingTestUrl_
+        : speedPingTestUrlEdit_->text().trimmed();
     config.skipOutboundCheck = skipOutboundCheck_->isChecked();
     config.ui().terminalProxyEnabled = terminalProxyCheck_->isChecked();
     config.ui().showRealtimeTraffic = showRealtimeTrafficCheck_->isChecked();
     config.ui().logToFileEnabled = logToFileCheck_->isChecked();
     config.ui().autoBackupConfig = autoBackupCheck_->isChecked();
-    config.ui().autoBackupCount = autoBackupCountSpin_->value();
-    config.ui().languageCode = languageCombo_->currentData().toString().trimmed();
+    config.ui().autoBackupCount = hasLoadedConfig_
+            && autoBackupCountSpin_->value() == clampedAutoBackupCount(loadedAutoBackupCount_)
+        ? loadedAutoBackupCount_
+        : autoBackupCountSpin_->value();
+    const QString selectedLanguage = languageCombo_->currentData().toString().trimmed();
+    config.ui().languageCode = hasLoadedConfig_
+            && selectedLanguage == loadedLanguageCode_.trimmed()
+        ? loadedLanguageCode_
+        : selectedLanguage;
     const QString selectedTheme = themeCombo_->currentData().toString();
-    config.ui().themeName = AppTheme::isSystemThemeName(selectedTheme)
+    const QString normalizedTheme = AppTheme::isSystemThemeName(selectedTheme)
         ? AppTheme::systemThemeName()
         : AppTheme::normalizeThemeName(selectedTheme);
+    config.ui().themeName = hasLoadedConfig_
+            && normalizedTheme == (AppTheme::isSystemThemeName(loadedThemeName_)
+                    ? AppTheme::systemThemeName()
+                    : AppTheme::normalizeThemeName(loadedThemeName_))
+        ? loadedThemeName_
+        : normalizedTheme;
 }
 
 void GeneralSettingsPageWidget::setBackupInfo(
@@ -197,6 +212,9 @@ bool GeneralSettingsPageWidget::validate(QString* errorMessage)
             *errorMessage = tr(
                 "Speed test URL must be an http:// or https:// address with a host, "
                 "or empty to use the built-in default.");
+        }
+        if (advancedSection_ != nullptr) {
+            advancedSection_->setExpanded(true);
         }
         speedPingTestUrlEdit_->setFocus();
         speedPingTestUrlEdit_->selectAll();
@@ -334,15 +352,11 @@ void GeneralSettingsPageWidget::setupUi()
     const auto addSpanning = [generalLayout](QWidget* widget) {
         generalLayout->setWidget(generalLayout->rowCount(), QFormLayout::SpanningRole, widget);
     };
-    addSpanning(makeSectionTitle(this, tr("Basic"), QStringLiteral("settingsGeneralBasicTitle")));
     generalLayout->addRow(tr("Local Port"), localPortSpin_);
     generalLayout->addRow(tr("Language"), languageCombo_);
     generalLayout->addRow(tr("Theme"), themeCombo_);
-    addSpanning(makeSectionTitle(this, tr("Startup"), QStringLiteral("settingsGeneralStartupTitle")));
     addSpanning(showMainOnStartupCheck_);
     addSpanning(autoRunCheck_);
-    addSpanning(makeSectionTitle(
-        this, tr("Traffic and Security"), QStringLiteral("settingsGeneralSecurityTitle")));
     addSpanning(allowLanConnectionCheck_);
     addSpanning(makeWarningNote(
         this,
@@ -350,38 +364,38 @@ void GeneralSettingsPageWidget::setupUi()
            "networks you trust: anyone who can reach the local port can send traffic through "
            "your node."),
         QStringLiteral("settingsAllowLanWarning")));
-    addSpanning(sniffingEnabledCheck_);
-    addSpanning(routeOnlyCheck_);
+    addSpanning(terminalProxyCheck_);
+    addSpanning(showRealtimeTrafficCheck_);
+    // Backup, compressed to the switch, the keep-count and one info line.
+    addSpanning(autoBackupCheck_);
+    generalLayout->addRow(tr("Backups to keep"), autoBackupCountSpin_);
+    addSpanning(backupInfoLabel_);
+
+    advancedSection_ = new SettingsAdvancedSection(
+        QStringLiteral("settingsGeneralAdvancedSection"), this);
+    QFormLayout* advancedForm = advancedSection_->formLayout();
+    const auto addAdvancedSpanning = [advancedForm](QWidget* widget) {
+        advancedForm->setWidget(advancedForm->rowCount(), QFormLayout::SpanningRole, widget);
+    };
+    addAdvancedSpanning(sniffingEnabledCheck_);
+    addAdvancedSpanning(routeOnlyCheck_);
     routeOnlyDisabledReason_ = makeMutedNote(
         this,
         tr("Requires traffic sniffing above."),
         QStringLiteral("settingsRouteOnlyDisabledReason"));
-    addSpanning(routeOnlyDisabledReason_);
-    addSpanning(defaultAllowInsecureCheck_);
-    addSpanning(makeWarningNote(
+    addAdvancedSpanning(routeOnlyDisabledReason_);
+    addAdvancedSpanning(defaultAllowInsecureCheck_);
+    addAdvancedSpanning(makeWarningNote(
         this,
         tr("Skips certificate verification for nodes that do not specify it. A network "
            "attacker could then impersonate the server (man-in-the-middle) and read or "
            "alter the traffic."),
         QStringLiteral("settingsAllowInsecureWarning")));
-    addSpanning(makeSectionTitle(this, tr("Advanced"), QStringLiteral("settingsGeneralAdvancedTitle")));
-    addSpanning(skipOutboundCheck_);
-    addSpanning(terminalProxyCheck_);
-    addSpanning(makeWarningNote(
-        this,
-        tr("New terminals, and programs they start, will route through the proxy while it "
-           "is running. Terminals that are already open are unaffected, and your previous "
-           "values are restored when the proxy stops."),
-        QStringLiteral("settingsTerminalProxyWarning")));
-    addSpanning(showRealtimeTrafficCheck_);
-    addSpanning(logToFileCheck_);
-    generalLayout->addRow(tr("Default Fingerprint"), defaultFingerprintCombo_);
-    generalLayout->addRow(tr("Speed test URL"), speedPingTestUrlEdit_);
-    addSpanning(makeSectionTitle(
-        this, tr("Configuration Backup"), QStringLiteral("settingsGeneralBackupTitle")));
-    addSpanning(autoBackupCheck_);
-    generalLayout->addRow(tr("Backups to keep"), autoBackupCountSpin_);
-    addSpanning(backupInfoLabel_);
+    advancedForm->addRow(tr("Default Fingerprint"), defaultFingerprintCombo_);
+    advancedForm->addRow(tr("Speed test URL"), speedPingTestUrlEdit_);
+    addAdvancedSpanning(skipOutboundCheck_);
+    addAdvancedSpanning(logToFileCheck_);
+    addSpanning(advancedSection_);
     connect(sniffingEnabledCheck_, &QCheckBox::toggled, this, [this](bool) {
         updateFieldState();
     });

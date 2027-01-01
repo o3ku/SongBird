@@ -54,43 +54,84 @@ QStringList CoreSettingsPageSupport::xrayUserAgentOptions()
         QStringLiteral("golang")};
 }
 
-QList<CoreType> CoreSettingsPageSupport::settingsCoreDisplayOrder(const QList<CoreType>& cores)
+namespace {
+
+// Effective core for one protocol under a stored matrix: the stored value
+// when it can run the protocol, the default otherwise -- the same reading
+// configuredCoreTypeForProtocol() applies at runtime.
+CoreType effectiveCoreForProtocol(const QList<CoreTypeItem>& items, ConfigType configType)
 {
-    QList<CoreType> ordered;
-    for (const CoreType core : orderedCoreTypes()) {
-        if (cores.contains(core)) {
-            ordered.append(core);
+    for (const CoreTypeItem& item : items) {
+        if (item.configType != static_cast<int>(configType)) {
+            continue;
         }
-    }
-    for (const CoreType core : cores) {
-        if (!ordered.contains(core)) {
-            ordered.append(core);
+        const CoreType stored = resolveRuntimeCoreType(static_cast<CoreType>(item.coreType));
+        if (stored != CoreType::Unknown && protocolSupportsCore(configType, stored)) {
+            return stored;
         }
+        break;
     }
-    return ordered;
+    return defaultCoreTypeForProtocol(configType);
 }
 
-QList<CoreSettingsPageSupport::CoreProtocolEntry> CoreSettingsPageSupport::coreProtocolEntries()
+CoreType unifiedCoreForProtocol(CoreType preferredCore, ConfigType configType)
 {
-    QList<CoreProtocolEntry> entries;
+    if (preferredCore != CoreType::Unknown && protocolSupportsCore(configType, preferredCore)) {
+        return preferredCore;
+    }
+    return defaultCoreTypeForProtocol(configType);
+}
+
+bool itemsMatchPreferredCore(const QList<CoreTypeItem>& items, CoreType preferredCore)
+{
     for (const ConfigType configType : configurableCoreProtocols()) {
-        entries.append(CoreProtocolEntry{configTypeDisplayName(configType), configType});
-    }
-    return entries;
-}
-
-int CoreSettingsPageSupport::configuredCoreTypeValue(
-    const QList<CoreTypeItem>& coreTypeItems,
-    ConfigType configType,
-    int fallbackCoreType)
-{
-    for (const CoreTypeItem& item : coreTypeItems) {
-        if (item.configType == static_cast<int>(configType)) {
-            return item.coreType;
+        if (effectiveCoreForProtocol(items, configType)
+            != unifiedCoreForProtocol(preferredCore, configType)) {
+            return false;
         }
     }
+    return true;
+}
 
-    return fallbackCoreType;
+} // namespace
+
+CoreType CoreSettingsPageSupport::preferredCoreForItems(const QList<CoreTypeItem>& coreTypeItems)
+{
+    // Automatic wins ties: an empty or default matrix is what a fresh
+    // install carries, and it must not read as a deliberate single-core pick.
+    if (itemsMatchPreferredCore(coreTypeItems, CoreType::Unknown)) {
+        return CoreType::Unknown;
+    }
+    for (const CoreType core : orderedCoreTypes()) {
+        if (itemsMatchPreferredCore(coreTypeItems, core)) {
+            return core;
+        }
+    }
+    return CoreType::Unknown;
+}
+
+QList<CoreTypeItem> CoreSettingsPageSupport::coreTypeItemsForPreferredCore(
+    const QList<CoreTypeItem>& storedItems,
+    CoreType preferredCore)
+{
+    QList<CoreTypeItem> items = storedItems;
+    for (const ConfigType configType : configurableCoreProtocols()) {
+        const CoreTypeItem unified{
+            static_cast<int>(configType),
+            static_cast<int>(unifiedCoreForProtocol(preferredCore, configType))};
+        bool replaced = false;
+        for (CoreTypeItem& item : items) {
+            if (item.configType == unified.configType) {
+                item = unified;
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) {
+            items.append(unified);
+        }
+    }
+    return items;
 }
 
 QString CoreSettingsPageSupport::coreStatusTextForProgress(const QString& message)
@@ -144,7 +185,6 @@ CoreSettingsPageSupport::CoreStatusPresentation CoreSettingsPageSupport::coreSta
     presentation.downloadButtonText = installed ? trCoreSettings("Update") : trCoreSettings("Install");
     presentation.downloadButtonVisible = !isActive;
     presentation.downloadButtonEnabled = !updateRunning;
-    presentation.setAllButtonVisible = !isActive && installed;
 
     // Cancel is only meaningful while this core is the one being updated and the
     // worker has not already been asked to stop.

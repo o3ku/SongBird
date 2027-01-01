@@ -36,6 +36,7 @@ public:
         QAction* setDefaultServerAction = nullptr;
         QAction* setDefaultServerWithTunAction = nullptr;
         QAction* connectSoloServerAction = nullptr;
+        QAction* toggleQrPanelAction = nullptr;
     };
 
     struct ActionState {

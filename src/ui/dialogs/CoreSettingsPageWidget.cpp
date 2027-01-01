@@ -1,98 +1,14 @@
 #include "ui/dialogs/CoreSettingsPageWidget.h"
 
 #include <QCheckBox>
-#include <QAbstractSocket>
 #include <QComboBox>
-#include <QHostAddress>
 #include <QLabel>
-#include <QLineEdit>
 #include <QProgressBar>
-#include <QTabWidget>
 #include <QPushButton>
-#include <QUrl>
+#include <QTabWidget>
 
-#include "runtime/DnsAddressParser.h"
 #include "runtime/ProtocolCoreCompat.h"
-#include "ui/theme/AppTheme.h"
-
-namespace {
-
-void markInvalid(QWidget* widget, bool invalid)
-{
-    if (widget == nullptr) {
-        return;
-    }
-    widget->setStyleSheet(invalid
-        ? QStringLiteral("%1 { border: 1px solid %2; border-radius: 4px; }")
-              .arg(QString::fromLatin1(widget->metaObject()->className()), AppTheme::errorColor())
-        : QString());
-}
-
-bool isValidDnsAddress(const QString& text)
-{
-    const QStringList addresses = DnsAddressParser::splitDnsAddresses(text);
-    if (addresses.isEmpty()) {
-        return false;
-    }
-    const QStringList schemes = {
-        QStringLiteral("https"), QStringLiteral("http"), QStringLiteral("tls"),
-        QStringLiteral("quic"), QStringLiteral("udp"), QStringLiteral("tcp"),
-        QStringLiteral("dns"), QStringLiteral("h3")};
-    for (const QString& address : addresses) {
-        if (address.contains(QChar(' '))) {
-            return false;
-        }
-        if (address.contains(QStringLiteral("://"))) {
-            const QUrl url(address);
-            if (!url.isValid() || !schemes.contains(url.scheme().toLower())
-                || url.host().trimmed().isEmpty()
-                || (url.port() != -1 && (url.port() < 1 || url.port() > 65535))) {
-                return false;
-            }
-            continue;
-        }
-        if (address.contains(QChar('/')) || address.contains(QChar('?'))
-            || address.contains(QChar('#')) || address.contains(QChar('@'))) {
-            return false;
-        }
-        const QPair<QString, int> authority = DnsAddressParser::parseAuthority(address);
-        if (authority.first.trimmed().isEmpty()
-            || (authority.second != 0 && (authority.second < 1 || authority.second > 65535))) {
-            return false;
-        }
-        const QString host = authority.first;
-        if (host.contains(QChar(':')) && !host.startsWith(QChar('['))
-            && host.count(QChar(':')) < 2) {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool isValidExpectedIpToken(const QString& token)
-{
-    const QString trimmed = token.trimmed();
-    if (trimmed.isEmpty()) {
-        return false;
-    }
-    if (trimmed.startsWith(QStringLiteral("geoip:"), Qt::CaseInsensitive)) {
-        return !trimmed.mid(6).trimmed().isEmpty();
-    }
-    const int slash = trimmed.indexOf(QChar('/'));
-    if (slash >= 0) {
-        bool ok = false;
-        const int prefix = trimmed.mid(slash + 1).toInt(&ok);
-        const QHostAddress address(trimmed.left(slash));
-        if (!ok || address.isNull()) {
-            return false;
-        }
-        const int maxPrefix = address.protocol() == QAbstractSocket::IPv6Protocol ? 128 : 32;
-        return prefix >= 0 && prefix <= maxPrefix;
-    }
-    return !QHostAddress(trimmed).isNull();
-}
-
-} // namespace
+#include "ui/dialogs/CoreSettingsPageSupport.h"
 
 CoreSettingsPageWidget::CoreSettingsPageWidget(QWidget* parent)
     : QWidget(parent)
@@ -123,15 +39,17 @@ void CoreSettingsPageWidget::setConfig(const Config& config)
         }
     }
     tunEnableLegacyProtectCheck_->setChecked(config.tun().tunModeItem.enableLegacyProtect);
-    proxyServerDnsEdit_->setText(config.dns().proxyServerDns);
-    blockBindingQueryCheck_->setChecked(config.dns().blockBindingQuery);
-    globalFakeIpCheck_->setChecked(config.dns().globalFakeIp);
-    serveStaleCheck_->setChecked(config.dns().serveStale);
-    parallelQueryCheck_->setChecked(config.dns().parallelQuery);
-    directExpectedIpsEdit_->setText(config.dns().directExpectedIps);
-    setFakeIpEnabled(config.dns().fakeIp);
     coreTypeItems_ = config.policy().coreTypeItems;
-    reloadCoreTypeTable();
+    const CoreType preferredCore =
+        CoreSettingsPageSupport::preferredCoreForItems(coreTypeItems_);
+    const int preferredIndex =
+        preferredCoreCombo_->findData(static_cast<int>(preferredCore));
+    preferredCoreCombo_->setCurrentIndex(preferredIndex >= 0 ? preferredIndex : 0);
+    // The programmatic selection above is not a user edit: until the
+    // dropdown is actually changed, the stored matrix round-trips verbatim
+    // (a mixed matrix shows as Automatic but is not rewritten to defaults).
+    preferredCoreTouched_ = false;
+    refreshCoreStatusPresentation();
 }
 
 void CoreSettingsPageWidget::setExistingCoreTypes(const QList<CoreType>& coreTypes)
@@ -143,35 +61,18 @@ void CoreSettingsPageWidget::setExistingCoreTypes(const QList<CoreType>& coreTyp
             existingCoreTypes_.append(runtimeCore);
         }
     }
-    reloadCoreTypeTable();
+    refreshCoreStatusPresentation();
 }
 
 QList<CoreTypeItem> CoreSettingsPageWidget::collectCoreTypeItems() const
 {
-    QList<CoreTypeItem> items;
-
-    for (int i = 0; i < coreTypeCombos_.size() && i < coreProtocolEntries_.size(); ++i) {
-        const ConfigType configType = coreProtocolEntries_.at(i).configType;
-        auto* combo = coreTypeCombos_.at(i);
-
-        CoreTypeItem item;
-        item.configType = static_cast<int>(configType);
-        if (combo != nullptr) {
-            bool ok = false;
-            const int coreTypeValue = combo->currentData().toInt(&ok);
-            item.coreType = ok
-                ? coreTypeValue
-                : static_cast<int>(defaultCoreTypeForProtocol(configType));
-        } else {
-            const QList<CoreType> cores = supportedCoreTypes(configType);
-            item.coreType = cores.isEmpty()
-                ? static_cast<int>(defaultCoreTypeForProtocol(configType))
-                : static_cast<int>(cores.first());
-        }
-        items.append(item);
+    if (!preferredCoreTouched_ || preferredCoreCombo_ == nullptr) {
+        return coreTypeItems_;
     }
-
-    return items;
+    const CoreType preferredCore =
+        static_cast<CoreType>(preferredCoreCombo_->currentData().toInt());
+    return CoreSettingsPageSupport::coreTypeItemsForPreferredCore(
+        coreTypeItems_, preferredCore);
 }
 
 bool CoreSettingsPageWidget::enableCacheFile4Sbox() const
@@ -209,102 +110,9 @@ bool CoreSettingsPageWidget::legacyProtectEnabled() const
     return tunEnableLegacyProtectCheck_ != nullptr && tunEnableLegacyProtectCheck_->isChecked();
 }
 
-QString CoreSettingsPageWidget::proxyServerDns() const
-{
-    return proxyServerDnsEdit_ == nullptr ? QString() : proxyServerDnsEdit_->text().trimmed();
-}
-
-bool CoreSettingsPageWidget::blockBindingQuery() const
-{
-    return blockBindingQueryCheck_ != nullptr && blockBindingQueryCheck_->isChecked();
-}
-
-bool CoreSettingsPageWidget::globalFakeIp() const
-{
-    return globalFakeIpCheck_ != nullptr && globalFakeIpCheck_->isChecked();
-}
-
-bool CoreSettingsPageWidget::serveStale() const
-{
-    return serveStaleCheck_ != nullptr && serveStaleCheck_->isChecked();
-}
-
-bool CoreSettingsPageWidget::parallelQuery() const
-{
-    return parallelQueryCheck_ != nullptr && parallelQueryCheck_->isChecked();
-}
-
-QString CoreSettingsPageWidget::directExpectedIps() const
-{
-    return directExpectedIpsEdit_ == nullptr ? QString() : directExpectedIpsEdit_->text().trimmed();
-}
-
-void CoreSettingsPageWidget::setFakeIpEnabled(bool enabled)
-{
-    if (globalFakeIpCheck_ != nullptr) {
-        // FakeIP itself stayed on the DNS page because two cores read it, but only
-        // sing-box has a "global" variant, so the row follows that checkbox.
-        globalFakeIpCheck_->setEnabled(enabled);
-    }
-    if (globalFakeIpDisabledReason_ != nullptr) {
-        globalFakeIpDisabledReason_->setVisible(!enabled);
-    }
-}
-
 bool CoreSettingsPageWidget::validate(QString* errorMessage)
 {
-    const QString proxyDns = proxyServerDnsEdit_->text().trimmed();
-    const bool proxyDnsValid = proxyDns.isEmpty() || isValidDnsAddress(proxyDns);
-    markInvalid(proxyServerDnsEdit_, !proxyDnsValid);
-
-    const QString expectedIps = directExpectedIpsEdit_->text().trimmed();
-    QString badToken;
-    if (!expectedIps.isEmpty()) {
-        for (const QString& token : expectedIps.split(QChar(','))) {
-            if (!isValidExpectedIpToken(token)) {
-                badToken = token.trimmed();
-                break;
-            }
-        }
-    }
-    markInvalid(directExpectedIpsEdit_, !badToken.isEmpty());
-
-    QWidget* firstInvalid = nullptr;
-    QString firstError;
-    CoreType firstCore = CoreType::Unknown;
-    if (!proxyDnsValid) {
-        firstInvalid = proxyServerDnsEdit_;
-        firstCore = CoreType::SingBox;
-        firstError = tr(
-            "Proxy Server DNS is not a valid DNS address. Use an IP/hostname, "
-            "optionally with a port, or a URL such as https://1.1.1.1/dns-query - "
-            "or leave it empty to use the direct DNS.");
-    } else if (!badToken.isEmpty()) {
-        firstInvalid = directExpectedIpsEdit_;
-        firstCore = CoreType::Xray;
-        firstError = tr(
-            "Direct Expected IPs entry \"%1\" is not valid. Use comma-separated IP "
-            "addresses, CIDR ranges such as 1.2.3.0/24, or geoip: entries such as "
-            "geoip:private - or leave it empty.")
-                         .arg(badToken);
-    }
-    if (firstInvalid != nullptr) {
-        if (coreDetailTabs_ != nullptr && coreStatusRows_.contains(static_cast<int>(firstCore))) {
-            QWidget* page = coreStatusRows_.value(static_cast<int>(firstCore)).page;
-            const int index = page == nullptr ? -1 : coreDetailTabs_->indexOf(page);
-            if (index >= 0) {
-                coreDetailTabs_->setCurrentIndex(index);
-            }
-        }
-        if (errorMessage != nullptr) {
-            *errorMessage = firstError;
-        }
-        firstInvalid->setFocus();
-        if (auto* edit = qobject_cast<QLineEdit*>(firstInvalid)) {
-            edit->selectAll();
-        }
-        return false;
-    }
+    Q_UNUSED(errorMessage);
     return true;
 }
 
@@ -401,28 +209,6 @@ void CoreSettingsPageWidget::setCoreUpdateCancelHandler(const std::function<void
     coreUpdateCancelHandler_ = handler;
 }
 
-void CoreSettingsPageWidget::reloadCoreTypeTable()
-{
-    for (int i = 0; i < coreTypeCombos_.size() && i < coreProtocolEntries_.size(); ++i) {
-        auto* combo = coreTypeCombos_.at(i);
-        if (combo == nullptr) {
-            continue;
-        }
-
-        const ConfigType configType = coreProtocolEntries_.at(i).configType;
-        const int coreType = CoreSettingsPageSupport::configuredCoreTypeValue(
-            coreTypeItems_,
-            configType,
-            static_cast<int>(defaultCoreTypeForProtocol(configType)));
-
-        const int dataIndex = combo->findData(coreType);
-        if (dataIndex >= 0) {
-            combo->setCurrentIndex(dataIndex);
-        }
-    }
-    refreshCoreStatusPresentation();
-}
-
 void CoreSettingsPageWidget::refreshCoreStatusPresentation()
 {
     for (auto it = coreStatusRows_.begin(); it != coreStatusRows_.end(); ++it) {
@@ -479,9 +265,6 @@ void CoreSettingsPageWidget::refreshCoreStatusPresentation()
         if (row.cancelButton != nullptr) {
             row.cancelButton->setVisible(presentation.cancelButtonVisible);
             row.cancelButton->setEnabled(presentation.cancelButtonEnabled);
-        }
-        if (row.setAllButton != nullptr) {
-            row.setAllButton->setVisible(presentation.setAllButtonVisible);
         }
     }
 }

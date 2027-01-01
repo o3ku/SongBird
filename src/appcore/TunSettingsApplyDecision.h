@@ -182,7 +182,13 @@ inline bool areCoreConfigFieldsEqual(const Config& previous, const Config& updat
         && normalizedCoreTypeItemsForComparison(previous)
             == normalizedCoreTypeItemsForComparison(updated)
         && previous.tun().tunModeItem.enableLegacyProtect
-            == updated.tun().tunModeItem.enableLegacyProtect;
+            == updated.tun().tunModeItem.enableLegacyProtect
+        // Exact matrix on top of the normalised comparison above: picking
+        // Automatic over a mixed matrix whose effective cores already match
+        // the defaults is still a deliberate rewrite worth saving. The
+        // dialog returns the stored matrix verbatim while the dropdown is
+        // untouched, so this cannot false-positive on a no-op save.
+        && previous.policy().coreTypeItems == updated.policy().coreTypeItems;
 }
 
 inline bool shouldHotApplyRuntimeSettings(
@@ -198,7 +204,6 @@ inline bool shouldHotApplyRuntimeSettings(
             || !areDnsConfigFieldsEqual(previous.dns(), updated.dns())
             || !areCoreConfigFieldsEqual(previous, updated)
             || previous.collection().routingModeId != updated.collection().routingModeId
-            || previous.collection().customRoutingItems != updated.collection().customRoutingItems
             || previous.collection().routingCustomRules != updated.collection().routingCustomRules
             || tunDecision.tunRuntimeChanged);
 }

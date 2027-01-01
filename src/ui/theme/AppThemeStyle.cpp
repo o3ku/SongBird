@@ -77,7 +77,6 @@ void applyThemeTokens(QString& styleSheet, const ThemePalette& palette)
     replaceToken(styleSheet, "navigationSelectedBackground", palette.navigationSelectedBackground);
     replaceToken(styleSheet, "navigationSelectedText", palette.navigationSelectedText);
     replaceToken(styleSheet, "navigationSelectedBorder", palette.navigationSelectedBorder);
-    replaceToken(styleSheet, "qrPressedBackground", palette.qrPressedBackground);
     replaceToken(styleSheet, "hover", palette.hover);
     replaceToken(styleSheet, "selection", palette.selection);
     replaceToken(styleSheet, "success", palette.success);

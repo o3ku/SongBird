@@ -112,7 +112,6 @@ QJsonObject toUiStateObject(const Config& config)
     // The group activation target rides the state file so a restart restores the group
     // session the way mainProxyEnabled restores proxying itself.
     writeIfNotEmpty(ui, QStringLiteral("activeLocationGroupId"), config.ui().activeLocationGroupId);
-    writeIfNotEmpty(ui, QStringLiteral("settingsRoutingRuleTabKey"), config.ui().settingsRoutingRuleTabKey);
     writeIfNotDefault(ui, QStringLiteral("mainServerLogSplitPercent"), config.ui().mainServerLogSplitPercent, 60);
     writeIfNotDefault(ui, QStringLiteral("mainServerQrSplitPercent"), config.ui().mainServerQrSplitPercent, 78);
     writeIfTrue(ui, QStringLiteral("mainQrPreviewVisible"), config.ui().mainQrPreviewVisible);
@@ -261,9 +260,6 @@ void readUserState(const QJsonObject& root, Config& config)
             // target the session would actually run as a group.
             config.ui().activeLocationGroupId =
                 LocationCatalog::groupTargetId(readString(ui, QStringLiteral("activeLocationGroupId")));
-        }
-        if (ui.contains(QStringLiteral("settingsRoutingRuleTabKey"))) {
-            config.ui().settingsRoutingRuleTabKey = readString(ui, QStringLiteral("settingsRoutingRuleTabKey"));
         }
         config.ui().mainServerLogSplitPercent =
             readInt(ui, QStringLiteral("mainServerLogSplitPercent"), config.ui().mainServerLogSplitPercent);

@@ -9,12 +9,12 @@
 
 namespace JsonConfigCollectionSerialization {
 
-void read(const QJsonObject& root, CollectionConfigState& config)
+bool read(const QJsonObject& root, CollectionConfigState& config)
 {
     config.servers = JsonConfigServerSerialization::readServers(root.value(QStringLiteral("servers")).toArray());
     config.subscriptions = JsonConfigSubscriptionSerialization::readSubscriptions(
         root.value(QStringLiteral("subscriptions")).toArray());
-    JsonConfigRoutingSerialization::readRouting(root, config);
+    return JsonConfigRoutingSerialization::readRouting(root, config);
 }
 
 void write(QJsonObject& root, const CollectionConfigState& config)

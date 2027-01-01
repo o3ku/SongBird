@@ -6,8 +6,9 @@
 #include <QWidget>
 
 class QLabel;
-class QPlainTextEdit;
+class QPushButton;
 class QTimer;
+class QToolButton;
 
 class SharePanelWidget final : public QWidget {
     Q_OBJECT
@@ -23,6 +24,11 @@ public:
     // Called by AppTheme::polishThemedWidgets() on every theme application.
     Q_INVOKABLE void refreshThemeAssets();
 
+signals:
+    // The panel's own close button: the owner turns the share preference
+    // off, which hides the panel and persists the choice.
+    void closeRequested();
+
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
@@ -32,17 +38,18 @@ private:
     void refreshPreview();
     void clearPreviewPixmap();
     // The status line under the QR code: which link the QR shows when
-    // several are selected, that a link can be clicked to copy it, and the
-    // transient confirmation after one is copied.
+    // several are selected, and the transient confirmation after copying.
     QString defaultStatusText() const;
     QString qrToolTipText() const;
-    void showCopiedFeedback(int linkIndex);
+    void copyShareLinks();
+    void showCopiedFeedback();
     void refreshStatusLabel();
 
     QWidget* shareContentPanel_ = nullptr;
+    QToolButton* shareCloseButton_ = nullptr;
     QLabel* qrPlaceholder_ = nullptr;
     QLabel* shareStatusLabel_ = nullptr;
-    QPlainTextEdit* shareLinkLabel_ = nullptr;
+    QPushButton* shareCopyButton_ = nullptr;
     QTimer* copiedFeedbackTimer_ = nullptr;
     QString shareText_;
     QString firstShareUrl_;

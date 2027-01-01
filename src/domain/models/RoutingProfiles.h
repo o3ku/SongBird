@@ -11,12 +11,11 @@
 namespace RoutingProfiles {
 
 QString defaultRoutingModeId();
-QString customRoutingId(QString value, int index);
 QList<RoutingItem> builtinRoutingItems();
 QList<RoutingItem> routingItems(const CollectionConfigState& config);
-QList<RoutingItem> customRoutingItemsFromRuntime(const QList<RoutingItem>& items);
-void normalizeCustomRoutingItems(QList<RoutingItem>& items);
-void normalizeRoutingConfig(CollectionConfigState& config);
+// Returns true when a removed custom routing mode (custom:*) had to fall
+// back to Rule, so the load path can warn instead of switching silently.
+bool normalizeRoutingConfig(CollectionConfigState& config);
 int selectedRoutingIndex(const CollectionConfigState& config);
 std::optional<RoutingItem> selectedRouting(const Config& config);
 

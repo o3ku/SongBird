@@ -16,6 +16,7 @@
 #include <QListView>
 #include <QMessageBox>
 #include <QPalette>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QFontMetrics>
 #include <QScreen>
@@ -31,7 +32,6 @@
 
 #include <QWidget>
 
-#include "domain/models/RoutingProfiles.h"
 #include "ui/dialogs/CoreSettingsPageWidget.h"
 #include "ui/dialogs/DnsSettingsPageWidget.h"
 #include "ui/dialogs/GeneralSettingsPageWidget.h"
@@ -39,7 +39,6 @@
 #include "ui/dialogs/SubscriptionSettingsPageWidget.h"
 #include "ui/dialogs/TunSettingsPageWidget.h"
 #include "ui/theme/AppTheme.h"
-#include "runtime/ProtocolCoreCompat.h"
 
 namespace {
 
@@ -68,29 +67,6 @@ public:
         return hint;
     }
 };
-
-QList<CoreTypeItem> mergeCoreTypeItems(
-    const QList<CoreTypeItem>& previousItems,
-    const QList<CoreTypeItem>& visibleItems)
-{
-    QList<CoreTypeItem> merged = previousItems.isEmpty() ? defaultCoreTypeItems() : previousItems;
-
-    for (const CoreTypeItem& visibleItem : visibleItems) {
-        bool replaced = false;
-        for (CoreTypeItem& item : merged) {
-            if (item.configType == visibleItem.configType) {
-                item = visibleItem;
-                replaced = true;
-                break;
-            }
-        }
-        if (!replaced) {
-            merged.append(visibleItem);
-        }
-    }
-
-    return merged;
-}
 
 } // namespace
 
@@ -229,18 +205,9 @@ Config SettingsDialog::config() const
         generalSettingsPage_->applyToConfig(updated);
     }
     if (routingSettingsPage_ != nullptr) {
-        const QList<RoutingItem> routingItems = routingSettingsPage_->routingItems();
-        updated.collection().routingModeId = RoutingProfiles::defaultRoutingModeId();
-        for (const RoutingItem& item : routingItems) {
-            if (item.locked && !item.id.trimmed().isEmpty()) {
-                updated.collection().routingModeId = item.id;
-                break;
-            }
-        }
-        updated.collection().customRoutingItems = RoutingProfiles::customRoutingItemsFromRuntime(routingItems);
+        // The mode is picked on the toolbar capsule, not here; the page
+        // owns only the custom rules.
         updated.collection().routingCustomRules = routingSettingsPage_->routingCustomRules();
-        RoutingProfiles::normalizeRoutingConfig(updated.collection());
-        updated.ui().settingsRoutingRuleTabKey = routingSettingsPage_->settingsRoutingRuleTabKey();
     }
     if (subscriptionSettingsPage_ != nullptr) {
         updated.collection().subscriptions = subscriptionSettingsPage_->subscriptions();
@@ -252,17 +219,9 @@ Config SettingsDialog::config() const
         updated.mux4SboxProtocol = coreSettingsPage_->mux4SboxProtocol();
         updated.dns().enableFragment = coreSettingsPage_->xrayFragmentEnabled();
         updated.dns().defaultUserAgent = coreSettingsPage_->xrayDefaultUserAgent();
-        // sing-box-only DNS options, now on the Core page.
-        updated.dns().proxyServerDns = coreSettingsPage_->proxyServerDns();
-        updated.dns().blockBindingQuery = coreSettingsPage_->blockBindingQuery();
-        updated.dns().globalFakeIp = coreSettingsPage_->globalFakeIp();
-        // Xray-only DNS options, now on the Core page.
-        updated.dns().serveStale = coreSettingsPage_->serveStale();
-        updated.dns().parallelQuery = coreSettingsPage_->parallelQuery();
-        updated.dns().directExpectedIps = coreSettingsPage_->directExpectedIps();
-        updated.policy().coreTypeItems = mergeCoreTypeItems(
-            updated.policy().coreTypeItems,
-            coreSettingsPage_->collectCoreTypeItems());
+        // Verbatim while the Preferred core dropdown is untouched, so a
+        // stored per-protocol matrix survives opening Settings.
+        updated.policy().coreTypeItems = coreSettingsPage_->collectCoreTypeItems();
     }
     if (tunSettingsPage_ != nullptr) {
         tunSettingsPage_->applyToConfig(updated);
@@ -430,14 +389,6 @@ void SettingsDialog::setupUi()
             coreSettingsPage_->setTunOptionsEnabled(enabled);
         }
     });
-    // The sing-box "Global FakeIP" row lives on the Core page but is gated by the
-    // shared FakeIP checkbox on the DNS page.
-    connect(dnsSettingsPage_, &DnsSettingsPageWidget::fakeIpEnabledChanged, this, [this](bool enabled) {
-        if (coreSettingsPage_ != nullptr) {
-            coreSettingsPage_->setFakeIpEnabled(enabled);
-        }
-    });
-
     wireDirtyTracking();
     updateDirtyPresentation();
 }
@@ -606,6 +557,11 @@ void SettingsDialog::wireDirtyTracking()
             connect(edit, &QTextEdit::textChanged, this, [this]() { markDirty(); });
         }
     }
+    for (QPlainTextEdit* edit : findChildren<QPlainTextEdit*>()) {
+        if (wireOnce(edit)) {
+            connect(edit, &QPlainTextEdit::textChanged, this, [this]() { markDirty(); });
+        }
+    }
     for (QTableWidget* table : findChildren<QTableWidget*>()) {
         if (wireOnce(table)) {
             connect(table, &QTableWidget::itemChanged,
@@ -618,9 +574,7 @@ void SettingsDialog::wireDirtyTracking()
     for (QPushButton* button : findChildren<QPushButton*>()) {
         const QString name = button->objectName();
         const bool editsBuffer = name == QStringLiteral("settingsSubscriptionAddButton")
-            || name == QStringLiteral("settingsSubscriptionRemoveButton")
-            || name.startsWith(QStringLiteral("coreSetAllButton_"))
-            || name.startsWith(QStringLiteral("routingBaseRouteCard_"));
+            || name == QStringLiteral("settingsSubscriptionRemoveButton");
         if (editsBuffer && wireOnce(button)) {
             connect(button, &QPushButton::clicked, this, [this](bool) { markDirty(); });
         }

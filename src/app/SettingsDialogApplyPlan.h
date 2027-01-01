@@ -116,31 +116,6 @@ inline bool areSettingsRoutingRuleListsEqual(const QList<RoutingRule>& lhs, cons
     return true;
 }
 
-inline bool areSettingsRoutingItemsEqual(const RoutingItem& lhs, const RoutingItem& rhs)
-{
-    return lhs.id.trimmed() == rhs.id.trimmed()
-        && lhs.remarks.trimmed() == rhs.remarks.trimmed()
-        && lhs.url.trimmed() == rhs.url.trimmed()
-        && lhs.enabled == rhs.enabled
-        && lhs.builtin == rhs.builtin
-        && lhs.customIcon.trimmed() == rhs.customIcon.trimmed()
-        && areSettingsRoutingRuleListsEqual(lhs.rules, rhs.rules);
-}
-
-inline bool areSettingsRoutingItemListsEqual(const QList<RoutingItem>& lhs, const QList<RoutingItem>& rhs)
-{
-    if (lhs.size() != rhs.size()) {
-        return false;
-    }
-
-    for (int index = 0; index < lhs.size(); ++index) {
-        if (!areSettingsRoutingItemsEqual(lhs.at(index), rhs.at(index))) {
-            return false;
-        }
-    }
-    return true;
-}
-
 // Every field the General page writes must be listed here. The apply step treats
 // "nothing this dialog owns changed" as a reason to return without saving, so a
 // field missing from this list makes a lone edit vanish: the checkbox is checked,
@@ -184,14 +159,9 @@ inline bool areSettingsTunFieldsEqual(const Config& previousConfig, const Config
 inline bool areSettingsRoutingFieldsEqual(const Config& previousConfig, const Config& updatedConfig)
 {
     return previousConfig.collection().routingModeId.trimmed() == updatedConfig.collection().routingModeId.trimmed()
-        && areSettingsRoutingItemListsEqual(
-            previousConfig.collection().customRoutingItems,
-            updatedConfig.collection().customRoutingItems)
         && areSettingsRoutingRuleListsEqual(
             previousConfig.collection().routingCustomRules,
-            updatedConfig.collection().routingCustomRules)
-        && previousConfig.ui().settingsRoutingRuleTabKey.trimmed()
-            == updatedConfig.ui().settingsRoutingRuleTabKey.trimmed();
+            updatedConfig.collection().routingCustomRules);
 }
 
 inline bool areSettingsOwnedFieldsEqual(const Config& previousConfig, const Config& updatedConfig)

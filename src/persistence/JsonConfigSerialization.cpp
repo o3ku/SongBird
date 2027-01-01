@@ -8,12 +8,15 @@
 
 namespace JsonConfigSerialization {
 
-Config parseConfig(const QJsonObject& root)
+Config parseConfig(const QJsonObject& root, bool* customRoutingModeRemoved)
 {
     Config config;
     JsonConfigRootSerialization::read(root, config.root());
     JsonConfigUiSerialization::read(root, config.ui());
-    JsonConfigCollectionSerialization::read(root, config.collection());
+    const bool removed = JsonConfigCollectionSerialization::read(root, config.collection());
+    if (customRoutingModeRemoved != nullptr) {
+        *customRoutingModeRemoved = removed;
+    }
     JsonConfigTunSerialization::read(root, config.tun());
     JsonConfigPolicySerialization::read(root, config.policy());
     return config;

@@ -323,13 +323,10 @@ set(SONGBIRD_SHARED_SOURCES
     subscription/SubscriptionYamlEscape.cpp
     subscription/SubscriptionImportTextParser.h
     subscription/SubscriptionImportTextParser.cpp
-    ui/dialogs/RoutingBaseRouteCard.h
-    ui/dialogs/RoutingBaseRouteCard.cpp
     ui/dialogs/RoutingCustomRuleSupport.h
     ui/dialogs/RoutingCustomRuleSupport.cpp
     ui/dialogs/RoutingSettingsPageWidget.h
     ui/dialogs/RoutingSettingsPageWidget.cpp
-    ui/dialogs/RoutingSettingsPageWidgetUi.cpp
     ui/theme/AppTheme.h
     ui/theme/AppTheme.cpp
     ui/theme/AppThemePalette.h
@@ -522,6 +519,8 @@ set(SONGBIRD_APP_SOURCES
     ui/dialogs/CoreSettingsPageSupport.cpp
     ui/dialogs/SubscriptionSettingsPageWidget.h
     ui/dialogs/SubscriptionSettingsPageWidget.cpp
+    ui/dialogs/SettingsAdvancedSection.h
+    ui/dialogs/SettingsAdvancedSection.cpp
     ui/dialogs/SettingsDialog.h
     ui/dialogs/SettingsDialog.cpp
     ui/dialogs/NetworkCheckDialog.h

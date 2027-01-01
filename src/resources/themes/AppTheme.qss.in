@@ -26,11 +26,9 @@ QToolBar#mainToolBar QToolButton:hover { background: @controlHover@; border-colo
 QToolBar#mainToolBar QToolButton:pressed { background: @accentPressed@; border-color: @focus@; }
 QToolBar#mainToolBar QToolButton:checked { border: none; }
 QToolBar#mainToolBar QComboBox { padding: 2px 4px 2px 6px; }
-QToolBar#mainToolBar QComboBox#routingModeCombo { background: @control@; border: 1px solid @buttonBorder@; padding: 2px 4px 2px 6px; }
 QToolBar#mainToolBar QComboBox:hover { background: @controlHover@; border-color: @buttonBorderHover@; }
 QToolBar#mainToolBar QToolButton#subButton, QToolBar#mainToolBar QToolButton#settingButton, QToolBar#mainToolBar QToolButton#routingButton, QToolBar#mainToolBar QToolButton#helpButton { background: @surface@; border: 1px solid @toolbarButtonBorder@; }
 QToolBar#mainToolBar QToolButton#settingButton, QToolBar#mainToolBar QToolButton#subButton, QToolBar#mainToolBar QToolButton#routingButton, QToolBar#mainToolBar QToolButton#helpButton { border-color: transparent; }
-QToolBar#mainToolBar QComboBox#routingModeCombo:hover { background: @controlHover@; border: 1px solid @buttonBorderHover@; }
 QToolBar#mainToolBar QToolButton#subButton:hover, QToolBar#mainToolBar QToolButton#settingButton:hover, QToolBar#mainToolBar QToolButton#routingButton:hover, QToolBar#mainToolBar QToolButton#helpButton:hover { background: @controlHover@; border: 1px solid @buttonBorderHover@; }
 QToolBar#mainToolBar QToolButton#subButton:pressed, QToolBar#mainToolBar QToolButton#settingButton:pressed, QToolBar#mainToolBar QToolButton#routingButton:pressed, QToolBar#mainToolBar QToolButton#helpButton:pressed { background: @accentPressed@; border: 1px solid @focus@; }
 QToolBar#mainToolBar QToolButton[toolbarMenuButton="true"]::menu-indicator { image: none; }
@@ -40,11 +38,12 @@ QToolBar#mainToolBar QToolButton#proxyToggleButton:pressed, QToolBar#mainToolBar
 QToolBar#mainToolBar QToolButton#proxyToggleButton:checked, QToolBar#mainToolBar QToolButton#tunToggleButton:checked { background: @activeBackground@; color: @tabSelectedText@; border: 1px solid @accent@; }
 QToolBar#mainToolBar QToolButton#proxyToggleButton:checked:hover, QToolBar#mainToolBar QToolButton#tunToggleButton:checked:hover { border: 1px solid @focus@; }
 QToolBar#mainToolBar QToolButton#proxyToggleButton:disabled, QToolBar#mainToolBar QToolButton#tunToggleButton:disabled { color: @textSubtle@; border-color: @runtimeDisabledBorder@; }
-QToolBar#mainToolBar QToolButton#qrCodeButton { background: @control@; border: 1px solid @buttonBorder@; }
-QToolBar#mainToolBar QToolButton#qrCodeButton:hover { background: @controlHover@; border: 1px solid @buttonBorderHover@; }
-QToolBar#mainToolBar QToolButton#qrCodeButton:pressed { background: @qrPressedBackground@; border: 1px solid @focus@; }
-QToolBar#mainToolBar QToolButton#qrCodeButton:checked { background: @accentSoft@; border: 1px solid @accent@; }
-QToolBar#mainToolBar QToolButton#qrCodeButton:checked:hover { background: @accentSoft@; border: 1px solid @focus@; }
+QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton { background: @control@; border: 1px solid @buttonBorder@; border-radius: 0px; padding: 2px 10px; margin: 0px; }
+QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton[capsulePosition="first"] { border-top-left-radius: 4px; border-bottom-left-radius: 4px; }
+QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton[capsulePosition="middle"] { border-left: none; border-right: none; }
+QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton[capsulePosition="last"] { border-top-right-radius: 4px; border-bottom-right-radius: 4px; }
+QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton:hover { background: @controlHover@; }
+QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton:checked { background: @activeBackground@; color: @tabSelectedText@; border-color: @accent@; }
 QComboBox, QLineEdit, QSpinBox, QListView, QTableView, QTableWidget, QMenu, QTabWidget::pane { background: @surface@; border: 1px solid @border@; border-radius: 0px; }
 QTextEdit { background: @surface@; border: 1px solid @border@; border-radius: 0px; }
 QComboBox, QLineEdit, QSpinBox { padding: 2px 4px; }
@@ -79,6 +78,9 @@ QTableView#serverTableView[serverTableStyle="true"][compactServerTable="true"] {
 QTableWidget#uwpLoopbackTable[serverTableStyle="true"] { border: 1px solid @border@; }
 QSplitter#rootSplitter { background: @surface@; }
 QWidget#settingsStackContainer { background: @surface@; border: none; }
+QToolButton[settingsAdvancedToggle="true"] { background: transparent; border: none; padding: 2px 0px; color: @text@; }
+QToolButton[settingsAdvancedToggle="true"]:hover { background: transparent; color: @accent@; }
+QToolButton[settingsAdvancedToggle="true"]:checked { background: transparent; border: none; color: @text@; }
 QWidget#settingsTabBarContainer { background: transparent; border: none; border-bottom: 1px solid @panelBorder@; }
 QWidget#subscriptionTabBarContainer { background: @sectionHeader@; border: none; border-top: 1px solid @borderMuted@; border-bottom: 1px solid @border@; }
 QToolButton#compactSubscriptionHeader { background: @surface@; border: 1px solid @border@; color: @textMuted@; text-align: left; padding: 4px 10px; }
@@ -86,9 +88,8 @@ QToolButton#compactSubscriptionHeader:hover { background: @surfaceMuted@; border
 QToolButton#compactSubscriptionHeader[expanded="true"] { background: @navigationSelectedBackground@; border: 1px solid @navigationSelectedBorder@; color: @navigationSelectedText@; font-weight: 700; }
 QToolButton#compactSubscriptionHeader[expanded="true"]:hover { background: @navigationSelectedBackground@; border: 1px solid @focus@; color: @navigationSelectedText@; }
 QWidget#settingsActionBar { background: @surface@; border: none; border-top: 1px solid @panelBorder@; }
-QTabWidget#routingCustomRuleTabs::pane { background: @surface@; border: none; }
 QTabWidget#coreDetailTabs::pane { background: @surface@; border: none; }
-QTabBar#settingsTabBar, QTabBar#subscriptionTabBar, QTabWidget#routingCustomRuleTabs QTabBar { background: transparent; border: none; }
+QTabBar#settingsTabBar, QTabBar#subscriptionTabBar { background: transparent; border: none; }
 /* The two scroll buttons of an overflowing tab bar are plain QToolButtons created by QTabBar itself,
    and it lays them out 16px wide. The unscoped QToolButton rule above gives every tool button 8px of
    horizontal padding, and QStyleSheetStyle paints the arrow into the rule's contents rect, so at 16px
@@ -138,16 +139,11 @@ QToolButton#groupByLocationButton:checked { background: @accent@; }
 QTabBar#settingsTabBar::tab:selected { background: @activeBackground@; color: @tabSelectedText@; }
 QTabBar#subscriptionTabBar::tab:selected { background: @navigationSelectedBackground@; border: 1px solid @navigationSelectedBorder@; color: @navigationSelectedText@; }
 QTabBar#settingsTabBar::tab:hover:!selected, QTabBar#subscriptionTabBar::tab:hover:!selected { background: @surfaceMuted@; color: @text@; }
-QTabWidget#routingCustomRuleTabs QTabBar { background: transparent; border: 1px solid @border@; }
-QWidget[routingCustomRulePage="true"] { background: @surface@; border: none; border-left: 1px solid @border@; border-right: 1px solid @border@; border-bottom: 1px solid @border@; }
 QTabWidget#coreDetailTabs QTabBar { background: transparent; border: 1px solid @border@; }
 QTabWidget#coreDetailTabs QWidget[coreDetailPage="true"] { background: @surface@; border: none; border-left: 1px solid @border@; border-right: 1px solid @border@; border-bottom: 1px solid @border@; }
 QTabWidget#coreDetailTabs QTabBar::tab { background: transparent; color: @textMuted@; font-weight: 400; padding: 6px 18px 4px 18px; margin: 0px 0px 1px 0px; border: none; border-bottom: 2px solid transparent; outline: none; }
 QTabWidget#coreDetailTabs QTabBar::tab:selected { color: @accent@; border-bottom: 2px solid @accent@; }
 QTabWidget#coreDetailTabs QTabBar::tab:hover:!selected { color: @text@; border-bottom: 2px solid @inputBorderHover@; }
-QTabWidget#routingCustomRuleTabs QTabBar::tab { background: transparent; color: @textMuted@; font-weight: 400; padding: 6px 18px 4px 18px; margin: 0px 0px 1px 0px; border: none; border-bottom: 2px solid transparent; outline: none; }
-QTabWidget#routingCustomRuleTabs QTabBar::tab:selected { color: @accent@; border-bottom: 2px solid @accent@; }
-QTabWidget#routingCustomRuleTabs QTabBar::tab:hover:!selected { color: @text@; border-bottom: 2px solid @inputBorderHover@; }
 #serverHeaderRow { background: @sectionHeader@; }
 #serverHeaderRow { border-bottom: 1px solid @border@; }
 /* In location mode the line between the tab bar and the server table turns accent green: this
@@ -190,7 +186,7 @@ QToolButton#logStickToBottomButton:checked { background: @selection@; border: 1p
 QToolButton#logStickToBottomButton:checked:hover { background: @selection@; border: 1px solid @accentHover@; }
 #logPanel { background: transparent; border: none; border-bottom: 1px solid @border@; }
 #qrPanel { background: @surface@; }
-QWidget#shareContentPanel, QPlainTextEdit#shareLinkLabel { background: @surface@; }
+QWidget#shareContentPanel { background: @surface@; }
 QListView#logView { background: @sectionBody@; border: none; border-radius: 0px; padding: 0px; }
 QComboBox#uaCombo { border: none; background: transparent; padding: 0px 18px 0px 4px; }
 QComboBox#uaCombo::drop-down { subcontrol-origin: padding; subcontrol-position: top right; border: none; background: transparent; width: 18px; }
@@ -201,7 +197,6 @@ QLabel#logTitleLabel { color: @textMuted@; font-weight: 600; }
 QLabel#aboutTitleLabel { font-size: @fontSizeAboutTitle@px; font-weight: 700; }
 QLabel#aboutRepoUrlValueLabel { color: @link@; }
 QLabel#qrPlaceholder { border: none; background: @surface@; color: @textSubtle@; border-radius: 0px; }
-QPlainTextEdit#shareLinkLabel { border: none; color: @textMuted@; padding: 0px; border-radius: 0px; }
 QStatusBar { background: @surfaceMuted@; border: none; font-size: @fontSize@pt; }
 QStatusBar::item { border: none; }
 QStatusBar QLabel { color: @textMuted@; padding: 0 4px; font-size: @fontSize@pt; }
@@ -228,7 +223,6 @@ QMenu::item:disabled { color: @textSubtle@; background: transparent; }
 QMenu::separator { height: 1px; background: @menuSeparator@; margin: 4px 0px; }
 QCheckBox { color: @text@; }
 QCheckBox:disabled { color: @textSubtle@; }
-QPushButton[baseRouteCard="true"] { text-align: left; padding: 8px; }
 /* 12px track with a 1px inset leaves an 11px handle, above the 10px
    minimum for a reliably grabbable scrollbar. */
 QScrollBar:vertical { background: transparent; width: 12px; margin: 6px 1px 6px 0; }

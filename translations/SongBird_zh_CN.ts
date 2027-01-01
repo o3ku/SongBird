@@ -1499,40 +1499,12 @@ Open the package now? It will mount in Finder — drag SongBird to Applications 
         <translation>（留空 = 不使用多路复用）</translation>
     </message>
     <message>
-        <source>Comma-separated IPs, CIDR or geoip: entries; empty = no expectation</source>
-        <translation>以逗号分隔的 IP、CIDR 或 geoip: 条目；留空 = 不做预期</translation>
-    </message>
-    <message>
-        <source>Direct Expected IPs entry "%1" is not valid. Use comma-separated IP addresses, CIDR ranges such as 1.2.3.0/24, or geoip: entries such as geoip:private - or leave it empty.</source>
-        <translation>直连预期 IP 条目“%1”无效。请使用逗号分隔的 IP 地址、CIDR 范围（如 1.2.3.0/24）或 geoip: 条目（如 geoip:private），或留空。</translation>
-    </message>
-    <message>
         <source>Install and update start immediately and are not undone by Cancel. The other options on this page are saved when you click OK.</source>
         <translation>安装和更新会立即开始，点“取消”不会撤销。本页其他选项在点击“确定”时保存。</translation>
     </message>
     <message>
-        <source>Leave empty to use the direct DNS</source>
-        <translation>留空则使用直连 DNS</translation>
-    </message>
-    <message>
-        <source>Proxy Server DNS is not a valid DNS address. Use an IP/hostname, optionally with a port, or a URL such as https://1.1.1.1/dns-query - or leave it empty to use the direct DNS.</source>
-        <translation>代理服务器 DNS 不是有效的 DNS 地址。请使用 IP/主机名（可带端口），或 https://1.1.1.1/dns-query 这样的 URL；留空则使用直连 DNS。</translation>
-    </message>
-    <message>
-        <source>Requires FakeIP on the DNS page.</source>
-        <translation>需要在 DNS 页启用 FakeIP。</translation>
-    </message>
-    <message>
         <source>Requires TUN mode on the TUN page.</source>
         <translation>需要在 TUN 页启用 TUN 模式。</translation>
-    </message>
-    <message>
-        <source>Which core handles each protocol. Saved when you click OK.</source>
-        <translation>每种协议由哪个核心处理。点击“确定”时保存。</translation>
-    </message>
-    <message>
-        <source>Block binding query</source>
-        <translation>阻止绑定查询</translation>
     </message>
     <message>
         <source>Checking...</source>
@@ -1541,10 +1513,6 @@ Open the package now? It will mount in Finder — drag SongBird to Applications 
     <message>
         <source>Comma-separated IPs</source>
         <translation>用逗号分隔的 IP</translation>
-    </message>
-    <message>
-        <source>Direct Expected IPs</source>
-        <translation>直连预期 IP</translation>
     </message>
     <message>
         <source>Failed</source>
@@ -1567,48 +1535,8 @@ Open the package now? It will mount in Finder — drag SongBird to Applications 
         <translation>正在下载...</translation>
     </message>
     <message>
-        <source>By Protocol</source>
-        <translation>按协议设置</translation>
-    </message>
-    <message>
-        <source>By Core</source>
-        <translation>按核心设置</translation>
-    </message>
-    <message>
-        <source>Global FakeIP</source>
-        <translation>全局 FakeIP</translation>
-    </message>
-    <message>
         <source>Install</source>
         <translation>安装</translation>
-    </message>
-    <message>
-        <source>Parallel DNS query</source>
-        <translation>并行 DNS 查询</translation>
-    </message>
-    <message>
-        <source>Proxy Server DNS</source>
-        <translation>代理服务器 DNS</translation>
-    </message>
-    <message>
-        <source>Resolve every domain through FakeIP, not only proxied ones. Requires FakeIP on the DNS page.</source>
-        <translation>将所有域名都通过 FakeIP 解析，而不仅是代理的域名。需要先在 DNS 页面启用 FakeIP。</translation>
-    </message>
-    <message>
-        <source>Resolves the proxy server&apos;s own hostname. Empty uses the direct DNS.</source>
-        <translation>解析代理服务器自身的主机名。留空则使用直连 DNS。</translation>
-    </message>
-    <message>
-        <source>Serve stale DNS cache</source>
-        <translation>提供过期 DNS 缓存</translation>
-    </message>
-    <message>
-        <source>Set All</source>
-        <translation>全部设为</translation>
-    </message>
-    <message>
-        <source>Set all protocols to %1</source>
-        <translation>将所有协议设为使用 %1</translation>
     </message>
     <message>
         <source>Mux Protocol</source>
@@ -1629,10 +1557,6 @@ Open the package now? It will mount in Finder — drag SongBird to Applications 
     <message>
         <source>Update</source>
         <translation>更新</translation>
-    </message>
-    <message>
-        <source>Advanced: assign a core per protocol</source>
-        <translation>高级：按协议指定内核</translation>
     </message>
     <message>
         <source>Another core is being updated.</source>
@@ -1665,6 +1589,18 @@ Open the package now? It will mount in Finder — drag SongBird to Applications 
     <message>
         <source>%1 of %2 downloaded (%3%)</source>
         <translation>已下载 %1 / %2（%3%）</translation>
+    </message>
+    <message>
+        <source>Preferred core</source>
+        <translation>首选核心</translation>
+    </message>
+    <message>
+        <source>Automatic</source>
+        <translation>自动</translation>
+    </message>
+    <message>
+        <source>Automatic picks the recommended core for each protocol. Choosing a core uses it for every protocol it supports.</source>
+        <translation>自动会为每种协议选择推荐的核心；选择某个核心后，它支持的协议都由它处理。</translation>
     </message>
 </context>
 <context>
@@ -2016,14 +1952,6 @@ The running core will be stopped before installation if needed.</source>
         <translation>（留空 = 由核心决定）</translation>
     </message>
     <message>
-        <source>Address Family</source>
-        <translation>地址族</translation>
-    </message>
-    <message>
-        <source>DNS Servers</source>
-        <translation>DNS 服务器</translation>
-    </message>
-    <message>
         <source>Domain strategy for direct connections</source>
         <translation>直连的域名策略</translation>
     </message>
@@ -2034,10 +1962,6 @@ The running core will be stopped before installation if needed.</source>
     <message>
         <source>FakeIP answers with placeholder addresses and resolves the real address at the proxy, so routing can still see the domain name.</source>
         <translation>FakeIP 以占位地址应答，在代理处解析真实地址，这样路由仍能看到域名。</translation>
-    </message>
-    <message>
-        <source>Hosts and FakeIP</source>
-        <translation>Hosts 与 FakeIP</translation>
     </message>
     <message>
         <source>Leave a field empty to use the built-in default for that role.</source>
@@ -2103,7 +2027,59 @@ The running core will be stopped before installation if needed.</source>
         <translation>使用系统 hosts 文件</translation>
     </message>
     
-        </context>
+            <message>
+        <source>Comma-separated IPs, CIDR or geoip: entries; empty = no expectation</source>
+        <translation>以逗号分隔的 IP、CIDR 或 geoip: 条目；留空 = 不做预期</translation>
+    </message>
+    <message>
+        <source>Direct Expected IPs entry "%1" is not valid. Use comma-separated IP addresses, CIDR ranges such as 1.2.3.0/24, or geoip: entries such as geoip:private - or leave it empty.</source>
+        <translation>直连预期 IP 条目“%1”无效。请使用逗号分隔的 IP 地址、CIDR 范围（如 1.2.3.0/24）或 geoip: 条目（如 geoip:private），或留空。</translation>
+    </message>
+    <message>
+        <source>Leave empty to use the direct DNS</source>
+        <translation>留空则使用直连 DNS</translation>
+    </message>
+    <message>
+        <source>Proxy Server DNS is not a valid DNS address. Use an IP/hostname, optionally with a port, or a URL such as https://1.1.1.1/dns-query - or leave it empty to use the direct DNS.</source>
+        <translation>代理服务器 DNS 不是有效的 DNS 地址。请使用 IP/主机名（可带端口），或 https://1.1.1.1/dns-query 这样的 URL；留空则使用直连 DNS。</translation>
+    </message>
+    <message>
+        <source>Block binding query</source>
+        <translation>阻止绑定查询</translation>
+    </message>
+    <message>
+        <source>Direct Expected IPs</source>
+        <translation>直连预期 IP</translation>
+    </message>
+    <message>
+        <source>Global FakeIP</source>
+        <translation>全局 FakeIP</translation>
+    </message>
+    <message>
+        <source>Parallel DNS query</source>
+        <translation>并行 DNS 查询</translation>
+    </message>
+    <message>
+        <source>Proxy Server DNS</source>
+        <translation>代理服务器 DNS</translation>
+    </message>
+    <message>
+        <source>Resolve every domain through FakeIP, not only proxied ones. Requires FakeIP above.</source>
+        <translation>将所有域名都通过 FakeIP 解析，而不仅是代理的域名。需要先在 DNS 页面启用 FakeIP。</translation>
+    </message>
+    <message>
+        <source>Serve stale DNS cache</source>
+        <translation>提供过期 DNS 缓存</translation>
+    </message>
+    <message>
+        <source>Requires FakeIP above.</source>
+        <translation>需要先启用上面的 FakeIP。</translation>
+    </message>
+    <message>
+        <source>Resolves the proxy server&apos;s own hostname. Empty uses the direct DNS.</source>
+        <translation>解析代理服务器自身的主机名。留空则使用直连 DNS。</translation>
+    </message>
+</context>
 <context>
     <name>GeneralSettingsPageWidget</name>
     <message>
@@ -2115,24 +2091,12 @@ The running core will be stopped before installation if needed.</source>
         <translation>（留空 = 使用各节点自己的指纹）</translation>
     </message>
     <message>
-        <source>Advanced</source>
-        <translation>高级</translation>
-    </message>
-    <message>
-        <source>Basic</source>
-        <translation>基本</translation>
-    </message>
-    <message>
         <source>Browser TLS fingerprint presented by default when a node does not specify one.</source>
         <translation>节点未指定时默认呈现的浏览器 TLS 指纹。</translation>
     </message>
     <message>
         <source>Leave empty to use the built-in default</source>
         <translation>留空则使用内置默认值</translation>
-    </message>
-    <message>
-        <source>New terminals, and programs they start, will route through the proxy while it is running. Terminals that are already open are unaffected, and your previous values are restored when the proxy stops.</source>
-        <translation>代理运行期间，新开的终端及其启动的程序将经代理联网。已打开的终端不受影响；代理停止时恢复你原来的值。</translation>
     </message>
     <message>
         <source>Other devices on your local network can then use this proxy. Only enable it on networks you trust: anyone who can reach the local port can send traffic through your node.</source>
@@ -2153,14 +2117,6 @@ The running core will be stopped before installation if needed.</source>
     <message>
         <source>Start SongBird automatically when I sign in</source>
         <translation>登录时自动启动 SongBird</translation>
-    </message>
-    <message>
-        <source>Startup</source>
-        <translation>启动</translation>
-    </message>
-    <message>
-        <source>Traffic and Security</source>
-        <translation>流量与安全</translation>
     </message>
     <message>
         <source>Use the sniffed domain only to choose the route</source>
@@ -2285,10 +2241,6 @@ The running core will be stopped before installation if needed.</source>
     <message>
         <source>Backups are kept in %1. No backup yet.</source>
         <translation>备份保存在 %1。尚无备份。</translation>
-    </message>
-    <message>
-        <source>Configuration Backup</source>
-        <translation>配置备份</translation>
     </message>
     <message>
         <source>Backups to keep</source>
@@ -2456,6 +2408,10 @@ The running core will be stopped before installation if needed.</source>
 </context>
 <context>
     <name>JsonConfigRepository</name>
+    <message>
+        <source>Custom routing modes were removed; the routing mode was switched to Rule. Custom rules were kept.</source>
+        <translation>自定义路由模式已被移除，路由模式已切换为规则。自定义规则已保留。</translation>
+    </message>
     <message>
         <source>Failed to lock the configuration file for saving: %1</source>
         <translation>无法锁定配置文件以保存：%1</translation>
@@ -3941,45 +3897,18 @@ Switch this protocol to %3?</source>
     </message>
 </context>
 <context>
-    <name>RoutingBaseRouteCard</name>
-    <message>
-        <source>Port: %1</source>
-        <translation>端口：%1</translation>
-    </message>
-    <message>
-        <source>Network: %1</source>
-        <translation>网络：%1</translation>
-    </message>
-    <message>
-        <source>Protocol: %1</source>
-        <translation>协议：%1</translation>
-    </message>
-    <message>
-        <source>Process: %1</source>
-        <translation>进程：%1</translation>
-    </message>
+    <name>RoutingProfiles</name>
     <message>
         <source>Rule</source>
         <translation>规则</translation>
     </message>
     <message>
-        <source>Route %1</source>
-        <translation>路由 %1</translation>
-    </message>
-</context>
-<context>
-    <name>RoutingProfiles</name>
-    <message>
-        <source>Bypass CN</source>
-        <translation>绕过 CN</translation>
-    </message>
-    <message>
-        <source>Blacklist</source>
-        <translation>黑名单</translation>
-    </message>
-    <message>
         <source>Global</source>
         <translation>全局</translation>
+    </message>
+    <message>
+        <source>Direct</source>
+        <translation>直连</translation>
     </message>
 </context>
 <context>
@@ -3993,14 +3922,6 @@ Switch this protocol to %3?</source>
         <translation>路由模式已切换。</translation>
     </message>
     <message>
-        <source>Routing settings saved.</source>
-        <translation>路由设置已保存。</translation>
-    </message>
-    <message>
-        <source>Failed to save routing settings.</source>
-        <translation>保存路由设置失败。</translation>
-    </message>
-    <message>
         <source>Failed to save the selected routing mode.</source>
         <translation>保存所选路由模式失败。</translation>
     </message>
@@ -4008,100 +3929,24 @@ Switch this protocol to %3?</source>
 <context>
     <name>RoutingSettingsPageWidget</name>
     <message>
-        <source>%1 port "%2" is not a valid port or range (1-65535).</source>
-        <translation>%1 端口“%2”不是有效的端口或范围（1-65535）。</translation>
+        <source>Custom rules apply before the routing mode. One per line: domain, IP/CIDR, or a geosite:/geoip:/process: prefix.</source>
+        <translation>自定义规则在路由模式之前生效。每行一条：域名、IP/CIDR，或 geosite:/geoip:/process: 前缀。</translation>
     </message>
     <message>
-        <source>%1 port "%2" is not valid. Use ports from 1 to 65535, separated by commas, with ranges like 8000-9000 - or leave it empty to match any port.</source>
-        <translation>%1 端口“%2”无效。请使用 1 到 65535 的端口，以逗号分隔，可用 8000-9000 这样的范围；留空则匹配任意端口。</translation>
+        <source>Always Proxy</source>
+        <translation>总是代理</translation>
     </message>
     <message>
-        <source>%1 protocol "%2" is not one a core can match.</source>
-        <translation>%1 协议“%2”不是核心能匹配的协议。</translation>
+        <source>Always Direct</source>
+        <translation>总是直连</translation>
     </message>
     <message>
-        <source>%1 protocol "%2" is not one a core can match. Use one per line from: tcp, udp, http, tls, quic, dns, stun, dtls, ssh, rdp, ntp, bittorrent - or leave it empty to match any protocol.</source>
-        <translation>%1 协议“%2”不是核心能匹配的协议。每行填一个，可选：tcp、udp、http、tls、quic、dns、stun、dtls、ssh、rdp、ntp、bittorrent；留空则匹配任意协议。</translation>
+        <source>Always Block</source>
+        <translation>总是拦截</translation>
     </message>
     <message>
-        <source>443, 8000-9000 (empty = any)</source>
-        <translation>443、8000-9000（留空 = 任意）</translation>
-    </message>
-    <message>
-        <source>Custom rules are checked before the base route above. Leave a column empty to match everything in that column.</source>
-        <translation>自定义规则在上面的基础路由之前检查。某列留空则匹配该列的全部内容。</translation>
-    </message>
-    <message>
-        <source>tcp
-udp
-(one per line; empty = any)</source>
-        <translation>tcp
-udp
-（每行一个；留空 = 任意）</translation>
-    </message>
-    <message>
-        <source>Base Route</source>
-        <translation>基础路由</translation>
-    </message>
-    <message>
-        <source>Base Route (No Presets Configured)</source>
-        <translation>基础路由（未配置预设）</translation>
-    </message>
-    <message>
-        <source>No base routing preset is configured. Custom rules below are still applied.</source>
-        <translation>未配置基础路由预设。下面的自定义规则仍会生效。</translation>
-    </message>
-    <message>
-        <source>Custom Rules</source>
-        <translation>自定义规则</translation>
-    </message>
-    <message>
-        <source>Custom Rules (Still Applied)</source>
-        <translation>自定义规则（仍会生效）</translation>
-    </message>
-    <message>
-        <source>Custom rules are evaluated before the selected base route.</source>
-        <translation>自定义规则会先于所选基础路由进行匹配。</translation>
-    </message>
-    <message>
-        <source>Custom rules are applied even when no base routing preset is configured.</source>
-        <translation>即使未配置基础路由预设，自定义规则仍会生效。</translation>
-    </message>
-    <message>
-        <source>Protocol</source>
-        <translation>协议</translation>
-    </message>
-    <message>
-        <source>Port</source>
-        <translation>端口</translation>
-    </message>
-    <message>
-        <source>Domain</source>
-        <translation>域名</translation>
-    </message>
-    <message>
-        <source>Process</source>
-        <translation>进程</translation>
-    </message>
-    <message>
-        <source>IP</source>
-        <translation>IP</translation>
-    </message>
-    <message>
-        <source>%1 &quot;%2&quot;: &quot;%3&quot; is not a prefix any core understands.</source>
-        <translation>%1 &quot;%2&quot;：&quot;%3&quot; 不是任何核心能够识别的前缀。</translation>
-    </message>
-    <message>
-        <source>%1 &quot;%2&quot;: no value after &quot;%3&quot;.</source>
-        <translation>%1 &quot;%2&quot;：&quot;%3&quot; 后面没有内容。</translation>
-    </message>
-    <message>
-        <source>%1 &quot;%2&quot;: &quot;%3&quot; is approximated with a keyword match.</source>
-        <translation>%1 &quot;%2&quot;：&quot;%3&quot; 将以关键字匹配的方式近似处理。</translation>
-    </message>
-    <message>
-        <source>%1 &quot;%2&quot;: &quot;%3&quot; rule sets are not applied by mihomo or sing-box.</source>
-        <translation>%1 &quot;%2&quot;：&quot;%3&quot; 规则集不会被 mihomo 或 sing-box 应用。</translation>
+        <source>Invalid routing entry: %1</source>
+        <translation>无效的路由条目：%1</translation>
     </message>
 </context>
 <context>
@@ -4375,24 +4220,28 @@ This setting still controls the fallback when the whole group fails.</source>
 <context>
     <name>SharePanelWidget</name>
     <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
         <source>QR preview placeholder</source>
         <translation>二维码预览占位区</translation>
+    </message>
+    <message>
+        <source>Click to copy %1 URLs</source>
+        <translation>点击复制 %1 条 URL</translation>
+    </message>
+    <message>
+        <source>Click to copy URL</source>
+        <translation>点击复制 URL</translation>
     </message>
     <message>
         <source>QR preview unavailable for this server.</source>
         <translation>当前服务器无法生成二维码预览。</translation>
     </message>
     <message>
-        <source>Click the link to copy it.</source>
-        <translation>点击链接即可复制。</translation>
-    </message>
-    <message>
-        <source>Click a link to copy it.</source>
-        <translation>点击链接即可复制。</translation>
-    </message>
-    <message>
-        <source>QR code shows link 1 of %1. Click a link to copy it.</source>
-        <translation>二维码显示第 1 条链接（共 %1 条）。点击任意链接即可复制。</translation>
+        <source>QR code shows link 1 of %1.</source>
+        <translation>二维码显示第 1 条链接（共 %1 条）。</translation>
     </message>
     <message>
         <source>QR code for link 1 of %1
@@ -4401,8 +4250,8 @@ This setting still controls the fallback when the whole group fails.</source>
 %2</translation>
     </message>
     <message>
-        <source>Copied link %1 of %2.</source>
-        <translation>已复制第 %1 条链接（共 %2 条）。</translation>
+        <source>Copied %1 links.</source>
+        <translation>已复制 %1 条链接。</translation>
     </message>
     <message>
         <source>Copied.</source>
@@ -5076,10 +4925,6 @@ This setting still controls the fallback when the whole group fails.</source>
         <translation>（留空 = 核心默认）</translation>
     </message>
     <message>
-        <source>Advanced</source>
-        <translation>高级</translation>
-    </message>
-    <message>
         <source>Auto (core default)</source>
         <translation>自动（核心默认）</translation>
     </message>
@@ -5142,10 +4987,6 @@ This setting still controls the fallback when the whole group fails.</source>
     <message>
         <source>System uses the operating system's network stack; gVisor is a user-space stack that can help when the system stack misbehaves; mixed combines both. Leave it on system unless you have a reason to change it.</source>
         <translation>system 使用操作系统的网络栈；gVisor 是用户态网络栈，系统栈异常时可能有帮助；mixed 结合两者。除非有理由修改，否则保持 system。</translation>
-    </message>
-    <message>
-        <source>TUN Mode</source>
-        <translation>TUN 模式</translation>
     </message>
     <message>
         <source>Turn on TUN mode above to change the options below.</source>
@@ -5971,6 +5812,13 @@ Fix the reason above, then import again. The log panel below has the full report
     <message>
         <source>%1h %2m</source>
         <translation>%1时 %2分</translation>
+    </message>
+</context>
+<context>
+    <name>SettingsAdvancedSection</name>
+    <message>
+        <source>Advanced</source>
+        <translation>高级</translation>
     </message>
 </context>
 </TS>

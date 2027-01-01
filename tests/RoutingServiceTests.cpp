@@ -1,8 +1,10 @@
 #include <QtTest>
 
 #include "domain/models/Config.h"
+#include "domain/models/RoutingProfiles.h"
 #include "persistence/IConfigRepository.h"
 #include "services/RoutingService.h"
+#include "ui/dialogs/RoutingCustomRuleSupport.h"
 
 namespace {
 
@@ -22,22 +24,13 @@ public:
     QString lastLoadError_;
 };
 
-RoutingItem makeItem(const QString& remarks, const QList<RoutingRule>& rules = {})
-{
-    RoutingItem item;
-    item.remarks = remarks;
-    item.enabled = true;
-    item.locked = false;
-    item.rules = rules;
-    return item;
-}
-
 RoutingRule makeRule(const QString& outboundTag,
     const QStringList& domain = {},
     const QStringList& ip = {},
     const QStringList& process = {})
 {
     RoutingRule rule;
+    rule.type = QStringLiteral("field");
     rule.outboundTag = outboundTag;
     rule.domain = domain;
     rule.ip = ip;
@@ -52,238 +45,166 @@ class RoutingServiceTests : public QObject {
     Q_OBJECT
 
 private slots:
-    void saveRoutingTrimsRemarksAndRemovesEmptyRules();
-    void saveRoutingDeduplicatesValues();
-    void saveRoutingRemovesUnmeaningfulRules();
-    void saveRoutingLocksSelectedIndex();
-    void saveRoutingClampsInvalidSelectedIndex();
-    void saveRoutingReturnsFailWhenRepositorySaveFails();
-    void setRoutingModeBasicUnlocksAllItems();
-    void setRoutingModeAdvancedLocksSelectedIndex();
-    void setRoutingModeAdvancedClampsNegativeIndex();
-    void selectRoutingLocksOnlySelectedIndex();
-    void selectRoutingFailsWithNoItems();
-    void normalizeValuesRemovesEmptyAndDuplicates();
-    void isMeaningfulRuleRejectsEmptyRule();
-    void isMeaningfulRuleAcceptsRuleWithOnlyOutboundTag();
+    void setRoutingModeSwitchesAndSaves();
+    void setRoutingModeRejectsUnknownAndEmpty();
+    void setRoutingModeReportsSaveFailure();
+    void legacyBuiltinModesMigrateToRule();
+    void customModeFallsBackToRuleAndReports();
+    void builtinModesAreRuleGlobalDirect();
+    void customRuleLinesRoundTripMixedKinds();
+    void customRulePreservedRulesKeepPosition();
 };
 
-void RoutingServiceTests::saveRoutingTrimsRemarksAndRemovesEmptyRules()
+void RoutingServiceTests::setRoutingModeSwitchesAndSaves()
 {
     MockConfigRepository mock;
     RoutingService service(mock);
 
     Config config;
-    QList<RoutingItem> items;
-    items.append(makeItem(QStringLiteral("  proxy  ")));
-    items[0].rules.append(makeRule(QStringLiteral("proxy"), {QStringLiteral("  google.com  ")}));
-    items[0].rules.append(RoutingRule{});
-
-    const OperationResult result = service.saveRouting(config, items, true, 0);
+    const OperationResult result = service.setRoutingMode(config, QStringLiteral("builtin:global"));
     QVERIFY(result.success);
-    QCOMPARE(mock.config_.collection().customRoutingItems[0].remarks, QStringLiteral("proxy"));
-    QCOMPARE(mock.config_.collection().customRoutingItems[0].rules.size(), 1);
-    QCOMPARE(mock.config_.collection().customRoutingItems[0].rules[0].domain, QStringList{QStringLiteral("google.com")});
+    QCOMPARE(config.collection().routingModeId, QStringLiteral("builtin:global"));
+    QCOMPARE(mock.config_.collection().routingModeId, QStringLiteral("builtin:global"));
+
+    const OperationResult direct = service.selectRouting(config, QStringLiteral("builtin:direct"));
+    QVERIFY(direct.success);
+    QCOMPARE(config.collection().routingModeId, QStringLiteral("builtin:direct"));
 }
 
-void RoutingServiceTests::saveRoutingDeduplicatesValues()
+void RoutingServiceTests::setRoutingModeRejectsUnknownAndEmpty()
 {
     MockConfigRepository mock;
     RoutingService service(mock);
 
     Config config;
-    QList<RoutingItem> items;
-    items.append(makeItem(QStringLiteral("test")));
-    items[0].rules.append(makeRule(QStringLiteral("direct"),
-        {QStringLiteral("a.com"), QStringLiteral("a.com"), QStringLiteral("b.com")}));
-
-    const OperationResult result = service.saveRouting(config, items, true, 0);
-    QVERIFY(result.success);
-    const QStringList expected = {QStringLiteral("a.com"), QStringLiteral("b.com")};
-    QCOMPARE(mock.config_.collection().customRoutingItems[0].rules[0].domain, expected);
+    QVERIFY(!service.setRoutingMode(config, QStringLiteral("missing")).success);
+    QVERIFY(!service.setRoutingMode(config, QString()).success);
+    QVERIFY(!service.setRoutingMode(config, QStringLiteral("custom:1")).success);
+    QCOMPARE(config.collection().routingModeId, QStringLiteral("builtin:rule"));
 }
 
-void RoutingServiceTests::saveRoutingRemovesUnmeaningfulRules()
-{
-    MockConfigRepository mock;
-    RoutingService service(mock);
-
-    Config config;
-    QList<RoutingItem> items;
-    items.append(makeItem(QStringLiteral("test")));
-    RoutingRule emptyRule;
-    emptyRule.type = QStringLiteral("  ");
-    items[0].rules.append(emptyRule);
-
-    const OperationResult result = service.saveRouting(config, items, true, 0);
-    QVERIFY(result.success);
-    QVERIFY(mock.config_.collection().customRoutingItems[0].rules.isEmpty());
-}
-
-void RoutingServiceTests::saveRoutingLocksSelectedIndex()
-{
-    MockConfigRepository mock;
-    RoutingService service(mock);
-
-    Config config;
-    QList<RoutingItem> items;
-    items.append(makeItem(QStringLiteral("A")));
-    items.append(makeItem(QStringLiteral("B")));
-    items.append(makeItem(QStringLiteral("C")));
-
-    const OperationResult result = service.saveRouting(config, items, true, 1);
-    QVERIFY(result.success);
-    QCOMPARE(mock.config_.collection().customRoutingItems[0].locked, false);
-    QCOMPARE(mock.config_.collection().customRoutingItems[1].locked, false);
-    QCOMPARE(mock.config_.collection().customRoutingItems[2].locked, false);
-    QCOMPARE(mock.config_.collection().routingModeId, QStringLiteral("custom:2"));
-}
-
-void RoutingServiceTests::saveRoutingClampsInvalidSelectedIndex()
-{
-    MockConfigRepository mock;
-    RoutingService service(mock);
-
-    Config config;
-    QList<RoutingItem> items;
-    items.append(makeItem(QStringLiteral("A")));
-    items.append(makeItem(QStringLiteral("B")));
-
-    const OperationResult result = service.saveRouting(config, items, true, 99);
-    QVERIFY(result.success);
-    QCOMPARE(mock.config_.collection().customRoutingItems[0].locked, false);
-    QCOMPARE(mock.config_.collection().customRoutingItems[1].locked, false);
-    QCOMPARE(mock.config_.collection().routingModeId, QStringLiteral("custom:1"));
-}
-
-void RoutingServiceTests::saveRoutingReturnsFailWhenRepositorySaveFails()
+void RoutingServiceTests::setRoutingModeReportsSaveFailure()
 {
     MockConfigRepository mock;
     mock.saveSucceeds_ = false;
     RoutingService service(mock);
 
     Config config;
-    QList<RoutingItem> items;
-    items.append(makeItem(QStringLiteral("A")));
-
-    const OperationResult result = service.saveRouting(config, items, true, 0);
-    QVERIFY(!result.success);
+    QVERIFY(!service.setRoutingMode(config, QStringLiteral("builtin:global")).success);
 }
 
-void RoutingServiceTests::setRoutingModeBasicUnlocksAllItems()
+void RoutingServiceTests::legacyBuiltinModesMigrateToRule()
 {
-    MockConfigRepository mock;
-    mock.config_.collection().customRoutingItems = {makeItem(QStringLiteral("A")), makeItem(QStringLiteral("B"))};
-    mock.config_.collection().customRoutingItems[0].locked = true;
-    RoutingService service(mock);
-
-    Config config = mock.config_;
-    const OperationResult result = service.setRoutingMode(config, QStringLiteral("builtin:whitelist"));
-    QVERIFY(result.success);
-    QVERIFY(!config.collection().customRoutingItems[0].locked);
-    QVERIFY(!config.collection().customRoutingItems[1].locked);
-    QCOMPARE(config.collection().routingModeId, QStringLiteral("builtin:whitelist"));
+    for (const QString& legacy : {QStringLiteral("builtin:whitelist"), QStringLiteral("builtin:blacklist")}) {
+        Config config;
+        config.collection().routingModeId = legacy;
+        QVERIFY(!RoutingProfiles::normalizeRoutingConfig(config.collection()));
+        QCOMPARE(config.collection().routingModeId, QStringLiteral("builtin:rule"));
+    }
 }
 
-void RoutingServiceTests::setRoutingModeAdvancedLocksSelectedIndex()
+void RoutingServiceTests::customModeFallsBackToRuleAndReports()
 {
-    MockConfigRepository mock;
-    mock.config_.collection().customRoutingItems = {makeItem(QStringLiteral("A")), makeItem(QStringLiteral("B"))};
-    RoutingService service(mock);
-
-    Config config = mock.config_;
-    const OperationResult result = service.setRoutingMode(config, QStringLiteral("builtin:blacklist"));
-    QVERIFY(result.success);
-    QVERIFY(!config.collection().customRoutingItems[0].locked);
-    QVERIFY(!config.collection().customRoutingItems[1].locked);
-    QCOMPARE(config.collection().routingModeId, QStringLiteral("builtin:blacklist"));
-}
-
-void RoutingServiceTests::setRoutingModeAdvancedClampsNegativeIndex()
-{
-    MockConfigRepository mock;
-    mock.config_.collection().customRoutingItems = {makeItem(QStringLiteral("A"))};
-    RoutingService service(mock);
-
-    Config config = mock.config_;
-    const OperationResult result = service.setRoutingMode(config, QStringLiteral("builtin:whitelist"));
-    QVERIFY(result.success);
-    QVERIFY(!config.collection().customRoutingItems[0].locked);
-    QCOMPARE(config.collection().routingModeId, QStringLiteral("builtin:whitelist"));
-}
-
-void RoutingServiceTests::selectRoutingLocksOnlySelectedIndex()
-{
-    MockConfigRepository mock;
-    mock.config_.collection().customRoutingItems = {makeItem(QStringLiteral("A")), makeItem(QStringLiteral("B")), makeItem(QStringLiteral("C"))};
-    mock.config_.collection().customRoutingItems[0].locked = true;
-    RoutingService service(mock);
-
-    Config config = mock.config_;
-    const OperationResult result = service.selectRouting(config, QStringLiteral("custom:3"));
-    QVERIFY(result.success);
-    QVERIFY(!config.collection().customRoutingItems[0].locked);
-    QVERIFY(!config.collection().customRoutingItems[1].locked);
-    QVERIFY(!config.collection().customRoutingItems[2].locked);
-    QCOMPARE(config.collection().routingModeId, QStringLiteral("custom:3"));
-}
-
-void RoutingServiceTests::selectRoutingFailsWithNoItems()
-{
-    MockConfigRepository mock;
-    RoutingService service(mock);
-
     Config config;
-    const OperationResult result = service.selectRouting(config, QStringLiteral("missing"));
-    QVERIFY(!result.success);
+    config.collection().routingModeId = QStringLiteral("custom:my-profile");
+    QVERIFY(RoutingProfiles::normalizeRoutingConfig(config.collection()));
+    QCOMPARE(config.collection().routingModeId, QStringLiteral("builtin:rule"));
+
+    // Unknown ids fall back too, but only the custom removal is reported.
+    config.collection().routingModeId = QStringLiteral("nonsense");
+    QVERIFY(!RoutingProfiles::normalizeRoutingConfig(config.collection()));
+    QCOMPARE(config.collection().routingModeId, QStringLiteral("builtin:rule"));
 }
 
-void RoutingServiceTests::normalizeValuesRemovesEmptyAndDuplicates()
+void RoutingServiceTests::builtinModesAreRuleGlobalDirect()
 {
-    MockConfigRepository mock;
-    RoutingService service(mock);
-
-    Config config;
-    QList<RoutingItem> items;
-    items.append(makeItem(QStringLiteral("test")));
-    items[0].rules.append(makeRule(QStringLiteral("tag"),
-        {QStringLiteral(""), QStringLiteral("  "), QStringLiteral("a.com"), QStringLiteral("a.com")}));
-
-    service.saveRouting(config, items, true, 0);
-    QCOMPARE(mock.config_.collection().customRoutingItems[0].rules[0].domain, QStringList{QStringLiteral("a.com")});
+    const QList<RoutingItem> items = RoutingProfiles::builtinRoutingItems();
+    QCOMPARE(items.size(), 3);
+    QCOMPARE(items.at(0).id, QStringLiteral("builtin:rule"));
+    QCOMPARE(items.at(1).id, QStringLiteral("builtin:global"));
+    QCOMPARE(items.at(2).id, QStringLiteral("builtin:direct"));
+    // Rule keeps the ad block first and ends in the proxy catch-all; Direct
+    // is a single direct catch-all so DNS final follows it.
+    QCOMPARE(items.at(0).rules.first().outboundTag, QStringLiteral("block"));
+    QCOMPARE(items.at(0).rules.last().outboundTag, QStringLiteral("proxy"));
+    QCOMPARE(items.at(2).rules.size(), 1);
+    QCOMPARE(items.at(2).rules.first().outboundTag, QStringLiteral("direct"));
 }
 
-void RoutingServiceTests::isMeaningfulRuleRejectsEmptyRule()
+void RoutingServiceTests::customRuleLinesRoundTripMixedKinds()
 {
-    MockConfigRepository mock;
-    RoutingService service(mock);
+    const QList<RoutingRule> rules = {
+        makeRule(QStringLiteral("proxy"),
+            {QStringLiteral("example.com"), QStringLiteral("geosite:openai")}),
+        makeRule(QStringLiteral("proxy"), {}, {QStringLiteral("203.0.113.0/24")}),
+        makeRule(QStringLiteral("direct"), {}, {}, {QStringLiteral("Telegram.exe")}),
+        makeRule(QStringLiteral("block"), {QStringLiteral("ads.example.com")}),
+    };
 
-    Config config;
-    QList<RoutingItem> items;
-    items.append(makeItem(QStringLiteral("test")));
-    RoutingRule rule;
-    rule.enabled = true;
-    items[0].rules.append(rule);
+    const auto partitioned = RoutingCustomRuleSupport::partitionEditableRules(rules);
+    QVERIFY(partitioned.preservedRules.isEmpty());
+    QCOMPARE(partitioned.linesByAction.value(QStringLiteral("proxy")),
+        QStringList({QStringLiteral("example.com"), QStringLiteral("geosite:openai"),
+            QStringLiteral("203.0.113.0/24")}));
+    QCOMPARE(partitioned.linesByAction.value(QStringLiteral("direct")),
+        QStringList({QStringLiteral("process:Telegram.exe")}));
+    QCOMPARE(partitioned.linesByAction.value(QStringLiteral("block")),
+        QStringList({QStringLiteral("ads.example.com")}));
 
-    service.saveRouting(config, items, true, 0);
-    QVERIFY(mock.config_.collection().customRoutingItems[0].rules.isEmpty());
+    // Editing the lines: a bare IP and a geoip: line join the ip rule, a
+    // comment and a blank line are ignored, duplicates collapse.
+    QMap<QString, QStringList> lines = partitioned.linesByAction;
+    lines[QStringLiteral("direct")] = {
+        QStringLiteral("intranet.local"),
+        QStringLiteral("10.0.0.0/8"),
+        QStringLiteral("geoip:cn"),
+        QStringLiteral("# comment"),
+        QString(),
+        QStringLiteral("intranet.local"),
+        QStringLiteral("process:Telegram.exe"),
+    };
+    const QList<RoutingRule> collected =
+        RoutingCustomRuleSupport::collectRules(partitioned.preservedRules, lines);
+    QCOMPARE(collected.size(), 6);
+    // Action order proxy, direct, block; within an action domain, ip, process.
+    QCOMPARE(collected.at(0).domain,
+        QStringList({QStringLiteral("example.com"), QStringLiteral("geosite:openai")}));
+    QCOMPARE(collected.at(1).ip, QStringList({QStringLiteral("203.0.113.0/24")}));
+    QCOMPARE(collected.at(2).domain, QStringList({QStringLiteral("intranet.local")}));
+    QCOMPARE(collected.at(3).ip,
+        QStringList({QStringLiteral("10.0.0.0/8"), QStringLiteral("geoip:cn")}));
+    QCOMPARE(collected.at(4).process, QStringList({QStringLiteral("Telegram.exe")}));
+    QCOMPARE(collected.at(5).outboundTag, QStringLiteral("block"));
 }
 
-void RoutingServiceTests::isMeaningfulRuleAcceptsRuleWithOnlyOutboundTag()
+void RoutingServiceTests::customRulePreservedRulesKeepPosition()
 {
-    MockConfigRepository mock;
-    RoutingService service(mock);
+    RoutingRule portRule = makeRule(QStringLiteral("direct"));
+    portRule.port = QStringLiteral("8000-9000");
+    RoutingRule combined = makeRule(QStringLiteral("proxy"),
+        {QStringLiteral("example.com")}, {}, {QStringLiteral("Telegram.exe")});
+    const QList<RoutingRule> rules = {
+        makeRule(QStringLiteral("proxy"), {QStringLiteral("a.example.com")}),
+        portRule,
+        combined,
+        makeRule(QStringLiteral("block"), {QStringLiteral("ads.example.com")}),
+    };
 
-    Config config;
-    QList<RoutingItem> items;
-    items.append(makeItem(QStringLiteral("test")));
-    RoutingRule rule;
-    rule.outboundTag = QStringLiteral("direct");
-    rule.enabled = true;
-    items[0].rules.append(rule);
+    const auto partitioned = RoutingCustomRuleSupport::partitionEditableRules(rules);
+    // The port rule and the domain+process rule cannot be expressed as
+    // lines; both are preserved verbatim at their original positions.
+    QCOMPARE(partitioned.preservedRules.size(), 2);
+    QCOMPARE(partitioned.preservedRules.at(0).originalIndex, 1);
+    QCOMPARE(partitioned.preservedRules.at(1).originalIndex, 2);
 
-    service.saveRouting(config, items, true, 0);
-    QCOMPARE(mock.config_.collection().customRoutingItems[0].rules.size(), 1);
+    const QList<RoutingRule> collected = RoutingCustomRuleSupport::collectRules(
+        partitioned.preservedRules, partitioned.linesByAction);
+    QCOMPARE(collected.size(), 4);
+    QCOMPARE(collected.at(0).domain, QStringList({QStringLiteral("a.example.com")}));
+    QCOMPARE(collected.at(1).port, QStringLiteral("8000-9000"));
+    QCOMPARE(collected.at(2).domain, QStringList({QStringLiteral("example.com")}));
+    QCOMPARE(collected.at(2).process, QStringList({QStringLiteral("Telegram.exe")}));
+    QCOMPARE(collected.at(3).outboundTag, QStringLiteral("block"));
 }
 
 QTEST_MAIN(RoutingServiceTests)

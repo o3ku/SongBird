@@ -401,6 +401,9 @@ void ServerActionsController::showContextMenu(const QPoint& position)
             menu->addAction(context_.connectSoloServerAction);
         }
         menu->addAction(context_.copyUrlAction);
+        if (context_.toggleQrPanelAction != nullptr) {
+            menu->addAction(context_.toggleQrPanelAction);
+        }
         menu->addAction(context_.exportShareLinksAction);
         menu->addAction(context_.exportClashYamlAction);
 
@@ -417,6 +420,9 @@ void ServerActionsController::showContextMenu(const QPoint& position)
         }
     } else {
         menu->addAction(context_.copyUrlAction);
+        if (context_.toggleQrPanelAction != nullptr) {
+            menu->addAction(context_.toggleQrPanelAction);
+        }
         // Batch export is most useful with several rows selected, so it belongs in the multi-select
         // menu as well as the single-select one.
         menu->addAction(context_.exportShareLinksAction);
