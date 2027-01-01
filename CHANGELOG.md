@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Change: subscription tab side padding tightens further, 10px to 8px.
 - Change: the Information panel's Copy All and Clear are now icon-only square buttons (Lucide copy/trash) at exactly the filter box's height, matching the stick-to-bottom button; tooltips keep the labels.
 - Fix: starting the proxy with TUN already enabled in the saved config but without administrator privileges now offers the administrator restart (and resumes the proxy after it), instead of only failing with "Administrator permission is required for TUN".
 - Change: Back Up Now joins Restore Backup in the Settings action bar, visible from every tab; the duplicate pair inside the General page's backup section is removed, and the backup outcome now shows in the action bar's status label instead of under the section.
