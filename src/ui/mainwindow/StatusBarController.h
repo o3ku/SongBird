@@ -50,6 +50,7 @@ public:
         std::function<void()> currentServerRequested,
         std::function<void()> updateDownloadRequested,
         std::function<void()> logRequested,
+        std::function<void()> logToggleRequested,
         std::function<void()> backgroundTaskCancelRequested);
 
     void refresh(const Input& input);
@@ -66,6 +67,10 @@ public:
     // falls back to whatever persistent notice applies.
     void showTransientMessage(const QString& text, NoticeKind kind);
 
+    // The Information entry at the bar's right end: checked while the log
+    // panel shows, and marked while an error landed in the hidden panel.
+    void setLogPanelState(bool visible, bool hasUnseenError);
+
     void refreshLabels(bool ownerVisible);
     void setCompactMode(bool compact);
     bool handleEvent(QObject* watched, QEvent* event);
@@ -81,10 +86,12 @@ private:
     class QLabel* realtimeTrafficStatusLabel_ = nullptr;
     class QLabel* noticeStatusLabel_ = nullptr;
     class QToolButton* backgroundTaskCancelButton_ = nullptr;
+    class QToolButton* logToggleButton_ = nullptr;
     QTimer* transientTimer_ = nullptr;
     std::function<void()> currentServerRequested_;
     std::function<void()> updateDownloadRequested_;
     std::function<void()> logRequested_;
+    std::function<void()> logToggleRequested_;
     std::function<void()> backgroundTaskCancelRequested_;
     Input input_;
     QString realtimeTrafficText_;

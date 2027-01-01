@@ -50,17 +50,20 @@ StatusBarController::StatusBarController(
     std::function<void()> currentServerRequested,
     std::function<void()> updateDownloadRequested,
     std::function<void()> logRequested,
+    std::function<void()> logToggleRequested,
     std::function<void()> backgroundTaskCancelRequested)
     : owner_(owner)
     , currentServerRequested_(std::move(currentServerRequested))
     , updateDownloadRequested_(std::move(updateDownloadRequested))
     , logRequested_(std::move(logRequested))
+    , logToggleRequested_(std::move(logToggleRequested))
     , backgroundTaskCancelRequested_(std::move(backgroundTaskCancelRequested))
 {
     effectiveStatusLabel_ = new QLabel(owner);
     realtimeTrafficStatusLabel_ = new QLabel(owner);
     noticeStatusLabel_ = new QLabel(owner);
     backgroundTaskCancelButton_ = new QToolButton(owner);
+    logToggleButton_ = new QToolButton(owner);
 
     // Object names keep the pre-refactor spellings where a segment survived
     // (effective = the old current-server segment, notice = the old
@@ -73,6 +76,22 @@ StatusBarController::StatusBarController(
     backgroundTaskCancelButton_->setToolTip(
         QCoreApplication::translate("MainWindow", "Cancel the current task"));
     backgroundTaskCancelButton_->setVisible(false);
+    logToggleButton_->setObjectName(QStringLiteral("statusBarLogToggleButton"));
+    logToggleButton_->setText(QCoreApplication::translate("MainWindow", "Information"));
+    logToggleButton_->setToolTip(
+        QCoreApplication::translate("MainWindow", "Show or hide the information panel"));
+    logToggleButton_->setCheckable(true);
+    logToggleButton_->setAutoRaise(true);
+    QObject::connect(
+        logToggleButton_,
+        &QToolButton::clicked,
+        logToggleButton_,
+        [logToggleRequested = logToggleRequested_]() {
+            if (logToggleRequested) {
+                logToggleRequested();
+            }
+        });
+
     QObject::connect(
         backgroundTaskCancelButton_,
         &QToolButton::clicked,
@@ -88,7 +107,8 @@ StatusBarController::StatusBarController(
         effectiveStatusLabel_,
         realtimeTrafficStatusLabel_,
         noticeStatusLabel_,
-        backgroundTaskCancelButton_});
+        backgroundTaskCancelButton_,
+        logToggleButton_});
 
     effectiveStatusLabel_->setCursor(Qt::PointingHandCursor);
     effectiveStatusLabel_->setMinimumWidth(0);
@@ -109,6 +129,7 @@ StatusBarController::StatusBarController(
     // included -- that is when cancelling matters, and the notice cap
     // already tightened to leave room).
     statusBar->addPermanentWidget(backgroundTaskCancelButton_);
+    statusBar->addPermanentWidget(logToggleButton_);
 
     transientTimer_ = new QTimer(owner);
     transientTimer_->setSingleShot(true);
@@ -118,6 +139,22 @@ StatusBarController::StatusBarController(
     });
 
     updateLabels();
+}
+
+void StatusBarController::setLogPanelState(bool visible, bool hasUnseenError)
+{
+    if (logToggleButton_ == nullptr) {
+        return;
+    }
+    logToggleButton_->setChecked(visible);
+    // The unseen-error mark rides in the text (a red dot after the label)
+    // rather than a stylesheet colour on the whole button, so the entry
+    // stays readable and the mark is unmissable at status-bar size.
+    logToggleButton_->setText(hasUnseenError && !visible
+        ? QCoreApplication::translate("MainWindow", "Information") + QStringLiteral(" \u25cf")
+        : QCoreApplication::translate("MainWindow", "Information"));
+    logToggleButton_->setProperty("hasUnseenError", hasUnseenError && !visible);
+    AppTheme::refreshStyle(logToggleButton_);
 }
 
 void StatusBarController::refresh(const Input& input)

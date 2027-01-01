@@ -21,6 +21,7 @@ public:
         QAction* shortcutsAction = nullptr;
         QAction* proxyToggleAction = nullptr;
         QAction* tunToggleAction = nullptr;
+        QAction* settingsAction = nullptr;
     };
 
     struct Callbacks {
@@ -42,6 +43,7 @@ private:
     void setupShortcutsCheatSheetShortcut();
     void setupProxyShortcuts();
     void setupProxyToggleShortcuts();
+    void setupSettingsShortcut();
 
     Context context_;
     Callbacks callbacks_;

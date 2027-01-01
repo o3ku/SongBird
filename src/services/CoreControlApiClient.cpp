@@ -266,6 +266,11 @@ void CoreControlApiClient::pollConnections(quint64 generation)
 
         notePollResult(true);
         emit trafficUpdated(upBytesPerSecond, downBytesPerSecond, totals->connectionCount);
+        const std::optional<QVector<CoreControlApiParsing::ConnectionInfo>> details =
+            CoreControlApiParsing::parseConnectionDetails(body);
+        if (details.has_value()) {
+            emit connectionsUpdated(*details);
+        }
     });
 }
 
@@ -282,4 +287,27 @@ void CoreControlApiClient::resetTrafficBaseline()
 {
     hasTrafficBaseline_ = false;
     lastTotals_ = {};
+}
+
+void CoreControlApiClient::closeConnection(const QString& id)
+{
+    if (!running_ || id.trimmed().isEmpty() || !secretTrusted()) {
+        return;
+    }
+    QString base = endpoint_.baseUrl.toString(QUrl::StripTrailingSlash);
+    while (base.endsWith(QLatin1Char('/'))) {
+        base.chop(1);
+    }
+    QNetworkRequest request(QUrl(base + QStringLiteral("/connections/")
+        + QString::fromLatin1(QUrl::toPercentEncoding(id.trimmed()))));
+    if (!endpoint_.secret.isEmpty()) {
+        request.setRawHeader(
+            "Authorization",
+            QByteArrayLiteral("Bearer ") + endpoint_.secret.toUtf8());
+    }
+    QNetworkReply* reply = network_->deleteResource(request);
+    QTimer::singleShot(kRequestTimeoutMs, reply, [reply]() {
+        reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, reply, &QNetworkReply::deleteLater);
 }

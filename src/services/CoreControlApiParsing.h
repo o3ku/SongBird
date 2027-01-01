@@ -7,7 +7,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QDateTime>
 #include <QString>
+#include <QVector>
 
 // Pure parsers for the Clash-compatible control API that sing-box exposes as
 // `experimental.clash_api` and mihomo as `external-controller`. Both cores
@@ -29,6 +31,25 @@ namespace CoreControlApiParsing {
 struct TrafficRates {
     qint64 upBytesPerSecond = 0;
     qint64 downBytesPerSecond = 0;
+};
+
+// One live connection from the /connections detail array. Fields the two
+// cores spell differently are normalised here: mihomo carries
+// metadata.process and rulePayload, sing-box metadata.processPath and a
+// free-form rule string; chains order also differs (mihomo group-first,
+// sing-box leaf-first), so chainText is presented as reported.
+struct ConnectionInfo {
+    QString id;
+    QString host;
+    QString destination;
+    QString source;
+    QString network;
+    QString process;
+    QString rule;
+    QString chainText;
+    qint64 uploadBytes = 0;
+    qint64 downloadBytes = 0;
+    QDateTime startTime;
 };
 
 struct ConnectionsTotals {
@@ -130,4 +151,88 @@ inline std::optional<ConnectionsTotals> parseConnections(const QByteArray& paylo
     return ConnectionsTotals{*uploadTotal, *downloadTotal, connectionCount};
 }
 
+// The detail array behind the totals. A malformed entry is skipped rather
+// than failing the whole snapshot: one odd connection must not blank the
+// table. A missing/wrongly-typed array is malformed; null reads as empty,
+// matching parseConnections.
+inline std::optional<QVector<ConnectionInfo>> parseConnectionDetails(const QByteArray& payload)
+{
+    const std::optional<QJsonObject> object = detail::parseJsonObject(payload);
+    if (!object.has_value()) {
+        return std::nullopt;
+    }
+    const QJsonValue connections = object->value(QStringLiteral("connections"));
+    if (connections.isNull()) {
+        return QVector<ConnectionInfo>{};
+    }
+    if (!connections.isArray()) {
+        return std::nullopt;
+    }
+    QVector<ConnectionInfo> result;
+    for (const QJsonValue& entry : connections.toArray()) {
+        if (!entry.isObject()) {
+            continue;
+        }
+        const QJsonObject item = entry.toObject();
+        const QJsonObject metadata = item.value(QStringLiteral("metadata")).toObject();
+        ConnectionInfo info;
+        info.id = item.value(QStringLiteral("id")).toString();
+        info.host = metadata.value(QStringLiteral("host")).toString();
+        const QString destinationIp =
+            metadata.value(QStringLiteral("destinationIP")).toString();
+        const QJsonValue destinationPort = metadata.value(QStringLiteral("destinationPort"));
+        const QString portText = destinationPort.isString()
+            ? destinationPort.toString()
+            : QString::number(destinationPort.toInt());
+        info.destination = destinationIp.isEmpty()
+            ? QString()
+            : (portText == QStringLiteral("0") || portText.isEmpty()
+                   ? destinationIp
+                   : destinationIp + QLatin1Char(':') + portText);
+        const QString sourceIp = metadata.value(QStringLiteral("sourceIP")).toString();
+        const QJsonValue sourcePort = metadata.value(QStringLiteral("sourcePort"));
+        const QString sourcePortText = sourcePort.isString()
+            ? sourcePort.toString()
+            : QString::number(sourcePort.toInt());
+        info.source = sourceIp.isEmpty()
+            ? QString()
+            : (sourcePortText == QStringLiteral("0") || sourcePortText.isEmpty()
+                   ? sourceIp
+                   : sourceIp + QLatin1Char(':') + sourcePortText);
+        info.network = metadata.value(QStringLiteral("network")).toString();
+        info.process = metadata.value(QStringLiteral("process")).toString();
+        if (info.process.isEmpty()) {
+            info.process = metadata.value(QStringLiteral("processPath")).toString();
+        }
+        info.rule = item.value(QStringLiteral("rule")).toString();
+        const QString rulePayload = item.value(QStringLiteral("rulePayload")).toString();
+        if (!rulePayload.isEmpty() && !info.rule.contains(rulePayload)) {
+            info.rule = info.rule.isEmpty() ? rulePayload
+                                            : info.rule + QStringLiteral(" ") + rulePayload;
+        }
+        QStringList chain;
+        for (const QJsonValue& hop : item.value(QStringLiteral("chains")).toArray()) {
+            if (hop.isString() && !hop.toString().isEmpty()) {
+                chain.append(hop.toString());
+            }
+        }
+        info.chainText = chain.join(QStringLiteral(" \u2192 "));
+        info.uploadBytes = detail::readNonNegativeInt64(item, QStringLiteral("upload"))
+                               .value_or(0);
+        info.downloadBytes = detail::readNonNegativeInt64(item, QStringLiteral("download"))
+                                 .value_or(0);
+        info.startTime = QDateTime::fromString(
+            item.value(QStringLiteral("start")).toString(), Qt::ISODateWithMs);
+        if (!info.startTime.isValid()) {
+            info.startTime = QDateTime::fromString(
+                item.value(QStringLiteral("start")).toString(), Qt::ISODate);
+        }
+        result.append(info);
+    }
+    return result;
+}
+
 } // namespace CoreControlApiParsing
+
+Q_DECLARE_METATYPE(CoreControlApiParsing::ConnectionInfo)
+Q_DECLARE_METATYPE(QVector<CoreControlApiParsing::ConnectionInfo>)

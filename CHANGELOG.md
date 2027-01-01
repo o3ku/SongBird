@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Change: subscription tab side padding tightens further, 10px to 8px.
+- Feature: a Connections tab beside the log in the diagnostics panel (sing-box/Mihomo): live connections with host, process, rule, chain, traffic and duration, recently closed ones greyed, right-click to close one. Xray has no per-connection API, so its panel stays log-only with no tab bar. The core control API (loopback, random secret) is now always enabled for sing-box/Mihomo sessions; the realtime-traffic setting only controls the status-bar readout.
+- Change: the Information panel starts hidden and toggles from a new status-bar entry (the choice persists; an error landing in the hidden panel marks the entry until it is opened). The node table gets the height by default.
+- Change: the status dots on subscription/location tabs (green for the tab holding the current node, red for a failed subscription update) are removed; update failures still show in the tab tooltip and status message.
 - Change: the Information panel's Copy All and Clear are now icon-only square buttons (Lucide copy/trash) at exactly the filter box's height, matching the stick-to-bottom button; tooltips keep the labels.
 - Fix: starting the proxy with TUN already enabled in the saved config but without administrator privileges now offers the administrator restart (and resumes the proxy after it), instead of only failing with "Administrator permission is required for TUN".
 - Change: Back Up Now joins Restore Backup in the Settings action bar, visible from every tab; the duplicate pair inside the General page's backup section is removed, and the backup outcome now shows in the action bar's status label instead of under the section.

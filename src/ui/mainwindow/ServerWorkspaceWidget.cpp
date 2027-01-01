@@ -16,6 +16,7 @@
 #include <QSizePolicy>
 #include <QSortFilterProxyModel>
 #include <QSplitter>
+#include <QStackedWidget>
 #include <QStyle>
 #include <QStyleOptionToolButton>
 #include <QTabBar>
@@ -24,6 +25,7 @@
 
 #include "common/TextElision.h"
 #include "ui/mainwindow/LocationTabBar.h"
+#include "ui/mainwindow/ConnectionsPanelWidget.h"
 #include "ui/mainwindow/LogPanelWidget.h"
 #include "ui/mainwindow/ServerEmptyStatePolicy.h"
 #include "ui/mainwindow/ServerTableColumnLayoutPolicy.h"
@@ -496,13 +498,40 @@ ServerWorkspaceWidget::ServerWorkspaceWidget(
 
     logPanel_ = new LogPanelWidget(this);
     logPanel_->setMinimumHeight(0);
+    connectionsPanel_ = new ConnectionsPanelWidget(this);
+
+    diagnosticsPanel_ = new QWidget(this);
+    diagnosticsPanel_->setObjectName(QStringLiteral("diagnosticsPanel"));
+    diagnosticsTabBar_ = new QTabBar(diagnosticsPanel_);
+    diagnosticsTabBar_->setObjectName(QStringLiteral("diagnosticsTabBar"));
+    diagnosticsTabBar_->addTab(tr("Information"));
+    diagnosticsTabBar_->addTab(tr("Connections"));
+    diagnosticsTabBar_->setDrawBase(false);
+    // Single-tab (log only) until a sing-box/mihomo session proves the
+    // connections API exists.
+    diagnosticsTabBar_->hide();
+    diagnosticsStack_ = new QStackedWidget(diagnosticsPanel_);
+    diagnosticsStack_->addWidget(logPanel_);
+    diagnosticsStack_->addWidget(connectionsPanel_);
+    connect(diagnosticsTabBar_, &QTabBar::currentChanged, this, [this](int index) {
+        rememberedDiagnosticsTab_ = index;
+        diagnosticsStack_->setCurrentIndex(index);
+    });
+    auto* diagnosticsLayout = new QVBoxLayout(diagnosticsPanel_);
+    diagnosticsLayout->setContentsMargins(0, 0, 0, 0);
+    diagnosticsLayout->setSpacing(0);
+    diagnosticsLayout->addWidget(diagnosticsTabBar_);
+    diagnosticsLayout->addWidget(diagnosticsStack_, 1);
+    // Hidden until the status-bar Information entry (or a restored
+    // preference) shows it: the table gets the height by default.
+    diagnosticsPanel_->hide();
 
     rootSplitter_ = new QSplitter(Qt::Vertical, this);
     rootSplitter_->setObjectName(QStringLiteral("rootSplitter"));
     rootSplitter_->setContentsMargins(0, 0, 0, 0);
     rootSplitter_->setChildrenCollapsible(false);
     rootSplitter_->addWidget(topSplitter_);
-    rootSplitter_->addWidget(logPanel_);
+    rootSplitter_->addWidget(diagnosticsPanel_);
     rootSplitter_->setStretchFactor(0, 4);
     rootSplitter_->setStretchFactor(1, 1);
     rootSplitter_->setCollapsible(0, false);
@@ -539,6 +568,39 @@ SharePanelWidget* ServerWorkspaceWidget::sharePanel() const
 LogPanelWidget* ServerWorkspaceWidget::logPanel() const
 {
     return logPanel_;
+}
+
+ConnectionsPanelWidget* ServerWorkspaceWidget::connectionsPanel() const
+{
+    return connectionsPanel_;
+}
+
+QWidget* ServerWorkspaceWidget::diagnosticsPanel() const
+{
+    return diagnosticsPanel_;
+}
+
+void ServerWorkspaceWidget::setConnectionsTabAvailable(bool available)
+{
+    diagnosticsTabBar_->setVisible(available);
+    diagnosticsStack_->setCurrentIndex(
+        available ? rememberedDiagnosticsTab_ : 0);
+    if (available) {
+        diagnosticsTabBar_->setCurrentIndex(rememberedDiagnosticsTab_);
+    }
+}
+
+void ServerWorkspaceWidget::setDiagnosticsTab(int index)
+{
+    rememberedDiagnosticsTab_ = qBound(0, index, 1);
+    diagnosticsTabBar_->setCurrentIndex(rememberedDiagnosticsTab_);
+    diagnosticsStack_->setCurrentIndex(
+        diagnosticsTabBar_->isVisible() ? rememberedDiagnosticsTab_ : 0);
+}
+
+int ServerWorkspaceWidget::diagnosticsTab() const
+{
+    return rememberedDiagnosticsTab_;
 }
 
 QSplitter* ServerWorkspaceWidget::topSplitter() const

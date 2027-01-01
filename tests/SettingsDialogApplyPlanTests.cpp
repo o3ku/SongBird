@@ -17,7 +17,7 @@ private slots:
     void treatsALoneSpeedTestUrlEditAsAChange();
     void ignoresWhitespaceOnlySpeedTestUrlEdits();
     void treatsALoneProxyServerDnsEditAsAChange();
-    void treatsALoneShowRealtimeTrafficToggleAsARuntimeChange();
+    void treatsALoneShowRealtimeTrafficToggleAsDisplayOnly();
     void treatsALoneTerminalProxyToggleAsDirtyWithoutRuntimeChange();
     void treatsALoneLogToFileToggleAsDirtyWithoutRuntimeChange();
     void treatsALoneAutoBackupToggleAsDirtyWithoutRuntimeChange();
@@ -254,12 +254,12 @@ void SettingsDialogApplyPlanTests::treatsALoneProxyServerDnsEditAsAChange()
     QVERIFY(plan.runtimeSettingsChanged);
 }
 
-void SettingsDialogApplyPlanTests::treatsALoneShowRealtimeTrafficToggleAsARuntimeChange()
+void SettingsDialogApplyPlanTests::treatsALoneShowRealtimeTrafficToggleAsDisplayOnly()
 {
-    // The control API section only exists in the generated core config
-    // while this is on, so a lone toggle must persist (dirty) and must
-    // restart a running core (runtimeSettingsChanged) in both directions:
-    // turning it off has to close the loopback listener again.
+    // The control API section is always in the generated sing-box/mihomo
+    // config (the connections panel polls it), so the readout toggle is
+    // display-only: a lone toggle persists (dirty) without restarting a
+    // running core.
     for (const bool previousValue : {false, true}) {
         Config previous;
         previous.ui().showRealtimeTraffic = previousValue;
@@ -271,7 +271,7 @@ void SettingsDialogApplyPlanTests::treatsALoneShowRealtimeTrafficToggleAsARuntim
             evaluateSettingsDialogApplyPlan(previous, updated, true, true, true);
 
         QVERIFY(plan.dirty);
-        QVERIFY(plan.runtimeSettingsChanged);
+        QVERIFY(!plan.runtimeSettingsChanged);
     }
 }
 

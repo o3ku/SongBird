@@ -544,6 +544,8 @@ set(SONGBIRD_APP_SOURCES
     ui/mainwindow/MainWindowServerSelectionSupport.cpp
     ui/mainwindow/LogPanelWidget.h
     ui/mainwindow/LogPanelWidget.cpp
+    ui/mainwindow/ConnectionsPanelWidget.h
+    ui/mainwindow/ConnectionsPanelWidget.cpp
     ui/mainwindow/LogPanelSupport.h
     ui/mainwindow/LogPanelSupport.cpp
     ui/mainwindow/BackgroundTaskActionsController.h

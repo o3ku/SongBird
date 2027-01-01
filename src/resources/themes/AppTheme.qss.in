@@ -96,7 +96,7 @@ QTabBar#settingsTabBar, QTabBar#subscriptionTabBar, QTabWidget#routingCustomRule
    here: the arrow then comes from the base style and picks up `color` through QPalette::ButtonText. */
 QTabBar QToolButton { padding: 0px; }
 QTabBar#settingsTabBar::tab, QTabBar#subscriptionTabBar::tab { background: transparent; color: @textMuted@; font-weight: 600; padding: 6px 18px; margin: 0px 0px 1px 0px; border: none; outline: none; }
-QTabBar#subscriptionTabBar::tab { background: @surface@; border: 1px solid @border@; padding: 5px 10px; margin: 0px 2px 0px 0px; }
+QTabBar#subscriptionTabBar::tab { background: @surface@; border: 1px solid @border@; padding: 5px 8px; margin: 0px 2px 0px 0px; }
 /* Location items: a flag icon plus a short code plus a count, up to nine of them, so the tab is
    drawn as one tight flag+label token by LocationTabBar (the stylesheet tab layout's fixed
    icon/text gap cannot produce the 2px the token needs). The token is 12px (flag) + 2px + label
@@ -173,6 +173,14 @@ QWidget#loadingItemsWidget { background: transparent; border: none; }
 QLabel#loadingChecklistItem { color: @neutral@; font-family: 'Segoe UI', 'Microsoft YaHei UI', 'Segoe UI Emoji', sans-serif; font-size: @fontSizeLarge@pt; }
 QLabel#loadingChecklistDetail { color: @textSubtle@; font-family: 'Segoe UI', 'Microsoft YaHei UI', sans-serif; font-size: @fontSize@pt; }
 QToolButton#logStickToBottomButton { background: transparent; border: 1px solid @subtleButtonBorder@; padding: 0px; }
+QToolButton#statusBarLogToggleButton { background: transparent; border: 1px solid transparent; padding: 1px 6px; color: @textMuted@; }
+QToolButton#statusBarLogToggleButton:hover { background: @hover@; color: @text@; }
+QToolButton#statusBarLogToggleButton:checked { background: @selection@; border: 1px solid @accentHover@; color: @text@; }
+QToolButton#statusBarLogToggleButton[hasUnseenError="true"] { color: @error@; font-weight: 600; }
+QTabBar#diagnosticsTabBar::tab { background: transparent; color: @textMuted@; font-weight: 600; padding: 4px 10px; border: none; border-bottom: 2px solid transparent; }
+QTabBar#diagnosticsTabBar::tab:selected { color: @accent@; border-bottom: 2px solid @accent@; }
+QTabBar#diagnosticsTabBar::tab:hover:!selected { color: @text@; }
+QLabel#connectionsCountLabel { color: @textMuted@; padding: 2px 6px; }
 QToolButton#logCopyAllButton, QToolButton#logClearButton { background: transparent; border: 1px solid @subtleButtonBorder@; padding: 2px; }
 QToolButton#logCopyAllButton:hover, QToolButton#logClearButton:hover { background: @hover@; border: 1px solid @accentHover@; }
 QToolButton#logCopyAllButton:pressed, QToolButton#logClearButton:pressed { background: @selection@; border: 1px solid @accentHover@; }

@@ -58,6 +58,7 @@
 
 #include "domain/models/RoutingProfiles.h"
 #include "ui/mainwindow/LogItemDelegate.h"
+#include "ui/mainwindow/ConnectionsPanelWidget.h"
 #include "ui/mainwindow/LogPanelWidget.h"
 #include "ui/mainwindow/BackgroundTaskActionsController.h"
 #include "ui/mainwindow/ProxyToolbarController.h"
@@ -285,9 +286,6 @@ void MainWindow::applyConfig(const Config& config)
         updateSelectionForVisibleRows();
     }
 
-    if (subscriptionViewController_ != nullptr) {
-        subscriptionViewController_->setActiveServerId(currentIndexId_);
-    }
     scheduleInitialCurrentServerReveal();
     updateQrPreview();
     updateActionState();
@@ -436,6 +434,13 @@ void MainWindow::appendLog(const QString& message, LogSeverity severity)
 
     if (serverWorkspace_ != nullptr && serverWorkspace_->logPanel() != nullptr) {
         serverWorkspace_->logPanel()->appendLog(message, severity);
+    }
+
+    if (severity == LogSeverity::Error && !logPanelVisible_) {
+        logPanelUnseenError_ = true;
+        if (statusBarController_ != nullptr) {
+            statusBarController_->setLogPanelState(logPanelVisible_, logPanelUnseenError_);
+        }
     }
 
     // A warning/error that only lands in the log panel is easy to miss at
@@ -605,6 +610,24 @@ void MainWindow::setCoreSelectedNodeText(const QString& text)
     }
 }
 
+void MainWindow::setConnections(
+    const QVector<CoreControlApiParsing::ConnectionInfo>& connections)
+{
+    if (serverWorkspace_ != nullptr && serverWorkspace_->connectionsPanel() != nullptr) {
+        serverWorkspace_->connectionsPanel()->setConnections(connections);
+    }
+}
+
+void MainWindow::setConnectionsTabAvailable(bool available)
+{
+    if (serverWorkspace_ != nullptr) {
+        serverWorkspace_->setConnectionsTabAvailable(available);
+        if (!available && serverWorkspace_->connectionsPanel() != nullptr) {
+            serverWorkspace_->connectionsPanel()->clearConnections();
+        }
+    }
+}
+
 void MainWindow::applyRuntimeState(const RuntimeStateSnapshot& snapshot)
 {
     currentServerName_ = snapshot.currentServerName.trimmed();
@@ -651,6 +674,10 @@ void MainWindow::restoreUiState(const Config& config)
     if (sharePanel_ != nullptr) {
         sharePanel_->setPreviewVisible(qrPreviewVisible_);
     }
+    if (serverWorkspace_ != nullptr) {
+        serverWorkspace_->setDiagnosticsTab(config.ui().mainDiagnosticsTab);
+    }
+    setLogPanelVisible(config.ui().mainLogPanelVisible);
     proxyUiState_ = ProxyUiState::Idle;
     coreRunning_ = false;
     coreReady_ = false;
@@ -763,6 +790,9 @@ void MainWindow::captureUiState(Config& config) const
         windowLayoutStateController_->captureToConfig(config);
     }
     config.ui().mainQrPreviewVisible = qrPreviewVisible_;
+    config.ui().mainLogPanelVisible = logPanelVisible_;
+    config.ui().mainDiagnosticsTab = serverWorkspace_ != nullptr
+        ? serverWorkspace_->diagnosticsTab() : 0;
     // The location selection is captured here rather than through the controller's
     // persistedSelectionId(): a location tab is "no subscription" from that method's point of
     // view, and the two selections are independent, so each is written by the one place that
@@ -1302,6 +1332,11 @@ void MainWindow::setupServerWorkspace()
     subscriptionTabBar_ = serverWorkspace_->subscriptionTabBar();
     serverFilterEdit_ = serverWorkspace_->serverFilterEdit();
     sharePanel_ = serverWorkspace_->sharePanel();
+    if (serverWorkspace_->connectionsPanel() != nullptr) {
+        connect(serverWorkspace_->connectionsPanel(),
+                &ConnectionsPanelWidget::closeConnectionRequested,
+                this, &MainWindow::closeConnectionRequested);
+    }
     windowLayoutStateController_ = new WindowLayoutStateController(
         this,
         serverWorkspace_,
@@ -1464,6 +1499,7 @@ void MainWindow::setupStatusBarController()
         [this]() { showCurrentServerInTable(); },
         [this]() { emit downloadAppUpdateRequested(); },
         [this]() { showLogPanel(); },
+        [this]() { setLogPanelVisible(!logPanelVisible_); },
         [this]() { emit cancelBackgroundTaskRequested(); });
 }
 
@@ -1812,7 +1848,8 @@ void MainWindow::setupShortcutController()
             updateCurrentSubscriptionShortcutAction_,
             shortcutsAction_,
             proxyToggleAction_,
-            tunToggleAction_},
+            tunToggleAction_,
+            settingsAction_},
         {
             [this]() { triggerCurrentSubscriptionUpdate(); },
             [this]() { requestExit(); },
@@ -2056,19 +2093,16 @@ void MainWindow::setSubscriptionUpdateFailures(const QHash<QString, QString>& fa
 {
     subscriptionUpdateFailures_ = failures;
     refreshSubscriptionTabToolTips();
-    if (subscriptionViewController_ != nullptr) {
-        QSet<QString> failedIds;
-        for (auto it = failures.cbegin(); it != failures.cend(); ++it) {
-            if (!it.value().trimmed().isEmpty()) {
-                failedIds.insert(it.key());
-            }
+    QSet<QString> failedIds;
+    for (auto it = failures.cbegin(); it != failures.cend(); ++it) {
+        if (!it.value().trimmed().isEmpty()) {
+            failedIds.insert(it.key());
         }
-        subscriptionViewController_->setFailedSubscriptionIds(failedIds);
-        if (!failedIds.isEmpty()) {
-            showStatusMessage(
-                tr("%1 subscription(s) failed to update.").arg(failedIds.size()),
-                LogSeverity::Error);
-        }
+    }
+    if (!failedIds.isEmpty()) {
+        showStatusMessage(
+            tr("%1 subscription(s) failed to update.").arg(failedIds.size()),
+            LogSeverity::Error);
     }
 }
 
@@ -2258,18 +2292,33 @@ void MainWindow::setAutoSwitchInGroup(bool enabled)
 
 void MainWindow::showLogPanel()
 {
-    if (serverWorkspace_ == nullptr || serverWorkspace_->logPanel() == nullptr) {
-        return;
+    setLogPanelVisible(true);
+    if (serverWorkspace_ != nullptr && serverWorkspace_->logPanel() != nullptr) {
+        serverWorkspace_->logPanel()->setFocus(Qt::OtherFocusReason);
     }
-    QWidget* logPanel = serverWorkspace_->logPanel();
-    logPanel->show();
-    if (auto* rootSplitter = findChild<QSplitter*>(QStringLiteral("rootSplitter"))) {
-        const QList<int> sizes = rootSplitter->sizes();
-        if (sizes.size() == 2 && sizes.at(1) < 120 && sizes.at(0) > 120) {
-            rootSplitter->setSizes({sizes.at(0) - (120 - sizes.at(1)), 120});
+}
+
+void MainWindow::setLogPanelVisible(bool visible)
+{
+    logPanelVisible_ = visible;
+    if (visible) {
+        logPanelUnseenError_ = false;
+    }
+    if (serverWorkspace_ != nullptr && serverWorkspace_->diagnosticsPanel() != nullptr) {
+        QWidget* logPanel = serverWorkspace_->diagnosticsPanel();
+        logPanel->setVisible(visible);
+        if (visible) {
+            if (auto* rootSplitter = findChild<QSplitter*>(QStringLiteral("rootSplitter"))) {
+                const QList<int> sizes = rootSplitter->sizes();
+                if (sizes.size() == 2 && sizes.at(1) < 120 && sizes.at(0) > 120) {
+                    rootSplitter->setSizes({sizes.at(0) - (120 - sizes.at(1)), 120});
+                }
+            }
         }
     }
-    logPanel->setFocus(Qt::OtherFocusReason);
+    if (statusBarController_ != nullptr) {
+        statusBarController_->setLogPanelState(logPanelVisible_, logPanelUnseenError_);
+    }
 }
 
 void MainWindow::syncProxyToolbarController()

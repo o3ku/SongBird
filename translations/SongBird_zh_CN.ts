@@ -2107,6 +2107,10 @@ The running core will be stopped before installation if needed.</source>
 <context>
     <name>GeneralSettingsPageWidget</name>
     <message>
+        <source>Shows live up/down rates and the connection count in the status bar, read from the core's local control API (loopback port, random secret; the connections panel uses the same API). Xray has no equivalent API, so nothing is shown for it.</source>
+        <translation>在状态栏显示实时上下行速率和连接数，数据来自核心的本地控制 API（回环端口、随机密钥；连接面板使用同一 API）。Xray 没有等效 API，因此不显示。</translation>
+    </message>
+    <message>
         <source>(empty - use each node's own fingerprint)</source>
         <translation>（留空 = 使用各节点自己的指纹）</translation>
     </message>
@@ -2614,6 +2618,14 @@ The running core will be stopped before installation if needed.</source>
 </context>
 <context>
     <name>MainWindow</name>
+    <message>
+        <source>Information</source>
+        <translation>信息</translation>
+    </message>
+    <message>
+        <source>Show or hide the information panel</source>
+        <translation>显示或隐藏信息面板</translation>
+    </message>
     <message>
         <source>Update the current subscription</source>
         <translation>更新当前订阅</translation>
@@ -4263,6 +4275,14 @@ udp
 <context>
     <name>ServerWorkspaceWidget</name>
     <message>
+        <source>Connections</source>
+        <translation>连接</translation>
+    </message>
+    <message>
+        <source>Information</source>
+        <translation>信息</translation>
+    </message>
+    <message>
         <source>Filter servers</source>
         <translation>筛选服务器</translation>
     </message>
@@ -5449,6 +5469,14 @@ Fix the reason above, then import again. The log panel below has the full report
 <context>
     <name>ShortcutsCheatSheetDialog</name>
     <message>
+        <source>Ctrl+,</source>
+        <translation>Ctrl+,</translation>
+    </message>
+    <message>
+        <source>Open Settings</source>
+        <translation>打开设置</translation>
+    </message>
+    <message>
         <source>Action</source>
         <translation>操作</translation>
     </message>
@@ -5892,6 +5920,57 @@ Fix the reason above, then import again. The log panel below has the full report
     <message>
         <source>Without it sing-box installs no rules that force traffic into the tunnel, so a program that binds to an interface can leave directly.</source>
         <translation>未开启时 sing-box 不会安装强制流量进入隧道的规则，绑定网卡的程序可以直连出网。</translation>
+    </message>
+</context>
+<context>
+    <name>ConnectionsPanelWidget</name>
+    <message>
+        <source>%1 active · %2 recent</source>
+        <translation>%1 活跃 · %2 最近</translation>
+    </message>
+    <message>
+        <source>Chain</source>
+        <translation>链</translation>
+    </message>
+    <message>
+        <source>Close connection</source>
+        <translation>断开连接</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>下载</translation>
+    </message>
+    <message>
+        <source>Duration</source>
+        <translation>时长</translation>
+    </message>
+    <message>
+        <source>Host</source>
+        <translation>目标</translation>
+    </message>
+    <message>
+        <source>Process</source>
+        <translation>进程</translation>
+    </message>
+    <message>
+        <source>Rule</source>
+        <translation>规则</translation>
+    </message>
+    <message>
+        <source>Upload</source>
+        <translation>上传</translation>
+    </message>
+    <message>
+        <source>%1s</source>
+        <translation>%1秒</translation>
+    </message>
+    <message>
+        <source>%1m %2s</source>
+        <translation>%1分 %2秒</translation>
+    </message>
+    <message>
+        <source>%1h %2m</source>
+        <translation>%1时 %2分</translation>
     </message>
 </context>
 </TS>

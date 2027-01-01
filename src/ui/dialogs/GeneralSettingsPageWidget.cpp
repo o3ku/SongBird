@@ -231,9 +231,9 @@ void GeneralSettingsPageWidget::setupUi()
         tr("Show realtime traffic in the status bar"), this);
     showRealtimeTrafficCheck_->setObjectName(QStringLiteral("settingsShowRealtimeTrafficCheck"));
     showRealtimeTrafficCheck_->setToolTip(tr(
-        "Reads live up/down rates and the connection count from the core's local control API. "
-        "That API is only enabled in the generated core config while this is on, on a loopback "
-        "port with a random secret. Xray has no equivalent API, so nothing is shown for it."));
+        "Shows live up/down rates and the connection count in the status bar, read from the "
+        "core's local control API (loopback port, random secret; the connections panel uses "
+        "the same API). Xray has no equivalent API, so nothing is shown for it."));
 
     logToFileCheck_ = new QCheckBox(
         tr("Save logs to a file on disk"), this);

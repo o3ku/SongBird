@@ -26,6 +26,7 @@ private slots:
     void parseConnectionsReadsTotalsAndCount();
     void parseConnectionsTreatsNullConnectionsAsZero();
     void parseConnectionsRejectsMalformedTotals();
+    void parseConnectionDetailsNormalisesBothCoreShapes();
     void generateEndpointProducesUsablePortAndSecret();
     void generateSecretIsHexAndUniquePerCall();
     void findFreeLoopbackPortHonoursExclusions();
@@ -451,5 +452,50 @@ void CoreControlApiTests::clientClearsSelectionWhenSelectionPollFails()
     client.stop();
 }
 
+void CoreControlApiTests::parseConnectionDetailsNormalisesBothCoreShapes()
+{
+    // mihomo shape: process + rulePayload, numeric ports.
+    const auto mihomo = CoreControlApiParsing::parseConnectionDetails(QByteArrayLiteral(
+        "{\"uploadTotal\":1,\"downloadTotal\":2,\"connections\":[{"
+        "\"id\":\"a\",\"upload\":10,\"download\":20,"
+        "\"start\":\"2027-01-01T10:00:00.000+08:00\","
+        "\"chains\":[\"Select\",\"HK-01\"],\"rule\":\"DomainSuffix\","
+        "\"rulePayload\":\"example.com\","
+        "\"metadata\":{\"host\":\"www.example.com\",\"destinationIP\":\"1.2.3.4\","
+        "\"destinationPort\":443,\"sourceIP\":\"127.0.0.1\",\"sourcePort\":5000,"
+        "\"network\":\"tcp\",\"process\":\"chrome.exe\"}}]}"));
+    QVERIFY(mihomo.has_value());
+    QCOMPARE(mihomo->size(), 1);
+    QCOMPARE(mihomo->at(0).host, QStringLiteral("www.example.com"));
+    QCOMPARE(mihomo->at(0).destination, QStringLiteral("1.2.3.4:443"));
+    QCOMPARE(mihomo->at(0).process, QStringLiteral("chrome.exe"));
+    QCOMPARE(mihomo->at(0).rule, QStringLiteral("DomainSuffix example.com"));
+    QCOMPARE(mihomo->at(0).uploadBytes, qint64(10));
+    QVERIFY(mihomo->at(0).startTime.isValid());
+
+    // sing-box shape: processPath, string ports, free-form rule.
+    const auto singbox = CoreControlApiParsing::parseConnectionDetails(QByteArrayLiteral(
+        "{\"connections\":[{\"id\":\"b\",\"upload\":0,\"download\":5,"
+        "\"chains\":[\"proxy\"],\"rule\":\"domain_suffix=example.com => route(proxy)\","
+        "\"metadata\":{\"host\":\"api.example.com\",\"destinationIP\":\"5.6.7.8\","
+        "\"destinationPort\":\"443\",\"network\":\"tcp\","
+        "\"processPath\":\"/usr/bin/curl\"}}]}"));
+    QVERIFY(singbox.has_value());
+    QCOMPARE(singbox->size(), 1);
+    QCOMPARE(singbox->at(0).destination, QStringLiteral("5.6.7.8:443"));
+    QCOMPARE(singbox->at(0).process, QStringLiteral("/usr/bin/curl"));
+
+    // Null reads as empty; a wrongly-typed array is malformed.
+    const auto nullConnections =
+        CoreControlApiParsing::parseConnectionDetails(QByteArrayLiteral(
+            "{\"connections\":null}"));
+    QVERIFY(nullConnections.has_value());
+    QVERIFY(nullConnections->isEmpty());
+    QVERIFY(!CoreControlApiParsing::parseConnectionDetails(
+                 QByteArrayLiteral("{\"connections\":42}"))
+                 .has_value());
+}
+
 QTEST_MAIN(CoreControlApiTests)
 #include "CoreControlApiTests.moc"
+

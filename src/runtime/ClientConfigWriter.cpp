@@ -428,15 +428,14 @@ QJsonObject ClientConfigWriter::buildRoot(
     if (outcome != nullptr) {
         outcome->groupRendered = groupRendered;
     }
-    // The endpoint is embedded only when something will poll it -- a
-    // rendered group, or realtime traffic in fixed mode. Embedding it
-    // otherwise would expose a control API nobody reads and let a lost
-    // port race fail a core start for a display feature. Xray has no
-    // Clash-compatible API to embed it in, so it never carries one.
+    // The endpoint is embedded for every sing-box/mihomo session: the
+    // connections table polls it, and group selection / realtime traffic
+    // ride along. Xray has no Clash-compatible API to embed it in, so it
+    // never carries one.
+    Q_UNUSED(groupRendered)
     const bool endpointWarranted = controlEndpoint.has_value()
         && controlEndpoint->isValid() && !root.isEmpty()
-        && effectiveCore != CoreType::Xray
-        && (groupRendered || config.ui().showRealtimeTraffic);
+        && effectiveCore != CoreType::Xray;
     if (!endpointWarranted) {
         return root;
     }

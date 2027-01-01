@@ -67,6 +67,11 @@ public:
     void stop();
     bool isRunning() const;
 
+    // Asks the core to close one live connection (DELETE
+    // /connections/<id>). Fire-and-forget: the next poll shows the result.
+    // A no-op while stopped or for an empty id.
+    void closeConnection(const QString& id);
+
 signals:
     // Emitted only when the selection actually changes, including the first
     // successful read after start(). An empty `now` means the selection
@@ -78,6 +83,9 @@ signals:
     // has no predecessor to difference against and reports zero rates with a
     // real connection count.
     void trafficUpdated(qint64 upBytesPerSecond, qint64 downBytesPerSecond, int connectionCount);
+    // The live connection detail from the same poll, for the connections
+    // table. Emitted alongside trafficUpdated on every successful poll.
+    void connectionsUpdated(const QVector<CoreControlApiParsing::ConnectionInfo>& connections);
     // Emitted on transitions only, driven by the /connections poll: true on
     // its first success, false when it fails after having succeeded. The
     // selection poll never drives this, so a routing mode without the named

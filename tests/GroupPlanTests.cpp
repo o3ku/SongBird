@@ -523,14 +523,14 @@ void GroupPlanTests::writerReportsRenderedGroupAndEndpointOutcome()
     QCOMPARE(clashApi.value(QStringLiteral("external_controller")).toString(),
         QStringLiteral("127.0.0.1:19090"));
 
-    // Fixed mode without realtime traffic: no endpoint is embedded, so
-    // nothing polls a port nobody bound.
+    // Fixed mode: the endpoint is still embedded -- the connections
+    // panel polls it whether or not the traffic readout is on.
     const ClientConfigWriter::GeneratedConfigSet fixed =
         writer.generateClientConfigs(config, server, std::nullopt, testEndpoint());
     QVERIFY(!fixed.outcome.groupRendered);
-    QVERIFY(!fixed.outcome.controlEndpointRendered);
-    QVERIFY(!fixed.primary.root.value(QStringLiteral("experimental")).toObject()
-                 .contains(QStringLiteral("clash_api")));
+    QVERIFY(fixed.outcome.controlEndpointRendered);
+    QVERIFY(fixed.primary.root.value(QStringLiteral("experimental")).toObject()
+                .contains(QStringLiteral("clash_api")));
 }
 
 void GroupPlanTests::writerFallbackReportsNoGroupAndStripsEndpointUnlessRealtime()
@@ -550,8 +550,10 @@ void GroupPlanTests::writerFallbackReportsNoGroupAndStripsEndpointUnlessRealtime
     const ClientConfigWriter::GeneratedConfigSet fallback =
         writer.generateClientConfigs(config, server, plan, testEndpoint());
     QVERIFY(!fallback.outcome.groupRendered);
-    QVERIFY(!fallback.outcome.controlEndpointRendered);
-    QVERIFY(!fallback.primary.root.contains(QStringLiteral("external-controller")));
+    // The endpoint stays embedded for the connections panel even when
+    // the group fell back to the fixed node.
+    QVERIFY(fallback.outcome.controlEndpointRendered);
+    QVERIFY(fallback.primary.root.contains(QStringLiteral("external-controller")));
     QCOMPARE(fallback.primary.root.value(QStringLiteral("proxies")).toArray().size(), 1);
 
     // With realtime traffic on, the fixed-mode endpoint is embedded for
