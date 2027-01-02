@@ -1,4 +1,4 @@
-#include <QtTest>
+﻿#include <QtTest>
 
 #include <QDir>
 #include <QFile>
@@ -12,9 +12,11 @@
 
 #include "services/GeoResourceDownload.h"
 
-#include <algorithm>
+#include <QElapsedTimer>
 
+#include <algorithm>
 #include "services/GeoResourceUpdateService.h"
+#include "services/ServiceTimeouts.h"
 
 // A minimal releases-API payload naming one asset with the SHA-256 of the bytes the fake
 // download handler serves for it, so the verification the service now does has something
@@ -81,6 +83,7 @@ private slots:
     void updateReportsWarningWhenDigestComesFromAMirror();
     void downloadCancelsDuringNetworkWait();
     void installedRuleSetTagsListWhatIsOnDisk();
+    void downloadGivesUpOnASilentSourceQuickly();
 };
 
 namespace {
@@ -461,6 +464,54 @@ void GeoResourceUpdateServiceTests::downloadCancelsDuringNetworkWait()
     delete worker;
     QVERIFY(stopped);
     QVERIFY(result.cancelled);
+}
+
+// A source that accepts the connection and then says nothing is the shape of a network that
+// drops packets to the origin instead of refusing them. The large-download budget must not be
+// the thing that ends that wait: a first activation on a plain build fetches eighteen rule-set
+// files from the official source before any mirror is tried, and at 180 s per stalled file
+// that is the better part of an hour of "Trying download source: raw.githubusercontent.com".
+// The first byte has its own, short clock; once it fires the candidate loop moves on.
+void GeoResourceUpdateServiceTests::downloadGivesUpOnASilentSourceQuickly()
+{
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    const quint16 port = server.serverPort();
+    QStringList progress;
+    OperationResult result;
+    QElapsedTimer elapsed;
+    QThread* worker = QThread::create([&]() {
+        QByteArray content;
+        result = GeoResourceDownload::downloadBytes(
+            QUrl(QStringLiteral("http://127.0.0.1:%1/geo.dat").arg(port)),
+            QStringLiteral("geo.dat"), &content, {},
+            [&progress](const QString& message) { progress.append(message); });
+    });
+    elapsed.start();
+    worker->start();
+    // Accept and hold: never a byte back.
+    QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingConnections(), 5000);
+    QTcpSocket* socket = server.nextPendingConnection();
+    QVERIFY(socket != nullptr);
+    const bool stopped = worker->wait(static_cast<unsigned>(ServiceTimeouts::kGeoFirstByteTimeoutMs + 10000));
+    if (!stopped) {
+        socket->disconnectFromHost();
+        worker->wait(190000);
+    }
+    delete worker;
+    socket->disconnectFromHost();
+
+    QVERIFY2(stopped, "a silent source was waited out to the large-download budget");
+    QVERIFY(!result.success);
+    QVERIFY(!result.cancelled);
+    // Far under the transfer budget: the first-byte clock, not the 180 s one.
+    QVERIFY2(elapsed.elapsed() < ServiceTimeouts::kLargeDownloadTimeoutMs / 4,
+        qPrintable(QStringLiteral("%1 ms").arg(elapsed.elapsed())));
+    QVERIFY2(std::any_of(progress.cbegin(), progress.cend(),
+                [](const QString& message) {
+                    return message.contains(QStringLiteral("trying the next one"));
+                }),
+        qPrintable(progress.join(QStringLiteral("\n"))));
 }
 void GeoResourceUpdateServiceTests::updateRejectsHtmlAndFallsBackToMirror()
 {

@@ -2338,6 +2338,14 @@ The running core will be stopped before installation if needed.</source>
         <translation>Geo 下载超时。</translation>
     </message>
     <message>
+        <source>Source sent nothing within %1 s, trying the next one.</source>
+        <translation>下载源 %1 秒内无响应，尝试下一个源。</translation>
+    </message>
+    <message>
+        <source>Geo download source unreachable.</source>
+        <translation>Geo 下载源不可达。</translation>
+    </message>
+    <message>
         <source>Geo download failed.</source>
         <translation>Geo 下载失败。</translation>
     </message>
