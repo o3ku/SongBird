@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 #include <QHBoxLayout>
 #include <QSignalBlocker>
+#include <QSizePolicy>
 #include <QToolButton>
 #include <QVariant>
 
@@ -23,6 +24,8 @@ QToolButton* createSegment(QWidget* parent, const QString& objectName, const QSt
     button->setText(text);
     button->setCheckable(true);
     button->setFocusPolicy(Qt::StrongFocus);
+    // Segments fill the capsule height so all five toolbar buttons match.
+    button->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     AppTheme::applyCompactFont(button);
     return button;
 }
