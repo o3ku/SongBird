@@ -32,6 +32,7 @@ set(SONGBIRD_SHARED_SOURCES
     appcore/ProxyHealthWatchdog.cpp
     appcore/StartupResourceBroker.h
     appcore/StartupResourceBroker.cpp
+    appcore/OfflineBundlePolicy.h
     appcore/SystemProxyOwnershipPolicy.h
     appcore/CountryNameInference.h
     appcore/CountryNameInference.cpp

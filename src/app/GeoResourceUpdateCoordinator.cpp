@@ -40,9 +40,17 @@ void GeoResourceUpdateCoordinator::updateGeoResources()
     const std::weak_ptr<char> lifetimeGuard = deps_.lifetimeGuard ? deps_.lifetimeGuard() : std::weak_ptr<char>();
     QThread* thread = launchBackgroundThread([this, targetDirectory, title, uiContext, token, lifetimeGuard]() {
         GeoResourceUpdateService geoResourceUpdateService(targetDirectory);
-        const QList<OperationResult> results{
+        // The two geodata databases (Xray/Mihomo) and every sing-box rule-set that is already
+        // installed. The rule-sets are what an offline bundle actually carries -- sing-box reads
+        // no .dat file -- so without this half the "Update Geo Files" action was a no-op for the
+        // one core the bundle ships. What is installed, not what a profile names: a missing
+        // rule-set is the startup download's job (OfflineBundlePolicy names that case).
+        QList<OperationResult> results{
             geoResourceUpdateService.update(QStringLiteral("geosite")),
             geoResourceUpdateService.update(QStringLiteral("geoip"))};
+        for (const QString& tag : GeoResourceUpdateService::installedSingBoxRuleSetTags(targetDirectory)) {
+            results.append(geoResourceUpdateService.updateSingBoxRuleSet(tag));
+        }
 
         bool hasSuccess = false;
         QStringList failureLines;

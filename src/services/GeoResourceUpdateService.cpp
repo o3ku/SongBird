@@ -69,6 +69,26 @@ OperationResult GeoResourceUpdateService::update(const QString& geoName) const
         fileName);
 }
 
+QStringList GeoResourceUpdateService::installedSingBoxRuleSetTags(const QString& targetDirectory)
+{
+    if (targetDirectory.trimmed().isEmpty()) {
+        return {};
+    }
+    const QDir directory(QDir(targetDirectory).filePath(SingBoxPaths::ruleSetDirectoryName()));
+    if (!directory.exists()) {
+        return {};
+    }
+    QStringList tags;
+    const QStringList files = directory.entryList({QStringLiteral("*.srs")}, QDir::Files, QDir::Name);
+    for (const QString& file : files) {
+        const QString tag = QFileInfo(file).completeBaseName().trimmed().toLower();
+        if (tag.startsWith(QStringLiteral("geosite-")) || tag.startsWith(QStringLiteral("geoip-"))) {
+            tags.append(tag);
+        }
+    }
+    return tags;
+}
+
 OperationResult GeoResourceUpdateService::updateSingBoxRuleSet(const QString& tag) const
 {
     const QString normalizedTag = normalizeRuleSetTag(tag);

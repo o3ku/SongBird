@@ -3134,6 +3134,14 @@ The running core will be stopped before installation if needed.</source>
         <translation>sing-box 规则集已更新，但代理启动已取消。</translation>
     </message>
     <message>
+        <source>The offline bundle is incomplete: %1 sing-box rule set file(s) are missing from %2. Unpack the offline bundle again, or go online and they will be downloaded now.</source>
+        <translation>离线包不完整：%2 中缺少 %1 个 sing-box 规则集文件。请重新解压离线包；如已联网，现在会自动下载。</translation>
+    </message>
+    <message>
+        <source>The offline bundle is incomplete: the rule-set files it ships are missing. Unpack it again.</source>
+        <translation>离线包不完整：包内自带的规则集文件缺失。请重新解压。</translation>
+    </message>
+    <message>
         <source>Missing %1 core detected. Downloading to %2.</source>
         <translation>检测到缺少 %1 核心，正在下载到 %2。</translation>
     </message>

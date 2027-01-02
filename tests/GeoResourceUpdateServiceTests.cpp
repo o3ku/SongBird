@@ -80,6 +80,7 @@ private slots:
     void updateRefusesGeoFileOnChecksumMismatch();
     void updateReportsWarningWhenDigestComesFromAMirror();
     void downloadCancelsDuringNetworkWait();
+    void installedRuleSetTagsListWhatIsOnDisk();
 };
 
 namespace {
@@ -528,6 +529,37 @@ void GeoResourceUpdateServiceTests::updateKeepsExistingFileWhenEverySourceIsInva
     QFile file(directory.filePath(QStringLiteral("geoip.dat")));
     QVERIFY(file.open(QIODevice::ReadOnly));
     QCOMPARE(file.readAll(), geoPayload());
+}
+
+// The refresh's scope is "what is installed": every *.srs under <target>/rule-set, name order,
+// and nothing else -- a profile's missing file is the startup download's job, and a stray
+// non-rule-set file in the directory is left alone rather than fed to the downloader.
+void GeoResourceUpdateServiceTests::installedRuleSetTagsListWhatIsOnDisk()
+{
+    QTemporaryDir target;
+    QVERIFY(target.isValid());
+    // No rule-set directory: a plain build before its first download. Nothing to refresh.
+    QVERIFY(GeoResourceUpdateService::installedSingBoxRuleSetTags(target.path()).isEmpty());
+    QVERIFY(GeoResourceUpdateService::installedSingBoxRuleSetTags(QString()).isEmpty());
+
+    const QString ruleSetDir = target.filePath(QStringLiteral("rule-set"));
+    QVERIFY(QDir().mkpath(ruleSetDir));
+    for (const QString& name : {QStringLiteral("geosite-cn.srs"), QStringLiteral("geoip-cn.srs"),
+                                QStringLiteral("geosite-geolocation-!cn.srs")}) {
+        QFile file(QDir(ruleSetDir).filePath(name));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("srs");
+    }
+    // Not a rule-set, and a directory with the right suffix: both ignored.
+    QFile stray(QDir(ruleSetDir).filePath(QStringLiteral("notes.txt")));
+    QVERIFY(stray.open(QIODevice::WriteOnly));
+    stray.write("x");
+    QVERIFY(QDir().mkpath(QDir(ruleSetDir).filePath(QStringLiteral("geosite-dir.srs"))));
+
+    QCOMPARE(
+        GeoResourceUpdateService::installedSingBoxRuleSetTags(target.path()),
+        (QStringList{QStringLiteral("geoip-cn"), QStringLiteral("geosite-cn"),
+                     QStringLiteral("geosite-geolocation-!cn")}));
 }
 
 QTEST_MAIN(GeoResourceUpdateServiceTests)
