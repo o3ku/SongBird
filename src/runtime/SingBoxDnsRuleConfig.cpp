@@ -46,6 +46,22 @@ QList<RoutingRule> effectiveRoutingRules(const Config& config, const RoutingItem
 // conditions already pick the direct DNS server, the filter is dropped rather than migrated: it
 // removes nothing that used to work and keeps one rule shape across core versions.
 
+// First preferred tag that the generated config really carries, or empty
+// when none of them exists. The preference order keeps the historical answer
+// first and falls back to resolvers that still answer in the same direction:
+// a direct domain falls back to the bootstrap/local resolver before the
+// remote one, a proxied domain to the direct resolver (which is also what
+// `final` would have picked had the rule been skipped).
+QString resolveDnsServerTag(const QStringList& preferredTags, const QSet<QString>& availableServerTags)
+{
+    for (const QString& tag : preferredTags) {
+        if (availableServerTags.contains(tag)) {
+            return tag;
+        }
+    }
+    return {};
+}
+
 QJsonArray stringArray(const QStringList& values)
 {
     QJsonArray array;
@@ -164,7 +180,11 @@ void appendGlobalFakeIpRule(QJsonArray& rules)
     rules.append(fakeDnsRule);
 }
 
-void appendRoutingRules(QJsonArray& rules, const Config& config, const RoutingItem* selectedRouting)
+void appendRoutingRules(
+    QJsonArray& rules,
+    const Config& config,
+    const RoutingItem* selectedRouting,
+    const QSet<QString>& availableServerTags)
 {
     const QList<RoutingRule> effectiveRules = effectiveRoutingRules(config, selectedRouting);
     if (effectiveRules.isEmpty()) {
@@ -198,19 +218,44 @@ void appendRoutingRules(QJsonArray& rules, const Config& config, const RoutingIt
 
         const QString outboundTag = sourceRule.outboundTag.trimmed();
         if (outboundTag.compare(QStringLiteral("direct"), Qt::CaseInsensitive) == 0) {
-            rule.insert(QStringLiteral("server"), SingBoxDnsConfigSupport::directDnsTag());
+            const QString serverTag = resolveDnsServerTag(
+                QStringList{
+                    SingBoxDnsConfigSupport::directDnsTag(),
+                    SingBoxDnsConfigSupport::localDnsTag(),
+                    SingBoxDnsConfigSupport::proxyServerDnsTag(),
+                    SingBoxDnsConfigSupport::remoteDnsTag()},
+                availableServerTags);
+            if (serverTag.isEmpty()) {
+                // No resolver exists to name (every DNS input cleared, only
+                // fake/hosts servers emitted). Skipping the rule leaves the
+                // query to `final`; naming direct_dns anyway produced a
+                // config referencing a server that was never generated.
+                continue;
+            }
+            rule.insert(QStringLiteral("server"), serverTag);
         } else if (outboundTag.compare(QStringLiteral("block"), Qt::CaseInsensitive) == 0) {
             rule.insert(QStringLiteral("action"), QStringLiteral("predefined"));
             rule.insert(QStringLiteral("rcode"), QStringLiteral("NXDOMAIN"));
         } else {
-            if (config.dns().fakeIp && !config.dns().globalFakeIp) {
+            if (config.dns().fakeIp && !config.dns().globalFakeIp
+                && availableServerTags.contains(SingBoxDnsConfigSupport::fakeDnsTag())) {
                 QJsonObject fakeRule = rule;
                 fakeRule.insert(QStringLiteral("server"), SingBoxDnsConfigSupport::fakeDnsTag());
                 fakeRule.insert(QStringLiteral("query_type"), QJsonArray{1, 28});
                 fakeRule.insert(QStringLiteral("rewrite_ttl"), 1);
                 rules.append(fakeRule);
             }
-            rule.insert(QStringLiteral("server"), SingBoxDnsConfigSupport::remoteDnsTag());
+            const QString serverTag = resolveDnsServerTag(
+                QStringList{
+                    SingBoxDnsConfigSupport::remoteDnsTag(),
+                    SingBoxDnsConfigSupport::directDnsTag(),
+                    SingBoxDnsConfigSupport::localDnsTag(),
+                    SingBoxDnsConfigSupport::proxyServerDnsTag()},
+                availableServerTags);
+            if (serverTag.isEmpty()) {
+                continue;
+            }
+            rule.insert(QStringLiteral("server"), serverTag);
         }
 
         rules.append(rule);

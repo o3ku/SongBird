@@ -24,6 +24,7 @@ private slots:
     void extractBatchPrimaryOutboundDetectsLegacyAndSingBox();
     void extractBatchPrimaryOutboundSkipsFragmentFreedomOutbound();
     void assembleBatchConfigsBuildExpectedInboundAndRoutingShape();
+    void assembleSingBoxBatchConfigCarriesReferencedDnsServersOnly();
     void classifyUrlProbeResultFormatsAccessibleLatency();
     void classifyUrlProbeResultFormatsTimeout();
     void classifyUrlProbeResultFormatsBlockedFailure();
@@ -297,6 +298,77 @@ void SpeedTestServiceInternalTests::assembleBatchConfigsBuildExpectedInboundAndR
         singBoxRule.value(QStringLiteral("inbound")).toArray().first().toString(),
         QStringLiteral("socks_in_0"));
     QCOMPARE(singBoxRule.value(QStringLiteral("outbound")).toString(), QStringLiteral("proxy_0"));
+}
+
+void SpeedTestServiceInternalTests::assembleSingBoxBatchConfigCarriesReferencedDnsServersOnly()
+{
+    // With a proxy-server DNS configured, the generated sing-box outbound
+    // names it in domain_resolver and the server itself lives in the
+    // generated config's dns section. The batch config used to keep the
+    // reference and drop the section, so the probe core rejected the whole
+    // batch over a dangling tag.
+    SpeedTestBatchConfig::ProbeEntry entry;
+    entry.socksPort = 55081;
+    entry.inboundTag = QStringLiteral("socks_in_0");
+    entry.outboundTag = QStringLiteral("proxy_0");
+    entry.outbound.insert(QStringLiteral("tag"), entry.outboundTag);
+    entry.outbound.insert(QStringLiteral("type"), QStringLiteral("vless"));
+    QJsonObject domainResolver;
+    domainResolver.insert(QStringLiteral("server"), QStringLiteral("proxy_server_dns"));
+    entry.outbound.insert(QStringLiteral("domain_resolver"), domainResolver);
+
+    const auto dnsServer = [](const QString& tag, const QString& address) {
+        QJsonObject server;
+        server.insert(QStringLiteral("tag"), tag);
+        server.insert(QStringLiteral("type"), QStringLiteral("udp"));
+        server.insert(QStringLiteral("server"), address);
+        return server;
+    };
+    QJsonObject proxyServerDns = dnsServer(QStringLiteral("proxy_server_dns"), QStringLiteral("dns.example.com"));
+    proxyServerDns.insert(QStringLiteral("domain_resolver"), QStringLiteral("local_local"));
+    QJsonObject remoteDns = dnsServer(QStringLiteral("remote_dns"), QStringLiteral("8.8.8.8"));
+    remoteDns.insert(QStringLiteral("detour"), QStringLiteral("proxy"));
+
+    QJsonObject dnsSection;
+    dnsSection.insert(
+        QStringLiteral("servers"),
+        QJsonArray{
+            dnsServer(QStringLiteral("local_local"), QStringLiteral("223.5.5.5")),
+            remoteDns,
+            dnsServer(QStringLiteral("direct_dns"), QStringLiteral("223.5.5.5")),
+            proxyServerDns});
+
+    const QJsonObject root = SpeedTestBatchConfig::assembleSingBoxConfig({entry}, dnsSection);
+
+    // The referenced server and the bootstrap server it references are
+    // carried; remote/direct DNS (and remote's detour through a "proxy"
+    // outbound the batch does not have) stay behind.
+    const QJsonArray carried = root.value(QStringLiteral("dns")).toObject()
+                                   .value(QStringLiteral("servers")).toArray();
+    QStringList carriedTags;
+    for (const QJsonValue& value : carried) {
+        carriedTags.append(value.toObject().value(QStringLiteral("tag")).toString());
+        QVERIFY(value.toObject().value(QStringLiteral("detour")).isUndefined());
+    }
+    QCOMPARE(carriedTags, QStringList({QStringLiteral("local_local"), QStringLiteral("proxy_server_dns")}));
+
+    const QJsonObject outbound = root.value(QStringLiteral("outbounds")).toArray().first().toObject();
+    QCOMPARE(
+        outbound.value(QStringLiteral("domain_resolver")).toObject()
+            .value(QStringLiteral("server")).toString(),
+        QStringLiteral("proxy_server_dns"));
+    QCOMPARE(
+        root.value(QStringLiteral("route")).toObject()
+            .value(QStringLiteral("default_domain_resolver")).toObject()
+            .value(QStringLiteral("server")).toString(),
+        QStringLiteral("proxy_server_dns"));
+
+    // Without the dns section there is no server behind the reference, so
+    // the reference is dropped instead of emitted dangling.
+    const QJsonObject bareRoot = SpeedTestBatchConfig::assembleSingBoxConfig({entry});
+    QVERIFY(bareRoot.value(QStringLiteral("dns")).isUndefined());
+    QVERIFY(bareRoot.value(QStringLiteral("outbounds")).toArray().first().toObject()
+                .value(QStringLiteral("domain_resolver")).isUndefined());
 }
 
 void SpeedTestServiceInternalTests::classifyUrlProbeResultFormatsAccessibleLatency()
