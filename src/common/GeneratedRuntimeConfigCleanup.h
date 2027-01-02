@@ -91,18 +91,42 @@ inline QStringList removeGeneratedConfigsIn(
     return removed;
 }
 
-// The stop/exit entry point: the current runtime directory, plus the legacy
-// one beside the executable, where an older build may have left a generated
-// config with credentials that nothing else will ever remove.
-inline QStringList removeGeneratedConfigs(const QStringList& preservedPaths = {})
+// The directories are parameters so the per-instance rule is testable
+// against temporary directories; removeGeneratedConfigs() below is the
+// stop/exit entry point that supplies the real ones.
+inline QStringList removeGeneratedConfigsForInstance(
+    const QString& runtimeDirectory,
+    const QString& legacyDirectory,
+    bool isDefaultInstance,
+    const QStringList& preservedPaths = {})
 {
     QStringList removed =
-        removeGeneratedConfigsIn(AppPaths::runtimeDirectory(), preservedPaths);
-    const QString legacy = AppPaths::legacyRuntimeDirectory();
-    if (legacy.compare(AppPaths::runtimeDirectory(), Qt::CaseInsensitive) != 0) {
-        removed.append(removeGeneratedConfigsIn(legacy, preservedPaths));
+        removeGeneratedConfigsIn(runtimeDirectory, preservedPaths);
+    if (!isDefaultInstance) {
+        return removed;
+    }
+    if (legacyDirectory.compare(runtimeDirectory, Qt::CaseInsensitive) != 0) {
+        removed.append(removeGeneratedConfigsIn(legacyDirectory, preservedPaths));
     }
     return removed;
+}
+
+// The stop/exit entry point: this instance's runtime directory, plus --
+// for the default instance only -- the legacy one beside the executable,
+// where an older build may have left a generated config with credentials
+// that nothing else will ever remove. The legacy directory is the default
+// instance's history: a --config instance sweeping it would delete the
+// default instance's generated config out from under a running session,
+// the exact cross-instance reach the per-instance runtime directories
+// exist to prevent. Its own directory is runtime/<instance key>/, which
+// the first call already covers.
+inline QStringList removeGeneratedConfigs(const QStringList& preservedPaths = {})
+{
+    return removeGeneratedConfigsForInstance(
+        AppPaths::runtimeDirectory(),
+        AppPaths::legacyRuntimeDirectory(),
+        AppPaths::instanceKey().isEmpty(),
+        preservedPaths);
 }
 
 } // namespace GeneratedRuntimeConfigCleanup

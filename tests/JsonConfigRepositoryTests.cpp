@@ -20,6 +20,7 @@
 #include "common/GeneratedRuntimeConfigCleanup.h"
 #include "persistence/JsonConfigRepository.h"
 #include "persistence/JsonConfigRootSerialization.h"
+#include "persistence/JsonConfigStateSerialization.h"
 #include "domain/models/RoutingProfiles.h"
 #include "services/SubscriptionService.h"
 #include "services/SubscriptionUpdateService.h"
@@ -389,6 +390,8 @@ private slots:
     void corePidReadsMergeLegacyAndCurrentLocations();
     void corePidFileIsScopedPerInstance();
     void otherInstanceCorePidsExcludeOwnFile();
+    void generatedConfigCleanupLeavesLegacyDirectoryToDefaultInstance();
+    void legacyLocalStateIsNotReadByNonDefaultInstance();
 
 private:
     void verifyServerSecurityRoundTrip(
@@ -2296,27 +2299,150 @@ void JsonConfigRepositoryTests::corePidFileIsScopedPerInstance()
     const QString scopedPath = corePidFilePathIn(tempDir.path(), keyA);
     QVERIFY(scopedPath.endsWith(corePidFileNameForInstanceKey(keyA)));
     QVERIFY(scopedPath != corePidFilePathIn(tempDir.path()));
+
+    // The scoped file lives in the instance's own runtime subdirectory;
+    // the default instance's file is the historical runtime/core.pid.
+    // Paths only -- nothing is written to the real runtime directory.
+    if (AppPaths::runtimeRootDirectory().trimmed().isEmpty()) {
+        return;
+    }
+    const QString savedPath = AppPaths::resolvedConfigPath();
+    const bool savedIsDefault = AppPaths::resolvedConfigIsDefault();
+    AppPaths::setResolvedConfigPath(QStringLiteral("/tmp/a/songbird.json"));
+    AppPaths::setResolvedConfigIsDefault(false);
+    const QString scopedRuntime = AppPaths::runtimeDirectory();
+    const QString scopedPidPath = corePidFilePath();
+    AppPaths::setResolvedConfigPath(QStringLiteral("/tmp/a/songbird.json"));
+    AppPaths::setResolvedConfigIsDefault(true);
+    const QString defaultPidPath = corePidFilePath();
+    AppPaths::setResolvedConfigPath(savedPath);
+    AppPaths::setResolvedConfigIsDefault(savedIsDefault);
+
+    QCOMPARE(scopedRuntime,
+             QDir(AppPaths::runtimeRootDirectory()).filePath(keyA));
+    QCOMPARE(scopedPidPath,
+             QDir(scopedRuntime).filePath(corePidFileNameForInstanceKey(keyA)));
+    QCOMPARE(defaultPidPath,
+             QDir(AppPaths::runtimeRootDirectory())
+                 .filePath(QStringLiteral("core.pid")));
 }
 
 // Port-based cleanup must not terminate a sibling instance's core: the
 // other instances' recorded pids are exactly the set it subtracts, and
-// this instance's own file is never in it.
+// this instance's own file is never in it. Since the runtime directory
+// went per-instance, the siblings' files sit one level down in
+// runtime/<key>/ -- the scan starts at the runtime root and looks into
+// each subdirectory, or a scoped instance would be blind to every sibling
+// and port cleanup would reap a live core again. Scoped files a
+// pre-isolation build left in the root are still seen.
 void JsonConfigRepositoryTests::otherInstanceCorePidsExcludeOwnFile()
 {
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
-    writeCorePidsToPath(corePidFilePathIn(tempDir.path()), {1001});
-    writeCorePidsToPath(corePidFilePathIn(tempDir.path(), QStringLiteral("aaaa")), {1002});
-    writeCorePidsToPath(corePidFilePathIn(tempDir.path(), QStringLiteral("bbbb")), {1003});
+    const QString root = tempDir.path();
+    writeCorePidsToPath(corePidFilePathIn(root), {1001});
+    // Pre-isolation scoped files in the root.
+    writeCorePidsToPath(corePidFilePathIn(root, QStringLiteral("aaaa")), {1005});
+    // Current per-instance locations.
+    writeCorePidsToPath(
+        corePidFilePathIn(QDir(root).filePath(QStringLiteral("aaaa")),
+                          QStringLiteral("aaaa")),
+        {1002});
+    writeCorePidsToPath(
+        corePidFilePathIn(QDir(root).filePath(QStringLiteral("bbbb")),
+                          QStringLiteral("bbbb")),
+        {1003});
+    writeCorePidsToPath(
+        corePidFilePathIn(QDir(root).filePath(QStringLiteral("cccc")),
+                          QStringLiteral("cccc")),
+        {1006});
 
     // A scoped instance sees the default instance's and the other scoped
-    // instance's records as foreign, never its own.
-    QCOMPARE(readOtherInstanceCorePidsIn(tempDir.path(), QStringLiteral("aaaa")),
-             QSet<qint64>({1001, 1003}));
-    // The default instance sees both scoped files as foreign.
-    QCOMPARE(readOtherInstanceCorePidsIn(tempDir.path(), QString()),
-             QSet<qint64>({1002, 1003}));
+    // instances' records as foreign -- across the subdirectories -- and
+    // never its own, in either its current or its pre-isolation location.
+    QCOMPARE(readOtherInstanceCorePidsIn(root, QStringLiteral("aaaa")),
+             QSet<qint64>({1001, 1003, 1006}));
+    QCOMPARE(readOtherInstanceCorePidsIn(root, QStringLiteral("bbbb")),
+             QSet<qint64>({1001, 1002, 1005, 1006}));
+    // The default instance sees every scoped file as foreign.
+    QCOMPARE(readOtherInstanceCorePidsIn(root, QString()),
+             QSet<qint64>({1002, 1003, 1005, 1006}));
     QVERIFY(readOtherInstanceCorePidsIn(QString(), QStringLiteral("aaaa")).isEmpty());
+}
+
+// The legacy runtime directory beside the executable is the default
+// instance's history. A --config instance sweeping it on exit would delete
+// the default instance's generated config (credentials and all) out from
+// under a running session; it cleans only its own runtime subdirectory.
+void JsonConfigRepositoryTests::
+    generatedConfigCleanupLeavesLegacyDirectoryToDefaultInstance()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString ownDirectory = tempDir.filePath(QStringLiteral("own"));
+    const QString legacyDirectory = tempDir.filePath(QStringLiteral("legacy"));
+    QVERIFY(QDir().mkpath(ownDirectory));
+    QVERIFY(QDir().mkpath(legacyDirectory));
+    const auto writeGenerated = [](const QString& directory) {
+        QFile file(QDir(directory).filePath(QStringLiteral("config.generated.json")));
+        return file.open(QIODevice::WriteOnly | QIODevice::Text)
+            && file.write("{}") == 2;
+    };
+    QVERIFY(writeGenerated(ownDirectory));
+    QVERIFY(writeGenerated(legacyDirectory));
+
+    const QStringList removedScoped =
+        GeneratedRuntimeConfigCleanup::removeGeneratedConfigsForInstance(
+            ownDirectory, legacyDirectory, false);
+    QCOMPARE(removedScoped.size(), 1);
+    QVERIFY(!QFileInfo::exists(
+        QDir(ownDirectory).filePath(QStringLiteral("config.generated.json"))));
+    QVERIFY(QFileInfo::exists(
+        QDir(legacyDirectory).filePath(QStringLiteral("config.generated.json"))));
+
+    // The default instance still sweeps both, as it always has.
+    QVERIFY(writeGenerated(ownDirectory));
+    const QStringList removedDefault =
+        GeneratedRuntimeConfigCleanup::removeGeneratedConfigsForInstance(
+            ownDirectory, legacyDirectory, true);
+    QCOMPARE(removedDefault.size(), 2);
+    QVERIFY(!QFileInfo::exists(
+        QDir(legacyDirectory).filePath(QStringLiteral("config.generated.json"))));
+}
+
+// The whole-document legacy state file is the default instance's history:
+// for a --config instance the parent-directory candidate sits inside the
+// default instance's runtime directory, so it must not be read. An
+// injected runtime directory is the caller's own tree and keeps the
+// candidate logic, instance key or not.
+void JsonConfigRepositoryTests::legacyLocalStateIsNotReadByNonDefaultInstance()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString configPath =
+        QDir(tempDir.path()).filePath(QStringLiteral("instance/songbird.json"));
+    const QString runtimeDirectory =
+        QDir(tempDir.path()).filePath(QStringLiteral("runtime"));
+    QVERIFY(QDir().mkpath(QFileInfo(configPath).absolutePath()));
+    QVERIFY(QDir().mkpath(runtimeDirectory));
+    // The legacy candidate: the runtime directory's parent companion.
+    const QString legacyPath =
+        QDir(tempDir.path()).filePath(QStringLiteral("songbird.state.json"));
+    QVERIFY(writeJsonFile(legacyPath, QJsonObject()));
+
+    using JsonConfigStateSerialization::legacyLocalStatePathFor;
+    // Default instance, real runtime directory: the candidate is read.
+    QCOMPARE(legacyLocalStatePathFor(configPath, runtimeDirectory, false, QString()),
+             legacyPath);
+    // Non-default instance, real runtime directory: no candidate, even
+    // though the file is right there.
+    QVERIFY(legacyLocalStatePathFor(
+                configPath, runtimeDirectory, false, QStringLiteral("aaaa"))
+                .isEmpty());
+    // Injected directory: unchanged, whatever the instance key.
+    QCOMPARE(legacyLocalStatePathFor(
+                 configPath, runtimeDirectory, true, QStringLiteral("aaaa")),
+             legacyPath);
 }
 
 void JsonConfigRepositoryTests::textImportFailureNamesTheProtocolsItCouldNotUse()

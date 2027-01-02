@@ -27,6 +27,18 @@ QString describeThread(const QThread* thread)
 
 QString defaultShutdownRecordPath()
 {
+    // A --config instance records inside its own runtime directory, so a
+    // hang report names the instance that hung instead of landing in the
+    // default instance's file. The default instance keeps
+    // <localData>/shutdown-hang.log, the path it has always used.
+    if (!AppPaths::instanceKey().isEmpty()) {
+        const QString runtime = AppPaths::runtimeDirectory();
+        if (runtime.trimmed().isEmpty()) {
+            return {};
+        }
+        return QDir(runtime).filePath(QStringLiteral("shutdown-hang.log"));
+    }
+
     const QString base = AppPaths::localDataDirectory();
     if (base.trimmed().isEmpty()) {
         return {};

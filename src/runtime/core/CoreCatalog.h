@@ -1,8 +1,11 @@
 #pragma once
 
+#include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
-#include <QList>
+#include <QFile>
 #include <QFileInfo>
+#include <QList>
 #include <QString>
 #include <QStringList>
 
@@ -123,4 +126,108 @@ inline QString catalogCoreDataDirectory(CoreType coreType, const QString& applic
     return dataDirectoryName.isEmpty()
         ? QString()
         : QDir(applicationDirectory).filePath(dataDirectoryName);
+}
+
+// The same directory, per instance. A core home (mihomo's `-d`) holds more
+// than the geodata seeded into it: the core's own cache and log live there
+// too, so two --config instances sharing <exe>/mihomo overwrote each
+// other's cache and interleaved one log. The default instance keeps
+// <exe>/<name> byte for byte; a non-default instance gets
+// <runtimeDirectory>/<name> inside its own runtime subdirectory. Empty
+// when the core declares no data directory, and -- for a non-default
+// instance -- when no runtime directory could be named, so callers fail
+// closed instead of silently sharing the default instance's home. Every
+// place that has to agree on the path (the backend's `-d`, the geo
+// validator/seeder) resolves through here, with the directories as
+// parameters so the resolution stays testable against temp dirs.
+inline QString catalogCoreDataDirectoryForInstance(
+    CoreType coreType,
+    const QString& applicationDirectory,
+    const QString& runtimeDirectory,
+    const QString& instanceKey)
+{
+    const QString dataDirectoryName = catalogCoreDataDirectoryName(coreType).trimmed();
+    if (dataDirectoryName.isEmpty()) {
+        return {};
+    }
+    if (instanceKey.trimmed().isEmpty()) {
+        return QDir(applicationDirectory).filePath(dataDirectoryName);
+    }
+    if (runtimeDirectory.trimmed().isEmpty()) {
+        return {};
+    }
+    return QDir(runtimeDirectory).filePath(dataDirectoryName);
+}
+
+// catalogCoreDataDirectoryForInstance(), plus the preparation a
+// non-default instance's home needs before the core (or its preflight, or
+// the geo validator) looks inside: the directory is created and the geo
+// databases the descriptor requires are copied in from the default
+// instance's home beside the executable, where they were seeded or
+// downloaded. Only a missing, empty or older copy is replaced, so a
+// database this instance downloaded for itself is not clobbered by a stale
+// seed, and a refreshed seed still propagates. Nothing else is copied --
+// the cache and log in the seed home are the default instance's runtime
+// state, which is the sharing this isolation ends. A failed copy is not
+// fatal: the validator then reports the file missing and the existing
+// download path fetches it into this directory, exactly as a first launch
+// with no seed would. The default instance is returned untouched: its
+// home, its seeding and its download flow are what they have always been.
+inline QString ensureCatalogCoreDataDirectoryForInstance(
+    CoreType coreType,
+    const QString& applicationDirectory,
+    const QString& runtimeDirectory,
+    const QString& instanceKey)
+{
+    const QString dataDirectory = catalogCoreDataDirectoryForInstance(
+        coreType, applicationDirectory, runtimeDirectory, instanceKey);
+    if (dataDirectory.trimmed().isEmpty() || instanceKey.trimmed().isEmpty()) {
+        return dataDirectory;
+    }
+    if (!QDir().mkpath(dataDirectory)) {
+        return dataDirectory;
+    }
+
+    const QString seedDirectory =
+        catalogCoreDataDirectory(coreType, applicationDirectory);
+    if (seedDirectory.trimmed().isEmpty()
+        || QDir::cleanPath(seedDirectory).compare(
+               QDir::cleanPath(dataDirectory), Qt::CaseInsensitive)
+            == 0) {
+        return dataDirectory;
+    }
+    for (const CoreGeoFileRequirement& requirement :
+         catalogCoreGeoFileRequirements(coreType)) {
+        const QString fileName = requirement.fileName.trimmed();
+        if (fileName.isEmpty() || fileName.contains(QChar('/'))
+            || fileName.contains(QChar('\\'))) {
+            continue;
+        }
+        const QFileInfo seedInfo(QDir(seedDirectory).filePath(fileName));
+        if (!seedInfo.exists() || !seedInfo.isFile() || seedInfo.size() <= 0) {
+            continue;
+        }
+        const QString targetPath = QDir(dataDirectory).filePath(fileName);
+        const QFileInfo targetInfo(targetPath);
+        if (targetInfo.exists() && targetInfo.isFile() && targetInfo.size() > 0
+            && targetInfo.lastModified() >= seedInfo.lastModified()) {
+            continue;
+        }
+        // Copy beside the target and rename over it, so a core starting
+        // concurrently never reads a half-copied database. Best effort
+        // throughout: any failure leaves the download path to fill the gap.
+        const QString stagingPath = QStringLiteral("%1.copy-%2")
+                                        .arg(targetPath)
+                                        .arg(QCoreApplication::applicationPid());
+        QFile::remove(stagingPath);
+        if (!QFile::copy(seedInfo.absoluteFilePath(), stagingPath)) {
+            QFile::remove(stagingPath);
+            continue;
+        }
+        QFile::remove(targetPath);
+        if (!QFile::rename(stagingPath, targetPath)) {
+            QFile::remove(stagingPath);
+        }
+    }
+    return dataDirectory;
 }

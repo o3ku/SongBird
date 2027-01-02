@@ -8,6 +8,7 @@
 #include <QRegularExpression>
 #include <QSet>
 
+#include "common/AppPaths.h"
 #include "common/GitHubUrls.h"
 #include "runtime/DnsConfigFragments.h"
 #include "runtime/ProtocolConfigMapper.h"
@@ -277,8 +278,16 @@ QJsonObject XrayCoreBackend::buildLog(const Config& config)
 {
     QJsonObject log;
     log.insert(QStringLiteral("loglevel"), config.logLevel.trimmed().isEmpty() ? QStringLiteral("warning") : config.logLevel);
-    log.insert(QStringLiteral("access"), config.logEnabled ? kDefaultAccessLogFileName : QString());
-    log.insert(QStringLiteral("error"), config.logEnabled ? kDefaultErrorLogFileName : QString());
+    log.insert(
+        QStringLiteral("access"),
+        config.logEnabled
+            ? AppPaths::instanceCoreLogFilePath(kDefaultAccessLogFileName)
+            : QString());
+    log.insert(
+        QStringLiteral("error"),
+        config.logEnabled
+            ? AppPaths::instanceCoreLogFilePath(kDefaultErrorLogFileName)
+            : QString());
     return log;
 }
 

@@ -79,7 +79,8 @@ ThreadShutdownOutcome collectThreadForShutdown(
 /// process may die.
 QString appendShutdownRecord(const QString& message, const QString& recordPath = {});
 
-/// `shutdown-hang.log` under QStandardPaths::AppDataLocation.
+/// `shutdown-hang.log` in the local data directory for the default
+/// instance, in the instance's own runtime directory for a --config one.
 QString defaultShutdownRecordPath();
 
 /// Ends the process immediately, without running destructors, and never returns.
