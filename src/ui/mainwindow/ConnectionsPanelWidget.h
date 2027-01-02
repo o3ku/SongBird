@@ -22,6 +22,11 @@ public:
     void setConnections(const QVector<CoreControlApiParsing::ConnectionInfo>& active);
     void clearConnections();
 
+    // The count label is hosted by the workspace in the diagnostics
+    // panel's single header row, beside the tabs, instead of taking a
+    // row of its own above the table. Ownership stays here.
+    QWidget* takeCountLabel();
+
 signals:
     void closeConnectionRequested(const QString& id);
 

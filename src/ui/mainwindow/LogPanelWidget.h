@@ -27,6 +27,15 @@ public:
     void appendLog(const QString& message, LogSeverity severity = LogSeverity::Info);
     void setCompactMode(bool compact);
 
+    // The header row (title, count, copy/clear/stick, filter) is hosted by
+    // the workspace in the diagnostics panel's single header row, beside
+    // the Information/Connections tabs, instead of taking a row of its
+    // own above the log. Ownership stays here; the caller reparents it
+    // into that row. The title only shows when the tabs do not (log-only
+    // panel), or the row would say "Information" twice.
+    QWidget* takeHeaderRow();
+    void setTitleVisible(bool visible);
+
     // Re-reads the theme colour cached in the count label's palette.
     // Called by AppTheme::polishThemedWidgets() on every theme application.
     Q_INVOKABLE void refreshThemeAssets();
@@ -50,6 +59,7 @@ private:
     LogFilterProxyModel* logFilterModel_ = nullptr;
     LogItemDelegate* logItemDelegate_ = nullptr;
     QWidget* logHeaderRow_ = nullptr;
+    QLabel* logTitleLabel_ = nullptr;
     QListView* logView_ = nullptr;
     QLineEdit* logFilterEdit_ = nullptr;
     QLabel* logCountLabel_ = nullptr;

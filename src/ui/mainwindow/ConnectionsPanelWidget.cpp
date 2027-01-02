@@ -91,6 +91,14 @@ ConnectionsPanelWidget::ConnectionsPanelWidget(QWidget* parent)
     rebuildRows();
 }
 
+QWidget* ConnectionsPanelWidget::takeCountLabel()
+{
+    if (layout() != nullptr) {
+        layout()->removeWidget(countLabel_);
+    }
+    return countLabel_;
+}
+
 void ConnectionsPanelWidget::setConnections(
     const QVector<CoreControlApiParsing::ConnectionInfo>& active)
 {

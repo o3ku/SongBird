@@ -172,6 +172,7 @@ private:
     ConnectionsPanelWidget* connectionsPanel_ = nullptr;
     QWidget* diagnosticsPanel_ = nullptr;
     QTabBar* diagnosticsTabBar_ = nullptr;
+    QStackedWidget* diagnosticsHeaderStack_ = nullptr;
     QStackedWidget* diagnosticsStack_ = nullptr;
     int rememberedDiagnosticsTab_ = 0;
     QWidget* subscriptionTabBarContainer_ = nullptr;

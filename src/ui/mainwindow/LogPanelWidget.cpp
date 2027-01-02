@@ -53,7 +53,8 @@ LogPanelWidget::LogPanelWidget(QWidget* parent)
     logHeaderLayout->setContentsMargins(10, 4, 4, 4);
     logHeaderLayout->setSpacing(6);
 
-    auto* logTitleLabel = new QLabel(tr("Information"), logHeaderRow_);
+    logTitleLabel_ = new QLabel(tr("Information"), logHeaderRow_);
+    auto* logTitleLabel = logTitleLabel_;
     logTitleLabel->setObjectName(QStringLiteral("logTitleLabel"));
     logTitleLabel->setCursor(Qt::PointingHandCursor);
     logTitleLabel->setProperty("logHeaderCollapseTrigger", true);
@@ -365,6 +366,21 @@ void LogPanelWidget::applyLogFilter()
     updateLogContextActions();
 }
 
+QWidget* LogPanelWidget::takeHeaderRow()
+{
+    if (layout() != nullptr) {
+        layout()->removeWidget(logHeaderRow_);
+    }
+    return logHeaderRow_;
+}
+
+void LogPanelWidget::setTitleVisible(bool visible)
+{
+    if (logTitleLabel_ != nullptr) {
+        logTitleLabel_->setVisible(visible);
+    }
+}
+
 void LogPanelWidget::setCollapsed(bool collapsed)
 {
     if (collapsed_ == collapsed) {
@@ -381,9 +397,12 @@ void LogPanelWidget::setCollapsed(bool collapsed)
 
     if (logHeaderRow_ != nullptr) {
         logHeaderRow_->setToolTip(collapsed_ ? tr("Expand information") : tr("Collapse information"));
-        setMaximumHeight(collapsed_ ? logHeaderRow_->sizeHint().height() : QWIDGETSIZE_MAX);
-        setMinimumHeight(collapsed_ ? logHeaderRow_->sizeHint().height() : 0);
     }
+    // The header row lives in the workspace's diagnostics header now, so a
+    // collapsed panel is just the (hidden) log view: zero height, and the
+    // header row above it stays as the way back.
+    setMaximumHeight(collapsed_ ? 0 : QWIDGETSIZE_MAX);
+    setMinimumHeight(0);
 
     updateGeometry();
 }
