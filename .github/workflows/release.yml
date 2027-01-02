@@ -314,10 +314,22 @@ jobs:
             route = @{ rules = @(); rule_set = $ruleSetEntries }
             outbounds = @(@{ type = 'direct'; tag = 'direct' })
           } | ConvertTo-Json -Depth 6
-          # Paths in the config are relative to the config file, so the file goes in $stage.
+          # Local rule-set paths resolve against the process working directory, not
+          # the config file: run from the repo root, sing-box looks for
+          # <repo root>/rule-set/<tag>.srs and the check dies on the first entry
+          # (that is how the v2.13.7 tag build failed). Run it from inside $stage
+          # instead, which is also the layout the bundle ships -- core and
+          # rule-set/ side by side -- so the check exercises the paths a user
+          # unpacking the bundle actually gets.
           Set-Content -LiteralPath "$stage/selfcheck.json" -Value $checkConfig -Encoding UTF8
-          & "$stage/sing-box.exe" check -c "$stage/selfcheck.json"
-          if ($LASTEXITCODE -ne 0) {
+          Push-Location $stage
+          try {
+            & '.\sing-box.exe' check -c selfcheck.json
+            $checkExit = $LASTEXITCODE
+          } finally {
+            Pop-Location
+          }
+          if ($checkExit -ne 0) {
             throw "The bundled sing-box could not load the bundled rule-sets (see above). Upstream may have changed the rule-set format; pin or refresh the bundle."
           }
           Remove-Item -LiteralPath "$stage/selfcheck.json" -Force
