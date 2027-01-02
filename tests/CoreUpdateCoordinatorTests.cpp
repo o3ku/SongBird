@@ -1,5 +1,6 @@
 #include <QtTest/QtTest>
 
+#include <QMetaObject>
 #include <QPair>
 
 #include "appcore/BackgroundTaskCoordinator.h"
@@ -10,14 +11,19 @@ class CoreUpdateCoordinatorTests : public QObject {
 
 private slots:
     void canceledConfirmationFinishesTokenAndNotifiesCompletion();
-    void runningCoreUpdateIsStoredPendingAndContinuesAfterStop();
+    void runningCoreUpdateStopsOnlyAtInstallAndRestartsAfterSuccess();
     void runningCoreUpdateRestartsAfterSuccessEvenWhenCallerDidNotAskToStart();
-    void runningCoreUpdateRestartsWhenAlreadyUpToDate();
-    void runningCoreUpdateRestoresAfterFailure();
+    void runningCoreUpdateDoesNotStopWhenAlreadyUpToDate();
+    void runningCoreUpdateDoesNotStopWhenDownloadFails();
+    void runningCoreUpdateRestoresAfterInstallFailure();
+    void coreStoppedDuringDownloadIsNotStoppedOrRestarted();
+    void cancelDuringDownloadDoesNotStopTheCore();
+    void cancelBeforeInstallDoesNotStopTheCore();
+    void cancelWhileWaitingForStopRestartsTheCore();
     void updateDoesNotStartACoreThatWasNotRunning();
     void expiredLifetimeGuardDropsWorkerCallbacks();
     void downloadProgressObserverReceivesBytesFromUpdateRunner();
-    void pendingCoreUpdateKeepsDownloadProgressObserver();
+    void runningCoreUpdateKeepsDownloadProgressObserver();
     void requestCancelIsObservedByTheRunningWorker();
     void cancelCheckStaysFalseWithoutARequest();
 };
@@ -49,6 +55,23 @@ struct Harness {
     QList<QPair<qint64, qint64>> downloadProgressEvents;
     // Runs inside the injected runner, so a test can press Cancel while the worker is live.
     std::function<void()> duringRunner;
+    // Whether the injected runner reaches the install step. The real service
+    // calls options.beforeInstall only after the version check, download and
+    // checksum have all passed, so the already-up-to-date and download-failure
+    // cases turn this off to mirror that timing.
+    bool callBeforeInstall = true;
+    int beforeInstallCount = 0;
+    // When set, the runner honours cancelCheck after duringRunner() the way
+    // the real service does mid-download: it returns cancelled without ever
+    // reaching beforeInstall.
+    bool runnerHonoursCancel = false;
+    // Set by the test once the coordinator exists, so the stop dependency can
+    // play the session reporting the core stopped.
+    CoreUpdateCoordinator* coordinator = nullptr;
+    // Replaces the default "core stopped at once" report when a test needs
+    // the stop to complete later (or never, to cancel during the wait).
+    std::function<void()> onStopForCoreUpdate;
+    bool pendingDuringStop = false;
     // What options.cancelCheck() answered after duringRunner() ran.
     bool cancelCheckAfterRunner = false;
 
@@ -77,7 +100,17 @@ struct Harness {
         deps.appendResult = [this](const OperationResult& result) { appendedResults.append(result); };
         deps.appendLog = [this](const QString& message) { logs.append(message); };
         deps.showOperationMessage = [](const QString&, const OperationResult&, QWidget*) {};
-        deps.stopForCoreUpdate = [this]() { ++stopCount; };
+        deps.stopForCoreUpdate = [this]() {
+            ++stopCount;
+            if (coordinator != nullptr) {
+                pendingDuringStop = coordinator->hasPendingCoreUpdate();
+            }
+            if (onStopForCoreUpdate) {
+                onStopForCoreUpdate();
+            } else if (coordinator != nullptr) {
+                coordinator->continuePendingCoreUpdate();
+            }
+        };
         deps.enableSystemProxy = [this](bool showOverlay) { enableSystemProxyCalls.append(showOverlay); };
         deps.refreshExistingCoreTypes = [this]() { ++refreshCount; };
         deps.updateRunner = [this](
@@ -103,6 +136,16 @@ struct Harness {
                 duringRunner();
             }
             cancelCheckAfterRunner = options.cancelCheck ? options.cancelCheck() : false;
+            if (runnerHonoursCancel && cancelCheckAfterRunner) {
+                return OperationResult::cancel(QStringLiteral("download canceled"));
+            }
+            if (callBeforeInstall && options.beforeInstall) {
+                ++beforeInstallCount;
+                const OperationResult prepareResult = options.beforeInstall();
+                if (!prepareResult.success) {
+                    return prepareResult;
+                }
+            }
             return updateResult;
         };
         deps.startBackgroundTask = [](std::function<void()> task) { task(); };
@@ -141,24 +184,29 @@ void CoreUpdateCoordinatorTests::canceledConfirmationFinishesTokenAndNotifiesCom
     QCOMPARE(coordinator.hasPendingCoreUpdate(), false);
 }
 
-void CoreUpdateCoordinatorTests::runningCoreUpdateIsStoredPendingAndContinuesAfterStop()
+void CoreUpdateCoordinatorTests::runningCoreUpdateStopsOnlyAtInstallAndRestartsAfterSuccess()
 {
     Harness harness;
     harness.shouldStopRunningCore = true;
     CoreUpdateCoordinator coordinator(harness.dependencies());
+    harness.coordinator = &coordinator;
     CoreUpdateCoordinator::Request request = harness.request();
     request.startAfterSuccess = true;
     request.skipLocalVersionCheck = true;
+    int stopCountDuringDownload = -1;
+    harness.duringRunner = [&harness, &stopCountDuringDownload]() {
+        stopCountDuringDownload = harness.stopCount;
+    };
 
     coordinator.updateCore(request);
 
-    QCOMPARE(harness.backgroundTasks.isKindActive(BackgroundTaskCoordinator::Kind::CoreUpdate), true);
-    QCOMPARE(coordinator.hasPendingCoreUpdate(), true);
+    // The download ran with the core still up: the stop happened inside
+    // beforeInstall, after duringRunner, and the gate reported itself
+    // pending while the stop was in flight.
+    QCOMPARE(stopCountDuringDownload, 0);
+    QCOMPARE(harness.beforeInstallCount, 1);
     QCOMPARE(harness.stopCount, 1);
-    QCOMPARE(harness.runnerCount, 0);
-
-    coordinator.continuePendingCoreUpdate();
-
+    QCOMPARE(harness.pendingDuringStop, true);
     QCOMPARE(coordinator.hasPendingCoreUpdate(), false);
     QCOMPARE(harness.backgroundTasks.isActive(), false);
     QCOMPARE(harness.runnerCount, 1);
@@ -171,6 +219,8 @@ void CoreUpdateCoordinatorTests::runningCoreUpdateIsStoredPendingAndContinuesAft
     QCOMPARE(harness.enableSystemProxyCalls, QList<bool>({true}));
     QVERIFY(harness.logs.contains(QStringLiteral("Starting Xray update...")));
     QVERIFY(harness.logs.contains(QStringLiteral("download")));
+    QVERIFY(harness.logs.contains(
+        QStringLiteral("Stopping the running core before installing the update.")));
     QVERIFY(harness.logs.contains(QStringLiteral("Restarting the updated core...")));
 }
 
@@ -182,44 +232,154 @@ void CoreUpdateCoordinatorTests::runningCoreUpdateRestartsAfterSuccessEvenWhenCa
     Harness harness;
     harness.shouldStopRunningCore = true;
     CoreUpdateCoordinator coordinator(harness.dependencies());
+    harness.coordinator = &coordinator;
 
     coordinator.updateCore(harness.request());
-    coordinator.continuePendingCoreUpdate();
 
+    QCOMPARE(harness.stopCount, 1);
     QCOMPARE(harness.enableSystemProxyCalls, QList<bool>({true}));
     QVERIFY(harness.logs.contains(QStringLiteral("Restarting the updated core...")));
 }
 
-void CoreUpdateCoordinatorTests::runningCoreUpdateRestartsWhenAlreadyUpToDate()
+void CoreUpdateCoordinatorTests::runningCoreUpdateDoesNotStopWhenAlreadyUpToDate()
 {
-    // "Already up to date" is a success with requiresRestart=false, and it
-    // is only known after the running core was stopped for the install.
-    // The core still has to come back; nothing about the answer says the
-    // user wanted the proxy off.
+    // "Already up to date" is known from the version check, before
+    // beforeInstall is ever called, so the running core is not interrupted
+    // and nothing is restarted or written to the system-proxy mode.
     Harness harness;
     harness.shouldStopRunningCore = true;
+    harness.callBeforeInstall = false;
     harness.updateResult = OperationResult::ok(QStringLiteral("Xray is already up to date: v1."));
     CoreUpdateCoordinator coordinator(harness.dependencies());
+    harness.coordinator = &coordinator;
 
     coordinator.updateCore(harness.request());
-    coordinator.continuePendingCoreUpdate();
 
-    QCOMPARE(harness.enableSystemProxyCalls, QList<bool>({true}));
-    QVERIFY(harness.logs.contains(QStringLiteral("Restarting the core...")));
+    QCOMPARE(harness.stopCount, 0);
+    QVERIFY(harness.enableSystemProxyCalls.isEmpty());
+    QCOMPARE(harness.completionCount, 1);
 }
 
-void CoreUpdateCoordinatorTests::runningCoreUpdateRestoresAfterFailure()
+void CoreUpdateCoordinatorTests::runningCoreUpdateDoesNotStopWhenDownloadFails()
 {
-    // The counterpart the success cases must stay symmetric with: a failed
-    // update of a running core restarts the previous core.
+    // Same timing as already-up-to-date: a failed download or checksum
+    // returns before beforeInstall, so the core keeps running untouched.
     Harness harness;
     harness.shouldStopRunningCore = true;
+    harness.callBeforeInstall = false;
     harness.updateResult = OperationResult::fail(QStringLiteral("download failed"));
     CoreUpdateCoordinator coordinator(harness.dependencies());
+    harness.coordinator = &coordinator;
 
     coordinator.updateCore(harness.request());
-    coordinator.continuePendingCoreUpdate();
 
+    QCOMPARE(harness.stopCount, 0);
+    QVERIFY(harness.enableSystemProxyCalls.isEmpty());
+    QCOMPARE(harness.completionCount, 1);
+}
+
+void CoreUpdateCoordinatorTests::runningCoreUpdateRestoresAfterInstallFailure()
+{
+    // The counterpart the no-stop cases must stay symmetric with: once
+    // beforeInstall stopped the core, a failed install restarts the
+    // previous core.
+    Harness harness;
+    harness.shouldStopRunningCore = true;
+    harness.updateResult = OperationResult::fail(QStringLiteral("install failed"));
+    CoreUpdateCoordinator coordinator(harness.dependencies());
+    harness.coordinator = &coordinator;
+
+    coordinator.updateCore(harness.request());
+
+    QCOMPARE(harness.stopCount, 1);
+    QCOMPARE(harness.enableSystemProxyCalls, QList<bool>({false}));
+    QVERIFY(harness.logs.contains(
+        QStringLiteral("Update failed. Restoring the previous running core...")));
+}
+
+void CoreUpdateCoordinatorTests::coreStoppedDuringDownloadIsNotStoppedOrRestarted()
+{
+    // The stop decision is re-made at install time: a core the user stopped
+    // (or switched away from, onto another core) during the download is not
+    // stopped again and is not brought back by the update.
+    Harness harness;
+    harness.shouldStopRunningCore = true;
+    CoreUpdateCoordinator coordinator(harness.dependencies());
+    harness.coordinator = &coordinator;
+    harness.duringRunner = [&harness]() { harness.shouldStopRunningCore = false; };
+
+    coordinator.updateCore(harness.request());
+
+    QCOMPARE(harness.beforeInstallCount, 1);
+    QCOMPARE(harness.stopCount, 0);
+    QVERIFY(harness.enableSystemProxyCalls.isEmpty());
+    QCOMPARE(harness.completionCount, 1);
+    QCOMPARE(harness.completions.first().success, true);
+}
+
+void CoreUpdateCoordinatorTests::cancelDuringDownloadDoesNotStopTheCore()
+{
+    Harness harness;
+    harness.shouldStopRunningCore = true;
+    harness.runnerHonoursCancel = true;
+    CoreUpdateCoordinator coordinator(harness.dependencies());
+    harness.coordinator = &coordinator;
+    harness.duringRunner = [&coordinator]() { coordinator.requestCancel(); };
+
+    coordinator.updateCore(harness.request());
+
+    QCOMPARE(harness.beforeInstallCount, 0);
+    QCOMPARE(harness.stopCount, 0);
+    QVERIFY(harness.enableSystemProxyCalls.isEmpty());
+    QCOMPARE(harness.completions.first().cancelled, true);
+}
+
+void CoreUpdateCoordinatorTests::cancelBeforeInstallDoesNotStopTheCore()
+{
+    // Even if the service reaches beforeInstall with a cancel already
+    // requested, the gate refuses before stopping anything.
+    Harness harness;
+    harness.shouldStopRunningCore = true;
+    CoreUpdateCoordinator coordinator(harness.dependencies());
+    harness.coordinator = &coordinator;
+    harness.duringRunner = [&coordinator]() { coordinator.requestCancel(); };
+
+    coordinator.updateCore(harness.request());
+
+    QCOMPARE(harness.beforeInstallCount, 1);
+    QCOMPARE(harness.stopCount, 0);
+    QVERIFY(harness.enableSystemProxyCalls.isEmpty());
+    QCOMPARE(harness.completions.first().cancelled, true);
+}
+
+void CoreUpdateCoordinatorTests::cancelWhileWaitingForStopRestartsTheCore()
+{
+    // The stop was requested but has not reported back when the user
+    // cancels: the install must not proceed, and the core that was stopped
+    // for it comes back. The synchronous runner waits on the UI thread, so
+    // the queued cancel is delivered by the wait's event pumping -- the same
+    // path that would deliver the stop-completed signal.
+    Harness harness;
+    harness.shouldStopRunningCore = true;
+    CoreUpdateCoordinator coordinator(harness.dependencies());
+    harness.coordinator = &coordinator;
+    harness.onStopForCoreUpdate = [&coordinator]() {
+        QMetaObject::invokeMethod(
+            &coordinator,
+            [&coordinator]() { coordinator.requestCancel(); },
+            Qt::QueuedConnection);
+    };
+
+    coordinator.updateCore(harness.request());
+
+    QCOMPARE(harness.stopCount, 1);
+    QCOMPARE(coordinator.hasPendingCoreUpdate(), false);
+    QCOMPARE(harness.enableSystemProxyCalls, QList<bool>({false}));
+    QCOMPARE(harness.completions.first().cancelled, true);
+
+    // The stop eventually reports back; with no waiter left it is dropped
+    // and must not restart anything a second time.
+    coordinator.continuePendingCoreUpdate();
     QCOMPARE(harness.enableSystemProxyCalls, QList<bool>({false}));
 }
 
@@ -270,11 +430,12 @@ void CoreUpdateCoordinatorTests::downloadProgressObserverReceivesBytesFromUpdate
     QCOMPARE(harness.backgroundTasks.isActive(), false);
 }
 
-void CoreUpdateCoordinatorTests::pendingCoreUpdateKeepsDownloadProgressObserver()
+void CoreUpdateCoordinatorTests::runningCoreUpdateKeepsDownloadProgressObserver()
 {
     Harness harness;
     harness.shouldStopRunningCore = true;
     CoreUpdateCoordinator coordinator(harness.dependencies());
+    harness.coordinator = &coordinator;
     CoreUpdateCoordinator::Request request = harness.request();
     request.startAfterSuccess = true;
     request.downloadProgressObserver = [&harness](qint64 bytesReceived, qint64 bytesTotal) {
@@ -283,15 +444,10 @@ void CoreUpdateCoordinatorTests::pendingCoreUpdateKeepsDownloadProgressObserver(
 
     coordinator.updateCore(request);
 
-    // The runner has not started yet, so no bytes have been reported while the update is parked.
-    QCOMPARE(harness.runnerCount, 0);
-    QCOMPARE(harness.downloadProgressEvents.size(), 0);
-
-    coordinator.continuePendingCoreUpdate();
-
-    // The observer captured before the hand-off must survive the pending store, otherwise the
-    // resumed download would update the log but leave the progress bar frozen.
+    // Byte progress is reported during the download, while the core is
+    // still running; the stop at install time must not lose the observer.
     QCOMPARE(harness.runnerCount, 1);
+    QCOMPARE(harness.stopCount, 1);
     QCOMPARE(harness.downloadProgressEvents.size(), 2);
     QCOMPARE(harness.downloadProgressEvents.at(1), (QPair<qint64, qint64>(50, 100)));
     QCOMPARE(harness.completionCount, 1);

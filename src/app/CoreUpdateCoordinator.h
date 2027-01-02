@@ -9,7 +9,6 @@
 #include <QString>
 
 #include "appcore/BackgroundTaskCoordinator.h"
-#include "app/CoreUpdatePendingState.h"
 #include "common/OperationResult.h"
 #include "domain/models/VmessItem.h"
 #include "services/CoreUpdateService.h"
@@ -82,6 +81,12 @@ public:
     bool hasPendingCoreUpdate() const;
 
 private:
+    // Shared between the UI thread (which decides, at install time, whether the
+    // running core must stop and later releases the gate when the session
+    // reports it stopped) and the update worker (which blocks in
+    // beforeInstall until the gate opens). Defined in the .cpp.
+    struct InstallGate;
+
     void runCoreUpdateTask(
         BackgroundTaskCoordinator::Token token,
         CoreType coreType,
@@ -92,12 +97,13 @@ private:
         std::function<void(const QString&)> progressObserver,
         CoreUpdateService::DownloadProgressHandler downloadProgressObserver,
         std::shared_ptr<std::atomic_bool> cancelFlag,
+        std::shared_ptr<InstallGate> installGate,
         std::function<void(const OperationResult&)> completionObserver);
     void finalizeCoreUpdate(
         BackgroundTaskCoordinator::Token token,
         const QString& title,
         const OperationResult& result,
-        bool stoppedForInstall,
+        const std::shared_ptr<InstallGate>& installGate,
         bool startAfterSuccess,
         QPointer<QWidget> dialogParentGuard,
         const std::function<void(const OperationResult&)>& completionObserver);
@@ -107,7 +113,6 @@ private:
         CoreUpdateConfig workerConfig,
         QString installDirectory,
         QString title,
-        bool stoppedForInstall,
         bool startAfterSuccess,
         bool skipLocalVersionCheck,
         QPointer<QObject> progressContextGuard,
@@ -123,7 +128,11 @@ private:
     std::weak_ptr<char> weakLifetimeGuard() const;
 
     Dependencies deps_;
-    CoreUpdatePendingState pendingCoreUpdate_;
+    // The in-flight run's install gate, so continuePendingCoreUpdate() (the
+    // session's "core stopped" signal) can release the waiting worker and
+    // hasPendingCoreUpdate() can report the wait. Cleared by finalize; the
+    // worker keeps its own shared_ptr, so clearing never strands it.
+    std::shared_ptr<InstallGate> activeInstallGate_;
     // Set by requestCancel() and read by the worker's cancelCheck. A shared_ptr so the
     // worker keeps it alive after the coordinator's own reset, and so a stale flag from a
     // finished run cannot cancel the next one.

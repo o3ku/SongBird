@@ -5,7 +5,9 @@
 #include <utility>
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QMetaObject>
+#include <QSemaphore>
 #include <QThread>
 #include <QWidget>
 
@@ -27,7 +29,40 @@ void appendLog(const std::function<void(const QString&)>& appendLog, const QStri
     }
 }
 
+// How long the worker waits for the running core to stop once the install is
+// ready. TUN cleanup alone can take ~32 s, so this is a backstop against a
+// stop that never reports back (its cleanup failed, or the core exited
+// between the decision and the stop request and no signal is coming), not a
+// budget a healthy stop should approach.
+constexpr int kStopWaitTimeoutMs = 120'000;
+constexpr int kStopWaitPollMs = 50;
+
 } // namespace
+
+struct CoreUpdateCoordinator::InstallGate {
+    enum class Decision {
+        Undecided,
+        // No running core uses the files being installed; install at once.
+        ProceedWithoutStop,
+        // The running core was asked to stop; the gate opens when the
+        // session reports it stopped (continuePendingCoreUpdate()).
+        WaitingForStop,
+        // The update was cancelled, superseded or is shutting down; the
+        // worker must not install and nothing was stopped for it.
+        Aborted,
+    };
+
+    QSemaphore semaphore{0};
+    std::atomic<Decision> decision{Decision::Undecided};
+    // True only while WaitingForStop has not been released yet. The exchange
+    // in continuePendingCoreUpdate() is what makes a late or duplicate
+    // "core stopped" signal harmless: it can release the gate at most once,
+    // and only a gate that is actually waiting.
+    std::atomic_bool waiting{false};
+    // Set when this run stopped a running core for the install, so finalize
+    // knows the core has to come back whatever the install outcome was.
+    std::atomic_bool stoppedForInstall{false};
+};
 
 CoreUpdateCoordinator::CoreUpdateCoordinator(Dependencies dependencies, QObject* parent)
     : QObject(parent)
@@ -75,8 +110,6 @@ void CoreUpdateCoordinator::updateCore(const Request& request)
         deps_.resolveCoreInstallDirectory ? deps_.resolveCoreInstallDirectory(coreType) : QString();
     const CoreUpdateConfig workerConfig =
         deps_.makeWorkerConfig ? deps_.makeWorkerConfig() : CoreUpdateConfig{};
-    const bool shouldRestartRunningCore =
-        deps_.shouldStopRunningCoreForUpdate && deps_.shouldStopRunningCoreForUpdate(coreType);
     QPointer<QObject> progressContextGuard(request.progressContext != nullptr
             ? request.progressContext
             : fallbackUiContext());
@@ -103,34 +136,19 @@ void CoreUpdateCoordinator::updateCore(const Request& request)
         return;
     }
 
-    if (shouldRestartRunningCore) {
-        const QString message = QCoreApplication::translate(
-            "AppBootstrap",
-            "Stopping the running core before installing the update.");
-        appendResult(deps_.appendResult, OperationResult::ok(message));
-        pendingCoreUpdate_.store(
-            coreType,
-            request.startAfterSuccess,
-            request.skipLocalVersionCheck,
-            progressContextGuard,
-            dialogParentGuard,
-            request.progressObserver,
-            request.downloadProgressObserver,
-            request.completionObserver,
-            token);
-        if (deps_.stopForCoreUpdate) {
-            deps_.stopForCoreUpdate();
-        }
-        return;
-    }
-
+    // The worker starts at once and the running core keeps serving through
+    // the version check and the download. Whether it has to stop at all is
+    // decided later, at install time (see the beforeInstall gate in
+    // runCoreUpdateTask): an already-up-to-date answer, a failed download
+    // or a checksum mismatch then never interrupts the proxy, and a core
+    // the user stopped or switched away from during the download is not
+    // stopped (or restarted) by us either.
     startCoreUpdateWorker(
         token,
         coreType,
         workerConfig,
         installDirectory,
         title,
-        false,
         request.startAfterSuccess,
         request.skipLocalVersionCheck,
         progressContextGuard,
@@ -142,42 +160,18 @@ void CoreUpdateCoordinator::updateCore(const Request& request)
 
 void CoreUpdateCoordinator::continuePendingCoreUpdate()
 {
-    if (fallbackUiContext() == nullptr || !pendingCoreUpdate_.isValid()) {
-        return;
+    // The session reports the core stopped. Release the worker waiting in
+    // beforeInstall, if one is: a signal with no waiter (the wait already
+    // timed out or was cancelled, or no update is installing) is a no-op
+    // and leaves no semaphore credit behind for a later run.
+    if (activeInstallGate_ != nullptr && activeInstallGate_->waiting.exchange(false)) {
+        activeInstallGate_->semaphore.release();
     }
-
-    CoreUpdatePendingState::Snapshot pending = pendingCoreUpdate_.take();
-
-    if (!isCurrent(pending.taskToken)) {
-        return;
-    }
-
-    const QString title = QCoreApplication::translate("AppBootstrap", "Install / Update %1 Core")
-                              .arg(coreTypeDisplayName(pending.coreType));
-    const QString installDirectory =
-        deps_.resolveCoreInstallDirectory ? deps_.resolveCoreInstallDirectory(pending.coreType) : QString();
-    const CoreUpdateConfig workerConfig =
-        deps_.makeWorkerConfig ? deps_.makeWorkerConfig() : CoreUpdateConfig{};
-
-    startCoreUpdateWorker(
-        pending.taskToken,
-        pending.coreType,
-        workerConfig,
-        installDirectory,
-        title,
-        true,
-        pending.startAfterSuccess,
-        pending.skipLocalVersionCheck,
-        pending.progressContext,
-        pending.dialogParent,
-        std::move(pending.progressObserver),
-        std::move(pending.downloadProgressObserver),
-        std::move(pending.completionObserver));
 }
 
 bool CoreUpdateCoordinator::hasPendingCoreUpdate() const
 {
-    return pendingCoreUpdate_.isValid();
+    return activeInstallGate_ != nullptr && activeInstallGate_->waiting.load();
 }
 
 void CoreUpdateCoordinator::requestCancel()
@@ -197,6 +191,7 @@ void CoreUpdateCoordinator::runCoreUpdateTask(
     std::function<void(const QString&)> progressObserver,
     CoreUpdateService::DownloadProgressHandler downloadProgressObserver,
     std::shared_ptr<std::atomic_bool> cancelFlag,
+    std::shared_ptr<InstallGate> installGate,
     std::function<void(const OperationResult&)> completionObserver)
 {
     const std::weak_ptr<char> lifetimeGuard = weakLifetimeGuard();
@@ -252,6 +247,114 @@ void CoreUpdateCoordinator::runCoreUpdateTask(
             || (currentThread != nullptr && currentThread->isInterruptionRequested());
     };
     updateOptions.skipLocalVersionCheck = skipLocalVersionCheck;
+    // The download is verified and the package is ready to install: only now
+    // is the running core in the way. The decision is re-made on the UI
+    // thread against the state at this moment -- the user may have stopped
+    // the core, or switched to a node on another core (whose files do not
+    // conflict), while the download ran -- and this worker blocks until the
+    // core has actually stopped.
+    updateOptions.beforeInstall = [this,
+                                   coreType,
+                                   progressContextGuard,
+                                   cancelFlag,
+                                   installGate,
+                                   token,
+                                   lifetimeGuard]() -> OperationResult {
+        const auto cancelledResult = [coreType]() {
+            return OperationResult::cancel(
+                QCoreApplication::translate("AppBootstrap", "%1 update was canceled.")
+                    .arg(coreTypeDisplayName(coreType)));
+        };
+        const auto cancelRequested = [this, cancelFlag]() {
+            if (cancelFlag != nullptr && cancelFlag->load()) {
+                return true;
+            }
+            QThread* currentThread = QThread::currentThread();
+            return isShuttingDown()
+                || (currentThread != nullptr && currentThread->isInterruptionRequested());
+        };
+
+        if (cancelRequested()) {
+            return cancelledResult();
+        }
+
+        QObject* uiTarget = progressContextGuard.isNull() ? fallbackUiContext() : progressContextGuard.data();
+        if (uiTarget == nullptr) {
+            return cancelledResult();
+        }
+        const bool onUiThread = QThread::currentThread() == uiTarget->thread();
+
+        invokeOnUiThread(uiTarget, [this, coreType, cancelFlag, installGate, token, lifetimeGuard]() {
+            const bool aborted = lifetimeGuard.expired() || !isCurrent(token)
+                || (cancelFlag != nullptr && cancelFlag->load()) || isShuttingDown();
+            if (aborted) {
+                installGate->decision.store(InstallGate::Decision::Aborted);
+                installGate->semaphore.release();
+                return;
+            }
+
+            const bool shouldStop = deps_.shouldStopRunningCoreForUpdate
+                && deps_.shouldStopRunningCoreForUpdate(coreType);
+            if (!shouldStop) {
+                installGate->decision.store(InstallGate::Decision::ProceedWithoutStop);
+                installGate->semaphore.release();
+                return;
+            }
+
+            // waiting is set before the stop is requested: the session may
+            // report the core stopped synchronously from inside
+            // stopForCoreUpdate(), and that release must find the gate
+            // waiting rather than be dropped as a signal with no waiter.
+            installGate->stoppedForInstall.store(true);
+            installGate->decision.store(InstallGate::Decision::WaitingForStop);
+            installGate->waiting.store(true);
+            appendLog(
+                deps_.appendLog,
+                QCoreApplication::translate(
+                    "AppBootstrap",
+                    "Stopping the running core before installing the update."));
+            if (deps_.stopForCoreUpdate) {
+                deps_.stopForCoreUpdate();
+            }
+        });
+
+        QElapsedTimer waitTimer;
+        waitTimer.start();
+        while (!installGate->semaphore.tryAcquire(1, kStopWaitPollMs)) {
+            if (cancelRequested()) {
+                // If the core was already stopped for this install,
+                // finalize restarts it; the stop-completed signal that may
+                // still arrive afterwards finds no waiter and is dropped.
+                installGate->waiting.store(false);
+                return cancelledResult();
+            }
+            if (waitTimer.elapsed() >= kStopWaitTimeoutMs) {
+                installGate->waiting.store(false);
+                return OperationResult::fail(QCoreApplication::translate(
+                    "AppBootstrap",
+                    "Timed out waiting for the running core to stop before installing the update."));
+            }
+            if (onUiThread) {
+                // A synchronous runner (tests) runs beforeInstall on the UI
+                // thread itself; without pumping events the queued
+                // stop-completed signal could never be delivered and the
+                // wait would deadlock until the timeout. The worker thread
+                // never does this.
+                QCoreApplication::processEvents(QEventLoop::AllEvents, kStopWaitPollMs);
+            }
+        }
+
+        if (installGate->decision.load() == InstallGate::Decision::Aborted) {
+            return cancelledResult();
+        }
+        // A cancel that landed while the core was stopping still wins over
+        // installing: nothing has been overwritten yet, and finalize
+        // restarts the stopped core.
+        if (cancelRequested()) {
+            return cancelledResult();
+        }
+        return OperationResult::ok();
+    };
 
     const OperationResult result = deps_.updateRunner(
         coreType,
@@ -274,7 +377,7 @@ void CoreUpdateCoordinator::finalizeCoreUpdate(
     BackgroundTaskCoordinator::Token token,
     const QString& title,
     const OperationResult& result,
-    bool stoppedForInstall,
+    const std::shared_ptr<InstallGate>& installGate,
     bool startAfterSuccess,
     QPointer<QWidget> dialogParentGuard,
     const std::function<void(const OperationResult&)>& completionObserver)
@@ -284,10 +387,14 @@ void CoreUpdateCoordinator::finalizeCoreUpdate(
     }
 
     deps_.backgroundTasks->finish(token);
-    pendingCoreUpdate_.clearIfGeneration(token.generation);
+    if (activeInstallGate_ == installGate) {
+        activeInstallGate_.reset();
+    }
     if (isShuttingDown()) {
         return;
     }
+
+    const bool stoppedForInstall = installGate != nullptr && installGate->stoppedForInstall.load();
 
     if (result.success && deps_.refreshExistingCoreTypes) {
         deps_.refreshExistingCoreTypes();
@@ -300,13 +407,10 @@ void CoreUpdateCoordinator::finalizeCoreUpdate(
         // We stopped a core that was running, so putting it back is not the
         // caller's choice to make: every production caller passes
         // startAfterSuccess=false (it only governs starting a core that was
-        // not running), and honouring it here turned a successful update --
-        // and an "already up to date" answer, which also arrives after the
-        // stop -- into a silent stop plus a saved system-proxy mode of Off.
-        // Success and failure therefore both restart what was running,
-        // exactly as the failure path always did. requiresRestart only
-        // picks the log sentence: an up-to-date core was not updated, but
-        // it was still stopped by us and still has to come back.
+        // not running), and honouring it here turned a successful update
+        // into a silent stop plus a saved system-proxy mode of Off.
+        // Success and failure therefore both restart what was running.
+        // requiresRestart only picks the log sentence.
         if (result.success) {
             const QString message = result.requiresRestart
                 ? QCoreApplication::translate(
@@ -362,7 +466,6 @@ void CoreUpdateCoordinator::startCoreUpdateWorker(
     CoreUpdateConfig workerConfig,
     QString installDirectory,
     QString title,
-    bool stoppedForInstall,
     bool startAfterSuccess,
     bool skipLocalVersionCheck,
     QPointer<QObject> progressContextGuard,
@@ -382,12 +485,19 @@ void CoreUpdateCoordinator::startCoreUpdateWorker(
     const auto cancelFlag = std::make_shared<std::atomic_bool>(false);
     cancelRequested_ = cancelFlag;
 
+    // A new gate per run, created here on the UI thread: the worker blocks on
+    // it in beforeInstall, continuePendingCoreUpdate() releases it, and
+    // finalize reads whether this run stopped a core. A stale gate from a
+    // finished run is never reused, so its semaphore cannot carry credit
+    // into this run.
+    const auto installGate = std::make_shared<InstallGate>();
+    activeInstallGate_ = installGate;
+
     auto task = [this,
                  coreType,
                  workerConfig,
                  installDirectory = std::move(installDirectory),
                  title = std::move(title),
-                 stoppedForInstall,
                  startAfterSuccess,
                  skipLocalVersionCheck,
                  progressContextGuard,
@@ -396,6 +506,7 @@ void CoreUpdateCoordinator::startCoreUpdateWorker(
                  downloadProgressObserver = std::move(downloadProgressObserver),
                  completionObserver = std::move(completionObserver),
                  cancelFlag,
+                 installGate,
                  token,
                  lifetimeGuard]() {
         if (lifetimeGuard.expired()) {
@@ -411,7 +522,8 @@ void CoreUpdateCoordinator::startCoreUpdateWorker(
             progressObserver,
             downloadProgressObserver,
             cancelFlag,
-            [this, title, stoppedForInstall, startAfterSuccess, dialogParentGuard, completionObserver, token, lifetimeGuard](const OperationResult& result) {
+            installGate,
+            [this, title, installGate, startAfterSuccess, dialogParentGuard, completionObserver, token, lifetimeGuard](const OperationResult& result) {
                 if (lifetimeGuard.expired() || !isCurrent(token)) {
                     return;
                 }
@@ -419,7 +531,7 @@ void CoreUpdateCoordinator::startCoreUpdateWorker(
                     token,
                     title,
                     result,
-                    stoppedForInstall,
+                    installGate,
                     startAfterSuccess,
                     dialogParentGuard,
                     completionObserver);

@@ -19,6 +19,7 @@
 #include "runtime/core/CoreCatalog.h"
 #include "services/CoreUpdatePackageDownload.h"
 #include "runtime/core/ICoreBackend.h"
+#include "services/CoreUpdateInstallFiles.h"
 #include "services/CoreUpdateOperations.h"
 #include "services/CoreUpdatePackageInstallation.h"
 #include "services/CoreUpdateReleaseMetadata.h"
@@ -173,6 +174,8 @@ private slots:
     void updateGzipInstallUsesInjectedExtractorAndRespectsCancellation();
     void gzipInstallPreservesExistingFileOnFailure();
     void tarGzInstallExtractsIntoTheTargetDirectory();
+    void copyExtractedFilesRollsBackEarlierFilesOnWriteFailure();
+    void copyExtractedFilesAbortsBeforeOverwritingWhenBackupFails();
     void assetNamesFollowTheTargetPlatform();
     void extractionCommandsFollowTheTargetPlatform();
     void helperProcessReportsAFailedLaunch();
@@ -823,6 +826,77 @@ void CoreUpdateServiceTests::tarGzInstallExtractsIntoTheTargetDirectory()
     // there is nothing to assert there.
     QVERIFY(QFile(installedCore).permissions().testFlag(QFileDevice::ExeOwner));
 #endif
+}
+
+namespace {
+
+bool writeTestFile(const QString& path, const QByteArray& content)
+{
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(content) == content.size();
+}
+
+QByteArray readTestFile(const QString& path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+} // namespace
+
+void CoreUpdateServiceTests::copyExtractedFilesRollsBackEarlierFilesOnWriteFailure()
+{
+    // A package is several files and each write is atomic on its own, so
+    // without a rollback a failure part-way left a mixed install: some files
+    // new, the rest old. Entries install in relative-path order, so aaa.txt
+    // (overwritten) and bbb.txt (new) land before zzz/inner.txt fails --
+    // its target parent is a regular file, so the directory cannot be made.
+    QTemporaryDir extractionDirectory;
+    QTemporaryDir targetDirectory;
+    QVERIFY(extractionDirectory.isValid());
+    QVERIFY(targetDirectory.isValid());
+    QVERIFY(writeTestFile(extractionDirectory.filePath(QStringLiteral("aaa.txt")), "new-aaa"));
+    QVERIFY(writeTestFile(extractionDirectory.filePath(QStringLiteral("bbb.txt")), "new-bbb"));
+    QVERIFY(QDir().mkpath(extractionDirectory.filePath(QStringLiteral("zzz"))));
+    QVERIFY(writeTestFile(
+        QDir(extractionDirectory.path()).filePath(QStringLiteral("zzz/inner.txt")), "new-inner"));
+
+    QVERIFY(writeTestFile(targetDirectory.filePath(QStringLiteral("aaa.txt")), "old-aaa"));
+    QVERIFY(writeTestFile(targetDirectory.filePath(QStringLiteral("zzz")), "not-a-directory"));
+
+    const OperationResult result = CoreUpdateInstallFiles::copyExtractedFiles(
+        extractionDirectory.path(), targetDirectory.path(), /*ignoreGeoFiles=*/false);
+
+    QVERIFY(!result.success);
+    // The overwritten file is back to its previous bytes, the newly created
+    // one is gone, and the file that blocked the install is untouched.
+    QCOMPARE(readTestFile(targetDirectory.filePath(QStringLiteral("aaa.txt"))), QByteArray("old-aaa"));
+    QVERIFY(!QFileInfo::exists(targetDirectory.filePath(QStringLiteral("bbb.txt"))));
+    QCOMPARE(readTestFile(targetDirectory.filePath(QStringLiteral("zzz"))), QByteArray("not-a-directory"));
+}
+
+void CoreUpdateServiceTests::copyExtractedFilesAbortsBeforeOverwritingWhenBackupFails()
+{
+    // The rollback is only as good as its backups: if a target that would be
+    // overwritten cannot be backed up (here it is a directory), the install
+    // aborts before writing anything rather than proceeding without a way
+    // back.
+    QTemporaryDir extractionDirectory;
+    QTemporaryDir targetDirectory;
+    QVERIFY(extractionDirectory.isValid());
+    QVERIFY(targetDirectory.isValid());
+    QVERIFY(writeTestFile(extractionDirectory.filePath(QStringLiteral("aaa.txt")), "new-aaa"));
+    QVERIFY(writeTestFile(extractionDirectory.filePath(QStringLiteral("bbb.txt")), "new-bbb"));
+
+    QVERIFY(writeTestFile(targetDirectory.filePath(QStringLiteral("aaa.txt")), "old-aaa"));
+    QVERIFY(QDir().mkpath(targetDirectory.filePath(QStringLiteral("bbb.txt"))));
+
+    const OperationResult result = CoreUpdateInstallFiles::copyExtractedFiles(
+        extractionDirectory.path(), targetDirectory.path(), /*ignoreGeoFiles=*/false);
+
+    QVERIFY(!result.success);
+    QVERIFY(result.message.contains(QStringLiteral("back up")));
+    QCOMPARE(readTestFile(targetDirectory.filePath(QStringLiteral("aaa.txt"))), QByteArray("old-aaa"));
 }
 
 void CoreUpdateServiceTests::assetNamesFollowTheTargetPlatform()

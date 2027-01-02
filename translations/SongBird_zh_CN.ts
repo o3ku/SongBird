@@ -602,6 +602,10 @@ Restart SongBird as administrator now to apply the saved TUN setting?</source>
         <translation>安装更新前正在停止当前运行中的核心。</translation>
     </message>
     <message>
+        <source>Timed out waiting for the running core to stop before installing the update.</source>
+        <translation>等待当前运行中的核心停止超时，未安装更新。</translation>
+    </message>
+    <message>
         <source>Restarting the updated core...</source>
         <translation>正在重启已更新的核心...</translation>
     </message>
@@ -1784,6 +1788,14 @@ The running core will be stopped before installation if needed.</source>
     <message>
         <source>Failed to open %1 for reading.</source>
         <translation>打开 %1 进行读取失败。</translation>
+    </message>
+    <message>
+        <source>Failed to create a backup directory for the update.</source>
+        <translation>为更新创建备份目录失败。</translation>
+    </message>
+    <message>
+        <source>Failed to back up %1 before installing the update.</source>
+        <translation>安装更新前备份 %1 失败。</translation>
     </message>
     <message>
         <source>Failed to start PowerShell for archive extraction: %1</source>

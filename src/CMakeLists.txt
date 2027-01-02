@@ -426,8 +426,6 @@ set(SONGBIRD_APP_SOURCES
     app/SessionFailureFallbackCoordinator.cpp
     app/CoreUpdateCoordinator.h
     app/CoreUpdateCoordinator.cpp
-    app/CoreUpdatePendingState.h
-    app/CoreUpdatePendingState.cpp
     app/GeoResourceUpdateCoordinator.h
     app/GeoResourceUpdateCoordinator.cpp
     app/ServerCollectionCoordinator.h
