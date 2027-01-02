@@ -81,8 +81,6 @@ void AppBootstrap::wireUpdateCoordinators(const std::function<void(QThread*)>& t
                 }
             },
             [this](bool showOverlay) { enableSystemProxy(showOverlay); },
-            [this]() { clearProxyStateAfterCoreStopped(); },
-            [this]() { syncStatusIndicators(); },
             [this]() { refreshExistingCoreTypes(); },
             trackBackgroundThread,
             {},

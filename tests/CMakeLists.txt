@@ -503,6 +503,8 @@ songbird_add_qt_test(songbird_default_server_switch_coordinator_tests default-se
 set(SONGBIRD_SINGBOX_RULE_SET_AVAILABILITY_TEST_SOURCES
     SingBoxRuleSetAvailabilityTests.cpp
     ../src/backends/singbox/SingBoxRuleSetAvailability.h
+    ../src/common/GitHubUrls.h
+    ../src/common/SingBoxPaths.h
 )
 
 songbird_add_qt_test(songbird_singbox_rule_set_availability_tests singbox-rule-set-availability

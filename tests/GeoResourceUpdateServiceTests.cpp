@@ -74,6 +74,9 @@ private slots:
     void updateDownloadsFromTheReleaseTheDigestCameFrom();
     void updateSingBoxRuleSetSucceedsWithWarningWhenReleasePublishesNoChecksum();
     void updateSingBoxRuleSetRejectsUnsupportedTag();
+    void updateSingBoxRuleSetRejectsTraversalTagsWithoutDownloading();
+    void updateSingBoxRuleSetAcceptsBangCategories();
+    void updateCoreGeoFileRejectsTraversalFileNames();
     void updateCoreGeoFileSavesUnderTheNameTheCoreReads();
     void updateCoreGeoFileRejectsAnIncompleteRequirement();
     void updateRejectsHtmlAndFallsBackToMirror();
@@ -253,6 +256,98 @@ void GeoResourceUpdateServiceTests::updateSingBoxRuleSetRejectsUnsupportedTag()
 
     QVERIFY(!result.success);
     QVERIFY(result.message.contains(QStringLiteral("Unsupported sing-box rule-set")));
+}
+
+
+void GeoResourceUpdateServiceTests::updateSingBoxRuleSetRejectsTraversalTagsWithoutDownloading()
+{
+    // A routing value like `geosite:../../x` becomes the tag
+    // `geosite-../../x`, which used to pass the prefix check and then be
+    // interpolated into both the download URL and the saved path under
+    // rule-set/ -- a write outside that directory with downloaded bytes.
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    int downloadAttempts = 0;
+    GeoResourceUpdateService service(
+        directory.path(),
+        [&downloadAttempts](const QUrl&, QByteArray* content) {
+            ++downloadAttempts;
+            *content = ruleSetPayload();
+            return OperationResult::ok();
+        });
+
+    const QStringList traversalTags = {
+        QStringLiteral("geosite-../../x"),
+        QStringLiteral("geosite-..\\..\\x"),
+        QStringLiteral("geoip-../x"),
+        QStringLiteral("geosite-"),
+        QStringLiteral("geosite-cn/x"),
+    };
+    for (const QString& tag : traversalTags) {
+        const OperationResult result = service.updateSingBoxRuleSet(tag);
+        QVERIFY2(!result.success, qPrintable(tag));
+        QVERIFY2(
+            result.message.contains(QStringLiteral("Unsupported sing-box rule-set")),
+            qPrintable(result.message));
+    }
+    QCOMPARE(downloadAttempts, 0);
+    QVERIFY(!QFile::exists(QDir(directory.path()).filePath(QStringLiteral("x.srs"))));
+}
+
+void GeoResourceUpdateServiceTests::updateSingBoxRuleSetAcceptsBangCategories()
+{
+    // The counterpart: the `!` categories the built-in profiles name are
+    // real published files and must not be killed by the allow-list.
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    GeoResourceUpdateService service(
+        directory.path(),
+        [](const QUrl& url, QByteArray* content) {
+            if (url.toString().contains(QStringLiteral("api.github.com"))) {
+                *content = singGeositeReleaseMetadataJson();
+                return OperationResult::ok();
+            }
+            *content = ruleSetPayload();
+            return OperationResult::ok();
+        });
+
+    for (const QString& tag : {QStringLiteral("geosite-category-ai-!cn"),
+             QStringLiteral("geosite-geolocation-!cn"),
+             QStringLiteral("geosite-tld-!cn")}) {
+        const OperationResult result = service.updateSingBoxRuleSet(tag);
+        QVERIFY2(result.success, qPrintable(result.message));
+        QVERIFY(QFile::exists(
+            QDir(directory.path()).filePath(QStringLiteral("rule-set/%1.srs").arg(tag))));
+    }
+}
+
+void GeoResourceUpdateServiceTests::updateCoreGeoFileRejectsTraversalFileNames()
+{
+    // Same pattern, one function over: the requirement's file name is
+    // joined onto the target directory, so a name with a directory part
+    // must be refused before any download happens.
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    bool downloadAttempted = false;
+    GeoResourceUpdateService service(
+        directory.path(),
+        [&downloadAttempted](const QUrl&, QByteArray* content) {
+            downloadAttempted = true;
+            *content = geoPayload();
+            return OperationResult::ok();
+        });
+
+    const OperationResult result = service.updateCoreGeoFile(CoreGeoFileRequirement{
+        QStringLiteral("../GeoSite.dat"),
+        QStringLiteral("geosite.dat"),
+        QStringLiteral("Loyalsoldier/v2ray-rules-dat")});
+
+    QVERIFY(!result.success);
+    QVERIFY(result.message.contains(QStringLiteral("Unsupported geo file name")));
+    QVERIFY(!downloadAttempted);
 }
 
 void GeoResourceUpdateServiceTests::updateCoreGeoFileSavesUnderTheNameTheCoreReads()

@@ -297,17 +297,31 @@ void CoreUpdateCoordinator::finalizeCoreUpdate(
     }
 
     if (stoppedForInstall) {
-        if (result.success && result.requiresRestart && startAfterSuccess) {
-            const QString message = QCoreApplication::translate(
-                "AppBootstrap",
-                "Restarting the updated core...");
+        // We stopped a core that was running, so putting it back is not the
+        // caller's choice to make: every production caller passes
+        // startAfterSuccess=false (it only governs starting a core that was
+        // not running), and honouring it here turned a successful update --
+        // and an "already up to date" answer, which also arrives after the
+        // stop -- into a silent stop plus a saved system-proxy mode of Off.
+        // Success and failure therefore both restart what was running,
+        // exactly as the failure path always did. requiresRestart only
+        // picks the log sentence: an up-to-date core was not updated, but
+        // it was still stopped by us and still has to come back.
+        if (result.success) {
+            const QString message = result.requiresRestart
+                ? QCoreApplication::translate(
+                      "AppBootstrap",
+                      "Restarting the updated core...")
+                : QCoreApplication::translate(
+                      "AppBootstrap",
+                      "Restarting the core...");
             if (fallbackUiContext() != nullptr) {
                 appendLog(deps_.appendLog, message);
             }
             if (deps_.enableSystemProxy) {
                 deps_.enableSystemProxy(true);
             }
-        } else if (!result.success) {
+        } else {
             const QString message = QCoreApplication::translate(
                 "AppBootstrap",
                 "Update failed. Restoring the previous running core...");
@@ -316,13 +330,6 @@ void CoreUpdateCoordinator::finalizeCoreUpdate(
             }
             if (deps_.enableSystemProxy) {
                 deps_.enableSystemProxy(false);
-            }
-        } else {
-            if (deps_.clearProxyStateAfterCoreStopped) {
-                deps_.clearProxyStateAfterCoreStopped();
-            }
-            if (deps_.syncStatusIndicators) {
-                deps_.syncStatusIndicators();
             }
         }
     }

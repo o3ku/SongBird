@@ -11,6 +11,10 @@ class CoreUpdateCoordinatorTests : public QObject {
 private slots:
     void canceledConfirmationFinishesTokenAndNotifiesCompletion();
     void runningCoreUpdateIsStoredPendingAndContinuesAfterStop();
+    void runningCoreUpdateRestartsAfterSuccessEvenWhenCallerDidNotAskToStart();
+    void runningCoreUpdateRestartsWhenAlreadyUpToDate();
+    void runningCoreUpdateRestoresAfterFailure();
+    void updateDoesNotStartACoreThatWasNotRunning();
     void expiredLifetimeGuardDropsWorkerCallbacks();
     void downloadProgressObserverReceivesBytesFromUpdateRunner();
     void pendingCoreUpdateKeepsDownloadProgressObserver();
@@ -31,8 +35,6 @@ struct Harness {
     int runnerCount = 0;
     int completionCount = 0;
     int refreshCount = 0;
-    int clearStoppedCount = 0;
-    int syncCount = 0;
     QList<bool> enableSystemProxyCalls;
     QStringList logs;
     QList<OperationResult> appendedResults;
@@ -77,8 +79,6 @@ struct Harness {
         deps.showOperationMessage = [](const QString&, const OperationResult&, QWidget*) {};
         deps.stopForCoreUpdate = [this]() { ++stopCount; };
         deps.enableSystemProxy = [this](bool showOverlay) { enableSystemProxyCalls.append(showOverlay); };
-        deps.clearProxyStateAfterCoreStopped = [this]() { ++clearStoppedCount; };
-        deps.syncStatusIndicators = [this]() { ++syncCount; };
         deps.refreshExistingCoreTypes = [this]() { ++refreshCount; };
         deps.updateRunner = [this](
                                 CoreType coreType,
@@ -172,6 +172,68 @@ void CoreUpdateCoordinatorTests::runningCoreUpdateIsStoredPendingAndContinuesAft
     QVERIFY(harness.logs.contains(QStringLiteral("Starting Xray update...")));
     QVERIFY(harness.logs.contains(QStringLiteral("download")));
     QVERIFY(harness.logs.contains(QStringLiteral("Restarting the updated core...")));
+}
+
+void CoreUpdateCoordinatorTests::runningCoreUpdateRestartsAfterSuccessEvenWhenCallerDidNotAskToStart()
+{
+    // Every production caller passes startAfterSuccess=false. That flag used
+    // to decide this branch too, so updating a running core stopped it,
+    // saved the system-proxy mode as Off and never restarted anything.
+    Harness harness;
+    harness.shouldStopRunningCore = true;
+    CoreUpdateCoordinator coordinator(harness.dependencies());
+
+    coordinator.updateCore(harness.request());
+    coordinator.continuePendingCoreUpdate();
+
+    QCOMPARE(harness.enableSystemProxyCalls, QList<bool>({true}));
+    QVERIFY(harness.logs.contains(QStringLiteral("Restarting the updated core...")));
+}
+
+void CoreUpdateCoordinatorTests::runningCoreUpdateRestartsWhenAlreadyUpToDate()
+{
+    // "Already up to date" is a success with requiresRestart=false, and it
+    // is only known after the running core was stopped for the install.
+    // The core still has to come back; nothing about the answer says the
+    // user wanted the proxy off.
+    Harness harness;
+    harness.shouldStopRunningCore = true;
+    harness.updateResult = OperationResult::ok(QStringLiteral("Xray is already up to date: v1."));
+    CoreUpdateCoordinator coordinator(harness.dependencies());
+
+    coordinator.updateCore(harness.request());
+    coordinator.continuePendingCoreUpdate();
+
+    QCOMPARE(harness.enableSystemProxyCalls, QList<bool>({true}));
+    QVERIFY(harness.logs.contains(QStringLiteral("Restarting the core...")));
+}
+
+void CoreUpdateCoordinatorTests::runningCoreUpdateRestoresAfterFailure()
+{
+    // The counterpart the success cases must stay symmetric with: a failed
+    // update of a running core restarts the previous core.
+    Harness harness;
+    harness.shouldStopRunningCore = true;
+    harness.updateResult = OperationResult::fail(QStringLiteral("download failed"));
+    CoreUpdateCoordinator coordinator(harness.dependencies());
+
+    coordinator.updateCore(harness.request());
+    coordinator.continuePendingCoreUpdate();
+
+    QCOMPARE(harness.enableSystemProxyCalls, QList<bool>({false}));
+}
+
+void CoreUpdateCoordinatorTests::updateDoesNotStartACoreThatWasNotRunning()
+{
+    // The other side of the flag: with nothing running before the update
+    // and no caller asking for a start, a successful update starts nothing.
+    Harness harness;
+    CoreUpdateCoordinator coordinator(harness.dependencies());
+
+    coordinator.updateCore(harness.request());
+
+    QCOMPARE(harness.runnerCount, 1);
+    QVERIFY(harness.enableSystemProxyCalls.isEmpty());
 }
 
 void CoreUpdateCoordinatorTests::expiredLifetimeGuardDropsWorkerCallbacks()

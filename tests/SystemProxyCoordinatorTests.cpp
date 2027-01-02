@@ -7,9 +7,15 @@
 #include <QTcpServer>
 
 #include "app/SystemProxyCoordinator.h"
+#include "appcore/BackgroundTaskCoordinator.h"
+#include "appcore/OutboundLivenessProbeService.h"
+#include "appcore/OutboundLocationProbeService.h"
+#include "appcore/ProxySession.h"
 #include "domain/models/RoutingRule.h"
 #include "persistence/IConfigRepository.h"
 #include "platform/ISystemProxyService.h"
+#include "runtime/ClientConfigWriter.h"
+#include "runtime/ICoreProcessHost.h"
 #include "services/ServerService.h"
 
 namespace {
@@ -124,6 +130,100 @@ struct RecoveryFixture {
     }
 };
 
+// A managed session for the exit path: applyModeOnExit only acts when the
+// session claims the system proxy, so the fixture stands up a real
+// ProxySession over inert fakes and adopts the claim the way startup does.
+// Nothing here starts a core; the session is only the ownership flag plus
+// the adopt/drop calls the coordinator makes.
+class InertCoreProcessHost final : public ICoreProcessHost {
+public:
+    OperationResult start(
+        const CoreInfo&,
+        const QString&,
+        std::function<void(const QString&)>,
+        StartedCallback,
+        StartFailedCallback,
+        ExitedCallback) override
+    {
+        return OperationResult::ok();
+    }
+    OperationResult stop(bool = false) override { return OperationResult::ok(); }
+    OperationResult reload() override { return OperationResult::ok(); }
+    bool isRunning() const override { return false; }
+};
+
+struct ExitFixture final
+    : public IRuntimeProfileResolver
+    , public IRuntimeEnvironment
+    , public IProxyActivationCoordinator {
+    Config config;
+    MockConfigRepository repository;
+    ServerService serverService{repository};
+    FakeSystemProxyService service;
+    InertCoreProcessHost mainCore;
+    InertCoreProcessHost auxiliaryCore;
+    ClientConfigWriter configWriter;
+    OutboundLocationProbeService locationProbe;
+    OutboundLivenessProbeService livenessProbe;
+    BackgroundTaskCoordinator backgroundTasks;
+    std::unique_ptr<ProxySession> session;
+    std::unique_ptr<SystemProxyCoordinator> coordinator;
+
+    void build()
+    {
+        session = std::make_unique<ProxySession>(ProxySession::Dependencies{
+            mainCore,
+            auxiliaryCore,
+            configWriter,
+            locationProbe,
+            livenessProbe,
+            backgroundTasks,
+            *this,
+            *this,
+            *this});
+        session->adoptManagedSystemProxy(true);
+        coordinator = std::make_unique<SystemProxyCoordinator>(
+            SystemProxyCoordinator::Dependencies{config, serverService, &service, session.get()},
+            SystemProxyCoordinator::Callbacks{});
+    }
+
+    void giveSnapshot()
+    {
+        SystemProxySnapshot snapshot;
+        snapshot.valid = true;
+        snapshot.enabled = true;
+        snapshot.server = QStringLiteral("10.0.0.1:3128");
+        config.systemProxySnapshot() = snapshot;
+    }
+
+    std::optional<VmessItem> resolveActiveServer() const override { return std::nullopt; }
+    CoreType resolveLaunchCoreType(const VmessItem& server) const override
+    {
+        return ::resolveRuntimeCoreType(server.coreType);
+    }
+    CoreInfo resolveCoreInfo(const VmessItem&) const override { return {}; }
+    QString resolveRuntimeConfigPath(const VmessItem&) const override { return {}; }
+    QStringList resolveCoreCandidates(CoreType) const override { return {}; }
+    QString locateFirstExistingFile(const QStringList&) const override { return {}; }
+    QString currentIndexId() const override { return {}; }
+    CoreType resolveRuntimeCoreType(CoreType type) const override
+    {
+        return ::resolveRuntimeCoreType(type);
+    }
+    QString resolveCoreInstallDirectory(CoreType) const override { return {}; }
+
+    void cleanupPortProcesses() override {}
+    OperationResult removeStaleTunAdapter() override { return OperationResult::ok(); }
+    bool skipCoreChecks() const override { return true; }
+    bool isWindowsPlatform() const override { return false; }
+    bool isProcessElevated() const override { return true; }
+
+    void cancelBackgroundTasksForStartup() override {}
+    void refreshExistingCoreTypes() override {}
+    bool isSystemProxyEnabled() const override { return true; }
+    bool updateSystemProxyMode(SystemProxyMode) override { return true; }
+};
+
 class SystemProxyCoordinatorTests : public QObject {
     Q_OBJECT
 
@@ -141,6 +241,13 @@ private slots:
     void startupRecoveryLeavesALiveProxyAlone();
     void startupRecoveryRestoresTheSnapshotForADeadLeftover();
     void startupRecoveryReportsFailureWhenTheDisableIsRefused();
+
+    // Exit: a failed restore is not a reason to clear.
+    void exitRestoreFailureDoesNotClearTheUsersProxy();
+    void exitRestoreFailureOnWindowsShutdownDoesNotReset();
+    void exitWithoutSnapshotStillClears();
+    void exitWithoutSnapshotOnWindowsShutdownStillResets();
+    void exitRestoreSuccessSpendsSnapshotAndDoesNotClear();
 };
 
 void SystemProxyCoordinatorTests::updateModeReportsFailureWhenTheServiceRefusesTheWrite()
@@ -455,6 +562,86 @@ void SystemProxyCoordinatorTests::startupRecoveryReportsFailureWhenTheDisableIsR
     QVERIFY(fixture.messages.isEmpty());
     QCOMPARE(fixture.failures.size(), 1);
     QVERIFY(fixture.failures.first().contains(QStringLiteral("Could not remove the leftover system proxy")));
+}
+
+void SystemProxyCoordinatorTests::exitRestoreFailureDoesNotClearTheUsersProxy()
+{
+    // The snapshot holds the user's own proxy and putting it back failed.
+    // Clearing now would delete that proxy for good -- the failure to
+    // restore it is not evidence it should be erased. The snapshot stays
+    // unspent so the next launch's recovery can retry.
+    ExitFixture fixture;
+    fixture.giveSnapshot();
+    fixture.service.restoreAccepts_ = false;
+    fixture.build();
+
+    fixture.coordinator->applyModeOnExit(false);
+
+    QCOMPARE(fixture.service.restoreCalls_, 1);
+    QCOMPARE(fixture.service.updateCalls_, 0);
+    QCOMPARE(fixture.service.resetCalls_, 0);
+    QVERIFY(fixture.config.systemProxySnapshot().valid);
+    QVERIFY(!fixture.session->isManagedProxyActive());
+}
+
+void SystemProxyCoordinatorTests::exitRestoreFailureOnWindowsShutdownDoesNotReset()
+{
+    // resetOnShutdown is a clear with a shorter name; the same rule covers
+    // it. The restore was already attempted, so the shutdown time budget
+    // buys nothing by destroying what it failed to put back.
+    ExitFixture fixture;
+    fixture.giveSnapshot();
+    fixture.service.restoreAccepts_ = false;
+    fixture.build();
+
+    fixture.coordinator->applyModeOnExit(true);
+
+    QCOMPARE(fixture.service.restoreCalls_, 1);
+    QCOMPARE(fixture.service.updateCalls_, 0);
+    QCOMPARE(fixture.service.resetCalls_, 0);
+    QVERIFY(fixture.config.systemProxySnapshot().valid);
+}
+
+void SystemProxyCoordinatorTests::exitWithoutSnapshotStillClears()
+{
+    // The counterpart: with no snapshot survived there is nothing to put
+    // back, and clearing our own leftover is the only answer left.
+    ExitFixture fixture;
+    fixture.build();
+
+    fixture.coordinator->applyModeOnExit(false);
+
+    QCOMPARE(fixture.service.restoreCalls_, 0);
+    QCOMPARE(fixture.service.updateCalls_, 1);
+    QCOMPARE(fixture.service.lastMode_, SystemProxyMode::ForcedClear);
+    QCOMPARE(fixture.service.resetCalls_, 0);
+}
+
+void SystemProxyCoordinatorTests::exitWithoutSnapshotOnWindowsShutdownStillResets()
+{
+    ExitFixture fixture;
+    fixture.build();
+
+    fixture.coordinator->applyModeOnExit(true);
+
+    QCOMPARE(fixture.service.restoreCalls_, 0);
+    QCOMPARE(fixture.service.updateCalls_, 0);
+    QCOMPARE(fixture.service.resetCalls_, 1);
+}
+
+void SystemProxyCoordinatorTests::exitRestoreSuccessSpendsSnapshotAndDoesNotClear()
+{
+    ExitFixture fixture;
+    fixture.giveSnapshot();
+    fixture.build();
+
+    fixture.coordinator->applyModeOnExit(false);
+
+    QCOMPARE(fixture.service.restoreCalls_, 1);
+    QCOMPARE(fixture.service.updateCalls_, 0);
+    QCOMPARE(fixture.service.resetCalls_, 0);
+    QVERIFY(!fixture.config.systemProxySnapshot().valid);
+    QVERIFY(!fixture.session->isManagedProxyActive());
 }
 
 QTEST_MAIN(SystemProxyCoordinatorTests)

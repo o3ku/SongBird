@@ -8,6 +8,7 @@
 #include <QDir>
 
 #include "appcore/CoreStartupCheckpoint.h"
+#include "backends/singbox/SingBoxRoutingConfigFragments.h"
 #include "common/RoutingValuePattern.h"
 #include "domain/models/Config.h"
 #include "domain/models/VmessItem.h"
@@ -101,6 +102,8 @@ private slots:
     void auxiliaryTunRootComesFromTheRuntimeLayer();
     void coreDataDirectoryIsSharedByTheSeederAndTheCore();
     void everyDeclaredGeoDatabaseHasADownloadSource();
+    void mihomoAuthenticationOnlyWithAllowLan();
+    void singBoxMigrationDropsTraversalRuleSetTags();
 };
 
 void BackendContractTests::everyRegisteredCoreHasBackend()
@@ -491,6 +494,72 @@ void BackendContractTests::everyDeclaredGeoDatabaseHasADownloadSource()
     QVERIFY2(
         declaredDatabases > 0,
         "no registered core declares a geo database; this contract would pass vacuously");
+}
+
+void BackendContractTests::mihomoAuthenticationOnlyWithAllowLan()
+{
+    // Xray and sing-box put the inbound credentials on their LAN inbound
+    // alone; Mihomo wrote its global `authentication` whenever a user and
+    // password were set, so a loopback-only core still demanded them from
+    // the local system proxy and every local app.
+    const ICoreBackend* backend = coreBackend(CoreType::Mihomo);
+    QVERIFY(backend != nullptr);
+
+    Config config;
+    config.inboundUser = QStringLiteral("alice");
+    config.inboundPassword = QStringLiteral("secret");
+
+    config.allowLanConnection = false;
+    const QJsonObject loopbackRoot =
+        backend->buildClientRoot(config, minimalServerFor(ConfigType::VMess));
+    QVERIFY(!loopbackRoot.isEmpty());
+    QVERIFY(!loopbackRoot.contains(QStringLiteral("authentication")));
+
+    config.allowLanConnection = true;
+    const QJsonObject lanRoot =
+        backend->buildClientRoot(config, minimalServerFor(ConfigType::VMess));
+    QCOMPARE(
+        lanRoot.value(QStringLiteral("authentication")).toArray(),
+        QJsonArray{QStringLiteral("alice:secret")});
+}
+
+void BackendContractTests::singBoxMigrationDropsTraversalRuleSetTags()
+{
+    // `geosite:../../x` in a routing rule used to become a rule-set
+    // definition whose local path and download URL both walked out of the
+    // rule-set directory/branch. It is dropped like an unpublished
+    // category; a rule left with no condition at all is dropped with it
+    // rather than becoming a catch-all.
+    QJsonObject mixedRule;
+    mixedRule.insert(QStringLiteral("outbound"), QStringLiteral("proxy"));
+    mixedRule.insert(
+        QStringLiteral("geosite"),
+        QJsonArray{QStringLiteral("../../x"), QStringLiteral("cn")});
+    QJsonObject traversalOnlyRule;
+    traversalOnlyRule.insert(QStringLiteral("outbound"), QStringLiteral("direct"));
+    traversalOnlyRule.insert(
+        QStringLiteral("geoip"), QJsonArray{QStringLiteral("../cn")});
+    QJsonObject route;
+    route.insert(QStringLiteral("rules"), QJsonArray{mixedRule, traversalOnlyRule});
+    QJsonObject root;
+    root.insert(QStringLiteral("route"), route);
+
+    SingBoxRoutingConfigFragments::migrateGeoToRuleSet(root);
+
+    const QJsonObject migratedRoute = root.value(QStringLiteral("route")).toObject();
+    const QJsonArray rules = migratedRoute.value(QStringLiteral("rules")).toArray();
+    QCOMPARE(rules.size(), 1);
+    QCOMPARE(
+        rules.at(0).toObject().value(QStringLiteral("rule_set")).toArray(),
+        QJsonArray{QStringLiteral("geosite-cn")});
+
+    const QJsonArray definitions =
+        migratedRoute.value(QStringLiteral("rule_set")).toArray();
+    QCOMPARE(definitions.size(), 1);
+    const QJsonObject definition = definitions.at(0).toObject();
+    QCOMPARE(definition.value(QStringLiteral("tag")).toString(), QStringLiteral("geosite-cn"));
+    QVERIFY(!definition.value(QStringLiteral("url")).toString().contains(QStringLiteral("..")));
+    QVERIFY(!definition.value(QStringLiteral("path")).toString().contains(QStringLiteral("..")));
 }
 
 QTEST_MAIN(BackendContractTests)

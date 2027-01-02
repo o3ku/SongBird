@@ -606,6 +606,10 @@ Restart SongBird as administrator now to apply the saved TUN setting?</source>
         <translation>正在重启已更新的核心...</translation>
     </message>
     <message>
+        <source>Restarting the core...</source>
+        <translation>正在重启核心...</translation>
+    </message>
+    <message>
         <source>Update failed. Restoring the previous running core...</source>
         <translation>更新失败，正在恢复之前运行中的核心...</translation>
     </message>
@@ -2368,6 +2372,10 @@ The running core will be stopped before installation if needed.</source>
     <message>
         <source>Unsupported sing-box rule-set: %1.</source>
         <translation>不支持的 sing-box 规则集：%1。</translation>
+    </message>
+    <message>
+        <source>Unsupported geo file name: %1.</source>
+        <translation>不支持的 Geo 文件名：%1。</translation>
     </message>
     <message>
         <source>Downloaded %1 is empty.</source>

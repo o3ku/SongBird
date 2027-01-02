@@ -56,8 +56,6 @@ public:
 
         std::function<void()> stopForCoreUpdate;
         std::function<void(bool)> enableSystemProxy;
-        std::function<void()> clearProxyStateAfterCoreStopped;
-        std::function<void()> syncStatusIndicators;
         std::function<void()> refreshExistingCoreTypes;
         std::function<void(QThread*)> trackBackgroundThread;
 

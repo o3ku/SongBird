@@ -29,6 +29,20 @@ QString normalizeRuleSetTag(const QString& tag)
     return tag.trimmed().toLower();
 }
 
+// A geo file name is joined onto the target directory (and, for the source
+// name, onto a download URL), so it must be a plain file name: no directory
+// part, in either separator spelling, and not a dot entry. The requirements
+// come from core descriptors today, but the service is the place that turns
+// the name into a path, so the check lives here rather than in each caller.
+bool isPlainGeoFileName(const QString& fileName)
+{
+    return !fileName.isEmpty()
+        && fileName != QStringLiteral(".")
+        && fileName != QStringLiteral("..")
+        && !fileName.contains(QChar('/'))
+        && !fileName.contains(QChar('\\'));
+}
+
 } // namespace
 
 GeoResourceUpdateService::GeoResourceUpdateService(
@@ -82,7 +96,7 @@ QStringList GeoResourceUpdateService::installedSingBoxRuleSetTags(const QString&
     const QStringList files = directory.entryList({QStringLiteral("*.srs")}, QDir::Files, QDir::Name);
     for (const QString& file : files) {
         const QString tag = QFileInfo(file).completeBaseName().trimmed().toLower();
-        if (tag.startsWith(QStringLiteral("geosite-")) || tag.startsWith(QStringLiteral("geoip-"))) {
+        if (SingBoxPaths::isValidRuleSetTag(tag)) {
             tags.append(tag);
         }
     }
@@ -92,8 +106,10 @@ QStringList GeoResourceUpdateService::installedSingBoxRuleSetTags(const QString&
 OperationResult GeoResourceUpdateService::updateSingBoxRuleSet(const QString& tag) const
 {
     const QString normalizedTag = normalizeRuleSetTag(tag);
-    if (!normalizedTag.startsWith(QStringLiteral("geosite-"))
-        && !normalizedTag.startsWith(QStringLiteral("geoip-"))) {
+    // The tag becomes both the download URL's last segment and the saved
+    // file's name under rule-set/. The prefix alone is not a check:
+    // `geosite-../../x` carries it and still walks out of both.
+    if (!SingBoxPaths::isValidRuleSetTag(normalizedTag)) {
         return OperationResult::fail(
             QCoreApplication::translate("GeoResourceUpdateService", "Unsupported sing-box rule-set: %1.")
                 .arg(tag.trimmed()));
@@ -128,6 +144,13 @@ OperationResult GeoResourceUpdateService::updateCoreGeoFile(
         || requirement.repositoryPath.trimmed().isEmpty()) {
         return OperationResult::fail(
             QCoreApplication::translate("GeoResourceUpdateService", "No download source for geo file %1.")
+                .arg(fileName));
+    }
+
+    if (!isPlainGeoFileName(fileName)
+        || !isPlainGeoFileName(requirement.sourceFileName.trimmed())) {
+        return OperationResult::fail(
+            QCoreApplication::translate("GeoResourceUpdateService", "Unsupported geo file name: %1.")
                 .arg(fileName));
     }
 
@@ -361,6 +384,9 @@ QUrl GeoResourceUpdateService::buildDownloadUrl(const QString& geoName)
 QUrl GeoResourceUpdateService::buildSingBoxRuleSetDownloadUrl(const QString& tag)
 {
     const QString normalizedTag = normalizeRuleSetTag(tag);
+    if (!SingBoxPaths::isValidRuleSetTag(normalizedTag)) {
+        return {};
+    }
     if (normalizedTag.startsWith(QStringLiteral("geosite-"))) {
         return singRuleSetDownloadUrl(singGeositeRepositoryPath(), normalizedTag);
     }

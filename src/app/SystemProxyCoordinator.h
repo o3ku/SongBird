@@ -61,8 +61,19 @@ private:
     void startManagedProxyCore(bool skipTunCleanup, bool showStartupOverlay) const;
     // Captures the user's own proxy settings the first time this session writes to the registry.
     void captureSnapshotIfNeeded();
+    // The three ways a snapshot restore can end. They must not collapse into
+    // a bool: "no snapshot survived" is the one case where clearing is the
+    // fallback, while "the restore write failed" means the snapshot is the
+    // only record of the user's own proxy and clearing would delete the
+    // very settings it exists to put back.
+    enum class SnapshotRestoreOutcome {
+        NoSnapshot,
+        Restored,
+        Failed
+    };
+    SnapshotRestoreOutcome restoreCapturedSnapshotOutcome();
     // Puts the captured snapshot back and marks it spent. False when there is no snapshot to
-    // restore or the write failed, which is what tells applyModeOnExit() to fall back to clearing.
+    // restore or the write failed.
     bool restoreCapturedSnapshot();
 
     Dependencies deps_;

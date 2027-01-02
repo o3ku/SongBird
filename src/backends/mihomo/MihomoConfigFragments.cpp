@@ -504,7 +504,14 @@ QJsonObject buildBaseClientRoot(const Config& config)
     root.insert(QStringLiteral("socks-port"), config.localPort);
     root.insert(QStringLiteral("port"), httpPort(config));
 
-    if (!config.inboundUser.trimmed().isEmpty() && !config.inboundPassword.trimmed().isEmpty()) {
+    // Only with allow-lan, matching Xray and sing-box, which put the
+    // credentials on their LAN inbound alone. Mihomo's authentication is
+    // global to its ports, so writing it for a loopback-only core made the
+    // local system proxy and every local app authenticate to a proxy that
+    // was never exposed -- the credentials exist to guard the LAN side.
+    if (config.allowLanConnection
+        && !config.inboundUser.trimmed().isEmpty()
+        && !config.inboundPassword.trimmed().isEmpty()) {
         root.insert(
             QStringLiteral("authentication"),
             QJsonArray{QStringLiteral("%1:%2").arg(config.inboundUser, config.inboundPassword)});

@@ -3,6 +3,8 @@
 #include <QString>
 #include <QUrl>
 
+#include "common/SingBoxPaths.h"
+
 inline QString githubRepositoryUrl(const QString& repositoryPath)
 {
     return QStringLiteral("https://github.com/%1").arg(repositoryPath);
@@ -108,5 +110,12 @@ inline QUrl songbirdReleasesApiUrl()
 
 inline QUrl singRuleSetDownloadUrl(const QString& repositoryPath, const QString& tag)
 {
+    // The tag becomes a path segment of the raw-content URL. An invalid one
+    // (SingBoxPaths::isValidRuleSetTag) names no published file, and letting
+    // it through would let `../` walk out of the rule-set branch, so there
+    // is no URL to build for it.
+    if (!SingBoxPaths::isValidRuleSetTag(tag)) {
+        return {};
+    }
     return githubRawContentUrl(repositoryPath, QStringLiteral("rule-set"), QStringLiteral("%1.srs").arg(tag));
 }

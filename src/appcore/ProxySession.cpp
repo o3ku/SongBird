@@ -121,7 +121,10 @@ QStringList missingSingBoxRuleSetTagsFor(const QString& configPath)
             continue;
         }
         const QString tag = ruleSet.value(QStringLiteral("tag")).toString().trimmed().toLower();
-        if (tag.isEmpty() || seenTags.contains(tag)) {
+        // An invalid tag is never queued for download and never turned into
+        // a path to probe: it names no rule-set file (see
+        // SingBoxPaths::isValidRuleSetTag).
+        if (!SingBoxPaths::isValidRuleSetTag(tag) || seenTags.contains(tag)) {
             continue;
         }
         seenTags.insert(tag);
