@@ -7,6 +7,7 @@
 #include "services/CoreControlApiParsing.h"
 
 class QLabel;
+class QShowEvent;
 class QTableWidget;
 
 // Live/recent connections table fed by the core control API polls. The API
@@ -19,6 +20,13 @@ class ConnectionsPanelWidget final : public QWidget {
 public:
     explicit ConnectionsPanelWidget(QWidget* parent = nullptr);
 
+    // Feeds one poll snapshot into the live/recent cache. The table itself
+    // is rebuilt only while the panel is visible: the poll runs every
+    // second, the panel is hidden by default, and rebuilding every row
+    // (new items, formatting, sorting) for nobody was pure waste. The
+    // cache still updates while hidden, so a connection that closes in
+    // the meantime is diffed into the recently-closed list as usual; the
+    // rebuild happens on show.
     void setConnections(const QVector<CoreControlApiParsing::ConnectionInfo>& active);
     void clearConnections();
 
@@ -29,6 +37,14 @@ public:
 
 signals:
     void closeConnectionRequested(const QString& id);
+    // The panel just became visible. The composition root answers with an
+    // immediate control-API poll, so the table is fresh on open instead of
+    // showing the last snapshot until the next one-second tick (detail
+    // rows are not even fetched while the panel is hidden).
+    void panelShown();
+
+protected:
+    void showEvent(QShowEvent* event) override;
 
 private:
     struct Row {

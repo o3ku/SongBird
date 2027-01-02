@@ -291,6 +291,14 @@ signals:
     void coreOutput(const QString& line);
     void auxiliaryCoreOutput(const QString& line);
     void coreUpdateResumeRequested();
+    // A stop requested for a core update (stopForCoreUpdate) was taken over
+    // before it could resume the update: the user stopped the core, switched
+    // node or restarted it themselves, or the core exited on its own. The
+    // coreUpdateResumeRequested() for that stop will never arrive, so the
+    // update waiting on it must be invalidated at once -- not left to its
+    // stop-wait timeout, after which it would restart the core over the
+    // user's stop/switch.
+    void coreUpdateStopSuperseded();
     void serverSwitchResumeRequested(const QString& indexId, bool enableTun, bool showOverlay);
     void logMessage(const QString& message);
     void statusSyncRequested();
@@ -412,6 +420,10 @@ private:
         const QString& serverIndexId);
     bool applySystemProxyAfterOutboundCheck();
     void stopInternal(bool immediate, bool clearPostStopAction);
+    // Invalidates a pending core-update stop (see coreUpdateStopSuperseded):
+    // clears the pending flag so a TUN cleanup already in flight does not
+    // emit the resume afterwards, and announces the supersede once.
+    void supersedePendingCoreUpdateStop();
     void handleCoreExited(int exitCode, int status, bool stopRequested, bool auxiliary);
     // The early-exit diagnostic: when a core exits on its own before the activation reached
     // Proxying, run the config check on what it was started with. A rejected config fails the
@@ -457,6 +469,12 @@ private:
     Dependencies deps_;
     Phase phase_ = Phase::Stopped;
     PostStopAction postStopAction_;
+    // A core-update stop is owed its resume signal. Tracked beside
+    // postStopAction_ because the action itself is consumed when the core
+    // exits, while the resume is only sent after the TUN cleanup that
+    // follows -- a user stop landing in that window has no post-stop action
+    // left to clear, but must still supersede the update.
+    bool coreUpdateStopPending_ = false;
     TunCleanupState tunCleanupState_ = TunCleanupState::Idle;
     CoreSwitchConfirmation coreSwitchConfirmation_;
     // The injected loopback bind probe for the startup port check (see

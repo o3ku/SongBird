@@ -5,6 +5,8 @@
 #include <QStandardPaths>
 #include <QString>
 
+#include "common/InstanceKey.h"
+
 // The application's on-disk layout: installation, per-user data and the
 // machine-local runtime state.
 //
@@ -91,6 +93,39 @@ inline QString localDataDirectory()
     return QDir(localRoot).filePath(QStringLiteral("SongBird"));
 }
 
+// Defined below, with the storage main() records into; declared here
+// because instanceKey() and runtimeDirectory() are derived from them.
+inline QString resolvedConfigPath();
+inline bool resolvedConfigIsDefault();
+
+// This process's instance key, or empty for the default instance. Empty
+// when no configuration was resolved (tests, tools): that is the default
+// instance by definition and keeps every historical unscoped path. The
+// single derivation every per-instance path goes through, so the runtime
+// directory, the core pid file and the logs can never disagree about which
+// instance this process is.
+inline QString instanceKey()
+{
+    if (resolvedConfigIsDefault() || resolvedConfigPath().trimmed().isEmpty()) {
+        return {};
+    }
+    return instanceKeyForConfigPath(resolvedConfigPath());
+}
+
+// The unscoped runtime root: `<localData>/runtime`. The default instance's
+// runtime directory is this directory itself; a --config instance gets the
+// subdirectory named by its instance key (see runtimeDirectory()). The
+// root stays nameable on its own because port-based cleanup has to see the
+// pid files of every instance, siblings included.
+inline QString runtimeRootDirectory()
+{
+    const QString local = localDataDirectory();
+    if (local.trimmed().isEmpty()) {
+        return {};
+    }
+    return QDir(local).filePath(QStringLiteral("runtime"));
+}
+
 // Regenerable runtime state: generated core configurations (which carry node
 // credentials), the auxiliary TUN config, the core pid file and the runtime
 // state file (proxy snapshots, test results). It lives under the local data
@@ -101,13 +136,43 @@ inline QString localDataDirectory()
 // sing-box rule sets stay under applicationDirectory() (SingBoxPaths).
 // Empty when the platform cannot name a local directory; callers fail closed
 // rather than falling back to the executable directory.
+//
+// Per instance: two --config values are two installations that may run side
+// by side, and one shared runtime directory let each overwrite the other's
+// generated config (credentials included), sing-box cache and runtime state
+// -- same-named configs in different directories collided outright. A
+// non-default instance therefore works in `runtime/<instance key>/`, while
+// the default instance keeps `runtime/` itself, byte for byte the path it
+// has always used, so nothing an existing install recorded moves or needs
+// migrating.
 inline QString runtimeDirectory()
 {
-    const QString local = localDataDirectory();
-    if (local.trimmed().isEmpty()) {
-        return {};
+    const QString root = runtimeRootDirectory();
+    const QString key = instanceKey();
+    if (root.trimmed().isEmpty() || key.isEmpty()) {
+        return root;
     }
-    return QDir(local).filePath(QStringLiteral("runtime"));
+    return QDir(root).filePath(key);
+}
+
+// A core log file as named in the generated configuration. The default
+// instance keeps the historical bare file name, which the core resolves
+// against its working directory beside the executable. A --config
+// instance gets the same name inside its own runtime directory: the bare
+// name is one file both instances' cores append to, interleaving two
+// sessions' output into a log neither can be diagnosed from. Falls back
+// to the bare name when no runtime directory could be named -- a shared
+// log beats no log, and that state already fails generated-config
+// resolution before a core starts.
+inline QString instanceCoreLogFilePath(const QString& fileName)
+{
+    if (instanceKey().isEmpty()) {
+        return fileName;
+    }
+    const QString runtime = runtimeDirectory();
+    return runtime.trimmed().isEmpty()
+        ? fileName
+        : QDir(runtime).filePath(fileName);
 }
 
 // Where runtimeDirectory() used to resolve, beside the executable. Nothing
@@ -148,6 +213,51 @@ inline void setResolvedConfigPath(const QString& path)
 inline QString resolvedConfigPath()
 {
     return resolvedConfigPathStorage();
+}
+
+// Whether the resolved configuration is the default one (beside the
+// executable, or the working-directory songbird.json a plain launch picks
+// up) rather than a --config naming some other file. Recorded once by
+// main() alongside the path itself: only the default instance owns the
+// historical unscoped runtime directory and files (core.pid and its legacy
+// location included), so a second instance with its own --config neither
+// cleans up the first instance's core nor folds its pid file away. An
+// explicit --config that
+// names the default file is the default instance -- same file, same
+// single-instance key, same owner.
+inline bool& resolvedConfigIsDefaultStorage()
+{
+    static bool isDefault = false;
+    return isDefault;
+}
+
+inline void setResolvedConfigIsDefault(bool isDefault)
+{
+    resolvedConfigIsDefaultStorage() = isDefault;
+}
+
+inline bool resolvedConfigIsDefault()
+{
+    return resolvedConfigIsDefaultStorage();
+}
+
+// The hidden relaunch marker that carries "this pinned --config is the
+// default instance" across a relaunch. It exists because the pinned path
+// alone cannot always say so in the new process: a default instance that
+// resolved the working-directory songbird.json is relaunched from a
+// different working directory (admin elevation, autostart, app update),
+// where the default resolves beside the executable instead -- comparing the
+// pinned path against that default then demoted the default instance to a
+// --config instance with its own runtime directory. The process that
+// resolved the configuration knows whether it was the default; it says so
+// explicitly instead of leaving the next process to re-derive it from a
+// working directory it never saw. Declared here, with the state it
+// describes, so every relaunch path (including the platform autostart
+// services, which cannot include the app layer's argument helpers) spells
+// it the same way.
+inline QString configIsDefaultArgument()
+{
+    return QStringLiteral("--config-is-default");
 }
 
 } // namespace AppPaths

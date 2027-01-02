@@ -602,8 +602,16 @@ Restart SongBird as administrator now to apply the saved TUN setting?</source>
         <translation>安装更新前正在停止当前运行中的核心。</translation>
     </message>
     <message>
+        <source>Timed out waiting for the running core to stop before installing the update.</source>
+        <translation>等待当前运行中的核心停止超时，未安装更新。</translation>
+    </message>
+    <message>
         <source>Restarting the updated core...</source>
         <translation>正在重启已更新的核心...</translation>
+    </message>
+    <message>
+        <source>Restarting the core...</source>
+        <translation>正在重启核心...</translation>
     </message>
     <message>
         <source>Update failed. Restoring the previous running core...</source>
@@ -1782,6 +1790,14 @@ The running core will be stopped before installation if needed.</source>
         <translation>打开 %1 进行读取失败。</translation>
     </message>
     <message>
+        <source>Failed to create a backup directory for the update.</source>
+        <translation>为更新创建备份目录失败。</translation>
+    </message>
+    <message>
+        <source>Failed to back up %1 before installing the update.</source>
+        <translation>安装更新前备份 %1 失败。</translation>
+    </message>
+    <message>
         <source>Failed to start PowerShell for archive extraction: %1</source>
         <translation>启动 PowerShell 以解压归档失败：%1</translation>
     </message>
@@ -2368,6 +2384,10 @@ The running core will be stopped before installation if needed.</source>
     <message>
         <source>Unsupported sing-box rule-set: %1.</source>
         <translation>不支持的 sing-box 规则集：%1。</translation>
+    </message>
+    <message>
+        <source>Unsupported geo file name: %1.</source>
+        <translation>不支持的 Geo 文件名：%1。</translation>
     </message>
     <message>
         <source>Downloaded %1 is empty.</source>
@@ -4573,6 +4593,18 @@ This setting still controls the fallback when the whole group fails.</source>
     <message>
         <source>Last Updated</source>
         <translation>最近更新</translation>
+    </message>
+    <message>
+        <source>Remove Subscription</source>
+        <translation>删除订阅</translation>
+    </message>
+    <message>
+        <source>Remove subscription "%1"? %2 server(s) belong to it. The servers stay, but they lose their subscription grouping when you click OK.</source>
+        <translation>删除订阅“%1”？它有 %2 个服务器。点击“确定”后服务器会保留，但不再属于任何订阅分组。</translation>
+    </message>
+    <message>
+        <source>Remove %1 subscriptions? %2 server(s) belong to them. The servers stay, but they lose their subscription grouping when you click OK.</source>
+        <translation>删除 %1 个订阅？它们共有 %2 个服务器。点击“确定”后服务器会保留，但不再属于任何订阅分组。</translation>
     </message>
 </context>
 <context>

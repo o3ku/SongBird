@@ -17,6 +17,78 @@ inline QString resolveDefaultConfigPath()
     return QDir(AppPaths::applicationDirectory()).filePath(QStringLiteral("songbird.json"));
 }
 
+inline bool configArgumentsMarkDefault(const QStringList& arguments)
+{
+    return arguments.contains(AppPaths::configIsDefaultArgument());
+}
+
+// One spelling of a configuration path for comparison: backslashes become
+// slashes (a --config typed or pinned on Windows arrives as
+// "D:\cfg\songbird.json" while the default resolves with slashes), a
+// relative path is absolutised against the launch working directory, "." and
+// ".." segments are cleaned away, and the result is case-folded only where
+// the filesystem is case-insensitive (Windows) -- on a case-sensitive
+// filesystem SongBird.json is a different file and must stay a different
+// instance. Pure and parameterised so the Windows spellings are testable on
+// any platform: QFileInfo would treat a drive-letter path as relative on
+// POSIX and glue the working directory in front of it.
+inline QString normalizeConfigPathForComparison(
+    const QString& path,
+    const QString& currentDirectory,
+    bool caseInsensitivePaths)
+{
+    QString normalized = path.trimmed();
+    normalized.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    if (normalized.isEmpty()) {
+        return {};
+    }
+
+    const bool drivePrefixed = normalized.size() >= 2
+        && normalized.at(0).isLetter()
+        && normalized.at(1) == QLatin1Char(':');
+    if (!drivePrefixed && !normalized.startsWith(QLatin1Char('/'))) {
+        QString base = currentDirectory.trimmed();
+        base.replace(QLatin1Char('\\'), QLatin1Char('/'));
+        if (base.isEmpty()) {
+            base = QDir::currentPath();
+        }
+        normalized = base + QLatin1Char('/') + normalized;
+    }
+
+    normalized = QDir::cleanPath(normalized);
+    return caseInsensitivePaths ? normalized.toLower() : normalized;
+}
+
+inline bool configPathsReferToSameFile(
+    const QString& first,
+    const QString& second,
+    const QString& currentDirectory,
+    bool caseInsensitivePaths)
+{
+    const QString normalizedFirst =
+        normalizeConfigPathForComparison(first, currentDirectory, caseInsensitivePaths);
+    const QString normalizedSecond =
+        normalizeConfigPathForComparison(second, currentDirectory, caseInsensitivePaths);
+    return !normalizedFirst.isEmpty() && normalizedFirst == normalizedSecond;
+}
+
+// Whether this launch is the default instance: either a relaunch pinned the
+// configuration and marked it as the default (see
+// AppPaths::configIsDefaultArgument), or the requested path names the
+// default file under any spelling -- an explicit --config naming the
+// default file is still the default.
+inline bool resolveConfigIsDefault(
+    const QStringList& arguments,
+    const QString& requestedConfigPath,
+    const QString& defaultConfigPath,
+    const QString& currentDirectory,
+    bool caseInsensitivePaths)
+{
+    return configArgumentsMarkDefault(arguments)
+        || configPathsReferToSameFile(
+               requestedConfigPath, defaultConfigPath, currentDirectory, caseInsensitivePaths);
+}
+
 inline QString resolveRequestedConfigPath(const QStringList& arguments)
 {
     for (int index = 1; index < arguments.size(); ++index) {
@@ -63,18 +135,39 @@ inline QString resolveRequestedConfigPath(const QStringList& arguments)
 // (admin elevation, autostart, app update) does not inherit the working
 // directory the config was resolved from, so without an explicit --config a
 // working-directory config silently becomes the executable-directory one.
-// An explicit --config the user already passed is left alone.
-inline QStringList ensureConfigArgument(QStringList arguments, const QString& resolvedConfigPath)
+// An explicit --config the user already passed is left alone. When the
+// resolved configuration is the default instance, the marker rides along
+// (see AppPaths::configIsDefaultArgument) -- also when the user passed
+// --config themselves, because naming the working-directory default
+// explicitly is exactly the case the next process cannot recognise as the
+// default. A
+// marker left over from an earlier relaunch is removed when this instance
+// is not the default, so the arguments never claim both.
+inline QStringList ensureConfigArgument(
+    QStringList arguments,
+    const QString& resolvedConfigPath,
+    bool resolvedConfigIsDefault = false)
 {
+    if (!resolvedConfigIsDefault) {
+        arguments.removeAll(AppPaths::configIsDefaultArgument());
+    }
     if (resolvedConfigPath.trimmed().isEmpty()) {
         return arguments;
     }
+
+    bool hasConfigArgument = false;
     for (const QString& argument : arguments) {
         if (argument == QStringLiteral("--config")
             || argument.startsWith(QStringLiteral("--config="))) {
-            return arguments;
+            hasConfigArgument = true;
+            break;
         }
     }
-    arguments.append(QStringLiteral("--config=%1").arg(resolvedConfigPath));
+    if (!hasConfigArgument) {
+        arguments.append(QStringLiteral("--config=%1").arg(resolvedConfigPath));
+    }
+    if (resolvedConfigIsDefault && !configArgumentsMarkDefault(arguments)) {
+        arguments.append(AppPaths::configIsDefaultArgument());
+    }
     return arguments;
 }

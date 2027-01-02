@@ -1152,6 +1152,14 @@ void AppBootstrap::recordLocationGroupAnchorAsCurrentNode()
 
 void AppBootstrap::stopCore(bool immediate)
 {
+    // Stopping the core supersedes a core update that stopped it for its
+    // install: the update must not restart it afterwards. The session
+    // announces the same supersede when the stop reaches it; this covers
+    // the windows where it does not (the core already exited and its TUN
+    // cleanup or the install itself is still running).
+    if (objects_->coreUpdateCoordinator != nullptr) {
+        objects_->coreUpdateCoordinator->supersedePendingCoreUpdate();
+    }
     setSystemProxyMode(SystemProxyMode::ForcedClear, false, immediate);
 }
 
@@ -1687,6 +1695,12 @@ void AppBootstrap::autoSwitchWithinGroupOnFailure()
 
 void AppBootstrap::disableSystemProxy()
 {
+    // The user's own stop supersedes a core update that stopped the core
+    // for its install (see stopCore): no install over it, no restart after
+    // it.
+    if (objects_->coreUpdateCoordinator != nullptr) {
+        objects_->coreUpdateCoordinator->supersedePendingCoreUpdate();
+    }
     if (objects_->systemProxyCoordinator != nullptr) {
         objects_->systemProxyCoordinator->disable();
     }

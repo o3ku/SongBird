@@ -5,9 +5,13 @@
 #include <QJsonObject>
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
 
 #include "appcore/CoreStartupCheckpoint.h"
+#include "backends/singbox/SingBoxRoutingConfigFragments.h"
 #include "common/RoutingValuePattern.h"
 #include "domain/models/Config.h"
 #include "domain/models/VmessItem.h"
@@ -100,7 +104,10 @@ private slots:
     void auxiliaryTunRootIsUsableInBothRoutingModes();
     void auxiliaryTunRootComesFromTheRuntimeLayer();
     void coreDataDirectoryIsSharedByTheSeederAndTheCore();
+    void coreDataDirectoryIsPerInstanceForNonDefaultConfig();
     void everyDeclaredGeoDatabaseHasADownloadSource();
+    void mihomoAuthenticationOnlyWithAllowLan();
+    void singBoxMigrationDropsTraversalRuleSetTags();
 };
 
 void BackendContractTests::everyRegisteredCoreHasBackend()
@@ -471,6 +478,105 @@ void BackendContractTests::coreDataDirectoryIsSharedByTheSeederAndTheCore()
         "no registered core declares a data directory; this contract would pass vacuously");
 }
 
+// The core home holds the core's cache and log next to the seeded
+// geodata, so a --config instance gets its own under its runtime
+// directory instead of sharing <exe>/mihomo with the default instance.
+// The geo databases are seeded across from the default home (a refreshed
+// seed propagates, a newer local copy is kept); the cache and log are
+// not. The default instance's home is <exe>/mihomo, untouched.
+void BackendContractTests::coreDataDirectoryIsPerInstanceForNonDefaultConfig()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString applicationDirectory = tempDir.filePath(QStringLiteral("app"));
+    const QString runtimeDirectory =
+        tempDir.filePath(QStringLiteral("runtime/aaaa"));
+    const QString seedHome =
+        QDir(applicationDirectory).filePath(QStringLiteral("mihomo"));
+    QVERIFY(QDir().mkpath(seedHome));
+
+    const auto writeFile = [](const QString& path, const QByteArray& contents) {
+        QFile file(path);
+        return file.open(QIODevice::WriteOnly | QIODevice::Truncate)
+            && file.write(contents) == contents.size();
+    };
+    const auto readFile = [](const QString& path) {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    };
+    QVERIFY(writeFile(QDir(seedHome).filePath(QStringLiteral("GeoSite.dat")),
+                      QByteArray("geosite-v1")));
+    QVERIFY(writeFile(QDir(seedHome).filePath(QStringLiteral("geoip.metadb")),
+                      QByteArray("geoip-v1")));
+    QVERIFY(writeFile(QDir(seedHome).filePath(QStringLiteral("cache.db")),
+                      QByteArray("default-cache")));
+    QVERIFY(writeFile(QDir(seedHome).filePath(QStringLiteral("mihomo.log")),
+                      QByteArray("default-log")));
+
+    // Default instance: the historical home, and ensure touches nothing.
+    QCOMPARE(catalogCoreDataDirectoryForInstance(
+                 CoreType::Mihomo, applicationDirectory, runtimeDirectory, QString()),
+             seedHome);
+    QCOMPARE(ensureCatalogCoreDataDirectoryForInstance(
+                 CoreType::Mihomo, applicationDirectory, runtimeDirectory, QString()),
+             seedHome);
+    QVERIFY(!QFileInfo::exists(runtimeDirectory));
+
+    // Non-default instance: its own home, seeded with the geo databases
+    // only.
+    const QString scopedHome = ensureCatalogCoreDataDirectoryForInstance(
+        CoreType::Mihomo,
+        applicationDirectory,
+        runtimeDirectory,
+        QStringLiteral("aaaa"));
+    QCOMPARE(scopedHome,
+             QDir(runtimeDirectory).filePath(QStringLiteral("mihomo")));
+    QCOMPARE(readFile(QDir(scopedHome).filePath(QStringLiteral("GeoSite.dat"))),
+             QByteArray("geosite-v1"));
+    QCOMPARE(readFile(QDir(scopedHome).filePath(QStringLiteral("geoip.metadb"))),
+             QByteArray("geoip-v1"));
+    QVERIFY(!QFileInfo::exists(QDir(scopedHome).filePath(QStringLiteral("cache.db"))));
+    QVERIFY(!QFileInfo::exists(QDir(scopedHome).filePath(QStringLiteral("mihomo.log"))));
+
+    // A refreshed seed propagates; a copy this instance made newer (its
+    // own download) is not clobbered by the older seed.
+    QVERIFY(writeFile(QDir(seedHome).filePath(QStringLiteral("GeoSite.dat")),
+                      QByteArray("geosite-v2")));
+    QFile seedFile(QDir(seedHome).filePath(QStringLiteral("GeoSite.dat")));
+    QVERIFY(seedFile.open(QIODevice::ReadWrite));
+    QVERIFY(seedFile.setFileTime(
+        QDateTime::currentDateTime().addSecs(3600), QFileDevice::FileModificationTime));
+    seedFile.close();
+    QFile localGeoIp(QDir(scopedHome).filePath(QStringLiteral("geoip.metadb")));
+    QVERIFY(localGeoIp.open(QIODevice::ReadWrite));
+    QVERIFY(localGeoIp.setFileTime(
+        QDateTime::currentDateTime().addSecs(7200), QFileDevice::FileModificationTime));
+    localGeoIp.close();
+    QCOMPARE(ensureCatalogCoreDataDirectoryForInstance(
+                 CoreType::Mihomo,
+                 applicationDirectory,
+                 runtimeDirectory,
+                 QStringLiteral("aaaa")),
+             scopedHome);
+    QCOMPARE(readFile(QDir(scopedHome).filePath(QStringLiteral("GeoSite.dat"))),
+             QByteArray("geosite-v2"));
+    QCOMPARE(readFile(QDir(scopedHome).filePath(QStringLiteral("geoip.metadb"))),
+             QByteArray("geoip-v1"));
+
+    // No runtime directory to put the home in: empty, so callers fail
+    // closed instead of sharing the default instance's home. A core with
+    // no data directory declares none for any instance.
+    QVERIFY(catalogCoreDataDirectoryForInstance(
+                CoreType::Mihomo, applicationDirectory, QString(), QStringLiteral("aaaa"))
+                .isEmpty());
+    QVERIFY(catalogCoreDataDirectoryForInstance(
+                CoreType::SingBox,
+                applicationDirectory,
+                runtimeDirectory,
+                QStringLiteral("aaaa"))
+                .isEmpty());
+}
+
 void BackendContractTests::everyDeclaredGeoDatabaseHasADownloadSource()
 {
     // The startup path fetches whatever a descriptor lists and saves it under the declared name.
@@ -491,6 +597,72 @@ void BackendContractTests::everyDeclaredGeoDatabaseHasADownloadSource()
     QVERIFY2(
         declaredDatabases > 0,
         "no registered core declares a geo database; this contract would pass vacuously");
+}
+
+void BackendContractTests::mihomoAuthenticationOnlyWithAllowLan()
+{
+    // Xray and sing-box put the inbound credentials on their LAN inbound
+    // alone; Mihomo wrote its global `authentication` whenever a user and
+    // password were set, so a loopback-only core still demanded them from
+    // the local system proxy and every local app.
+    const ICoreBackend* backend = coreBackend(CoreType::Mihomo);
+    QVERIFY(backend != nullptr);
+
+    Config config;
+    config.inboundUser = QStringLiteral("alice");
+    config.inboundPassword = QStringLiteral("secret");
+
+    config.allowLanConnection = false;
+    const QJsonObject loopbackRoot =
+        backend->buildClientRoot(config, minimalServerFor(ConfigType::VMess));
+    QVERIFY(!loopbackRoot.isEmpty());
+    QVERIFY(!loopbackRoot.contains(QStringLiteral("authentication")));
+
+    config.allowLanConnection = true;
+    const QJsonObject lanRoot =
+        backend->buildClientRoot(config, minimalServerFor(ConfigType::VMess));
+    QCOMPARE(
+        lanRoot.value(QStringLiteral("authentication")).toArray(),
+        QJsonArray{QStringLiteral("alice:secret")});
+}
+
+void BackendContractTests::singBoxMigrationDropsTraversalRuleSetTags()
+{
+    // `geosite:../../x` in a routing rule used to become a rule-set
+    // definition whose local path and download URL both walked out of the
+    // rule-set directory/branch. It is dropped like an unpublished
+    // category; a rule left with no condition at all is dropped with it
+    // rather than becoming a catch-all.
+    QJsonObject mixedRule;
+    mixedRule.insert(QStringLiteral("outbound"), QStringLiteral("proxy"));
+    mixedRule.insert(
+        QStringLiteral("geosite"),
+        QJsonArray{QStringLiteral("../../x"), QStringLiteral("cn")});
+    QJsonObject traversalOnlyRule;
+    traversalOnlyRule.insert(QStringLiteral("outbound"), QStringLiteral("direct"));
+    traversalOnlyRule.insert(
+        QStringLiteral("geoip"), QJsonArray{QStringLiteral("../cn")});
+    QJsonObject route;
+    route.insert(QStringLiteral("rules"), QJsonArray{mixedRule, traversalOnlyRule});
+    QJsonObject root;
+    root.insert(QStringLiteral("route"), route);
+
+    SingBoxRoutingConfigFragments::migrateGeoToRuleSet(root);
+
+    const QJsonObject migratedRoute = root.value(QStringLiteral("route")).toObject();
+    const QJsonArray rules = migratedRoute.value(QStringLiteral("rules")).toArray();
+    QCOMPARE(rules.size(), 1);
+    QCOMPARE(
+        rules.at(0).toObject().value(QStringLiteral("rule_set")).toArray(),
+        QJsonArray{QStringLiteral("geosite-cn")});
+
+    const QJsonArray definitions =
+        migratedRoute.value(QStringLiteral("rule_set")).toArray();
+    QCOMPARE(definitions.size(), 1);
+    const QJsonObject definition = definitions.at(0).toObject();
+    QCOMPARE(definition.value(QStringLiteral("tag")).toString(), QStringLiteral("geosite-cn"));
+    QVERIFY(!definition.value(QStringLiteral("url")).toString().contains(QStringLiteral("..")));
+    QVERIFY(!definition.value(QStringLiteral("path")).toString().contains(QStringLiteral("..")));
 }
 
 QTEST_MAIN(BackendContractTests)

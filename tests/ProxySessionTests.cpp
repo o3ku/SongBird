@@ -85,6 +85,8 @@ private slots:
     void stopForCoreUpdateDoesNothingWhenCoreStopped();
     void stopCancelsPendingServerSwitchResume();
     void stopCancelsPendingCoreUpdateResume();
+    void switchSupersedesPendingCoreUpdateStop();
+    void coreUpdateResumeIsSentWhenTunCleanupFails();
     void stopCancelsPendingRestartResume();
     void stopCancelsARestartScheduledAfterTheCoreExited();
     void stopDuringTunCleanupCancelsStartupResume();
@@ -525,7 +527,7 @@ struct ProxySessionHarness final
 
     bool isWindowsPlatform() const override
     {
-        return false;
+        return windowsPlatform;
     }
 
     bool isProcessElevated() const override
@@ -654,6 +656,9 @@ struct ProxySessionHarness final
     std::atomic_int tunCleanupCount = 0;
     int tunCleanupDelayMs = 0;
     OperationResult tunCleanupResult = OperationResult::ok(QStringLiteral("tun cleanup skipped"));
+    // The TUN-after-stop cleanup only runs on Windows; a test that drives it
+    // flips this on once the session is up, so the startup path is unchanged.
+    bool windowsPlatform = false;
     SystemProxyMode lastProxyMode = SystemProxyMode::ForcedClear;
     // Snapshot-trio state; snapshotsWired stays false unless a test asks for the wired host.
     bool snapshotsWired = false;
@@ -2072,12 +2077,70 @@ void ProxySessionTests::stopCancelsPendingCoreUpdateResume()
     harness.mainCore.running = true;
 
     QSignalSpy resumeSpy(harness.session.get(), SIGNAL(coreUpdateResumeRequested()));
+    QSignalSpy supersededSpy(harness.session.get(), SIGNAL(coreUpdateStopSuperseded()));
 
     harness.session->stopForCoreUpdate();
     harness.session->stop(true);
     harness.mainCore.triggerExited(true);
 
     QCOMPARE(resumeSpy.count(), 0);
+    // The update waiting on that stop is told at once that its resume is
+    // never coming, instead of sitting out its stop-wait timeout and then
+    // restarting the core over the user's stop.
+    QCOMPARE(supersededSpy.count(), 1);
+}
+
+void ProxySessionTests::switchSupersedesPendingCoreUpdateStop()
+{
+    // Same takeover through a node switch: the switch's own resume still
+    // fires after the stop, the update's never does, and the update is
+    // invalidated immediately.
+    ProxySessionHarness harness;
+    harness.mainCore.running = true;
+    harness.mainCore.setExitedCallback([&harness](int code, QProcess::ExitStatus status, bool stopRequested) {
+        harness.session->handleCoreExitedForTest(code, status, stopRequested, false);
+    });
+
+    QSignalSpy resumeSpy(harness.session.get(), SIGNAL(coreUpdateResumeRequested()));
+    QSignalSpy supersededSpy(harness.session.get(), SIGNAL(coreUpdateStopSuperseded()));
+    QSignalSpy switchSpy(harness.session.get(), SIGNAL(serverSwitchResumeRequested(QString,bool,bool)));
+
+    harness.session->stopForCoreUpdate();
+    // The fake host reports the core gone the moment stop() is called; the
+    // real one keeps it running until the exit arrives, which is the window
+    // the switch lands in.
+    harness.mainCore.running = true;
+    harness.session->switchServer(QStringLiteral("server-2"), false, true);
+    QCOMPARE(supersededSpy.count(), 1);
+
+    harness.mainCore.triggerExited(true);
+
+    QCOMPARE(resumeSpy.count(), 0);
+    QCOMPARE(switchSpy.count(), 1);
+    QCOMPARE(supersededSpy.count(), 1);
+}
+
+void ProxySessionTests::coreUpdateResumeIsSentWhenTunCleanupFails()
+{
+    // The core stopped for the install and the TUN adapter cleanup after
+    // its exit failed. The install only needed the core gone, so the resume
+    // is sent anyway: withholding it left the update waiting out its full
+    // stop-wait timeout with the core down, for a leftover adapter the
+    // post-install restart's pre-start cleanup retries anyway.
+    ProxySessionHarness harness;
+    QVERIFY2(driveToProxyingWithAuxiliary(harness), "session did not reach Proxying");
+
+    harness.windowsPlatform = true;
+    harness.tunCleanupResult = OperationResult::fail(QStringLiteral("tun cleanup failed"));
+
+    QSignalSpy resumeSpy(harness.session.get(), SIGNAL(coreUpdateResumeRequested()));
+    QSignalSpy supersededSpy(harness.session.get(), SIGNAL(coreUpdateStopSuperseded()));
+
+    harness.session->stopForCoreUpdate();
+    harness.mainCore.triggerExited(true);
+
+    QTRY_COMPARE(resumeSpy.count(), 1);
+    QCOMPARE(supersededSpy.count(), 0);
 }
 
 void ProxySessionTests::stopCancelsPendingRestartResume()

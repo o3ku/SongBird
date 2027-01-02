@@ -21,8 +21,9 @@ namespace {
 const QString kProxyGroupName = QStringLiteral("proxy");
 const QString kPrimaryProxyName = QStringLiteral("server");
 const QString kMihomoProcessName = QStringLiteral("mihomo.exe");
-// Written when the user turns logging on, next to the core like Xray's own Vaccess.log/Verror.log.
-// mihomo has no TUN sidecar, so unlike sing-box there is only one process that can open it.
+// Written when the user turns logging on, inside the core's home directory
+// (the `-d` argument), so it is per instance with the home. mihomo has no
+// TUN sidecar, so unlike sing-box there is only one process that can open it.
 const QString kDefaultLogFileName = QStringLiteral("mihomo.log");
 
 QString normalizedLogLevel(const QString& level)
@@ -504,7 +505,14 @@ QJsonObject buildBaseClientRoot(const Config& config)
     root.insert(QStringLiteral("socks-port"), config.localPort);
     root.insert(QStringLiteral("port"), httpPort(config));
 
-    if (!config.inboundUser.trimmed().isEmpty() && !config.inboundPassword.trimmed().isEmpty()) {
+    // Only with allow-lan, matching Xray and sing-box, which put the
+    // credentials on their LAN inbound alone. Mihomo's authentication is
+    // global to its ports, so writing it for a loopback-only core made the
+    // local system proxy and every local app authenticate to a proxy that
+    // was never exposed -- the credentials exist to guard the LAN side.
+    if (config.allowLanConnection
+        && !config.inboundUser.trimmed().isEmpty()
+        && !config.inboundPassword.trimmed().isEmpty()) {
         root.insert(
             QStringLiteral("authentication"),
             QJsonArray{QStringLiteral("%1:%2").arg(config.inboundUser, config.inboundPassword)});

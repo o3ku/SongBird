@@ -27,6 +27,8 @@ private slots:
     void parseConnectionsTreatsNullConnectionsAsZero();
     void parseConnectionsRejectsMalformedTotals();
     void parseConnectionDetailsNormalisesBothCoreShapes();
+    void parseConnectionsSnapshotReadsTotalsAndDetailsTogether();
+    void clientSkipsConnectionDetailsWhileUnwanted();
     void generateEndpointProducesUsablePortAndSecret();
     void generateSecretIsHexAndUniquePerCall();
     void findFreeLoopbackPortHonoursExclusions();
@@ -210,6 +212,61 @@ void CoreControlApiTests::parseConnectionsRejectsMalformedTotals()
     QVERIFY(!CoreControlApiParsing::parseConnections(QByteArrayLiteral(
                  "{\"uploadTotal\":1,\"downloadTotal\":2,\"connections\":{}}"))
                  .has_value());
+}
+
+// The 1 Hz poll reads totals and detail rows from one parse, and skips
+// building the rows while nobody is looking at the table. The count must
+// still be real when details are skipped: the status bar shows it.
+void CoreControlApiTests::parseConnectionsSnapshotReadsTotalsAndDetailsTogether()
+{
+    const QByteArray payload = QByteArrayLiteral(
+        "{\"uploadTotal\":1000,\"downloadTotal\":2000,\"connections\":["
+        "{\"id\":\"a\",\"upload\":10,\"download\":20,"
+        "\"metadata\":{\"host\":\"a.example\"}},"
+        "{\"id\":\"b\",\"upload\":30,\"download\":40,"
+        "\"metadata\":{\"host\":\"b.example\"}}]}");
+
+    const auto withDetails =
+        CoreControlApiParsing::parseConnectionsSnapshot(payload, true);
+    QVERIFY(withDetails.has_value());
+    QCOMPARE(withDetails->totals.uploadTotalBytes, qint64(1000));
+    QCOMPARE(withDetails->totals.connectionCount, 2);
+    QCOMPARE(withDetails->connections.size(), 2);
+    QCOMPARE(withDetails->connections.at(0).host, QStringLiteral("a.example"));
+    QCOMPARE(withDetails->connections.at(1).downloadBytes, qint64(40));
+
+    const auto totalsOnly =
+        CoreControlApiParsing::parseConnectionsSnapshot(payload, false);
+    QVERIFY(totalsOnly.has_value());
+    QCOMPARE(totalsOnly->totals.connectionCount, 2);
+    QVERIFY(totalsOnly->connections.isEmpty());
+
+    QVERIFY(!CoreControlApiParsing::parseConnectionsSnapshot(
+                 QByteArrayLiteral("{\"connections\":[]}"), true)
+                 .has_value());
+}
+
+// While the connections panel is hidden the client must not emit detail
+// rows, but the totals poll (traffic rate, count) keeps running; when the
+// panel appears, details flow again without a restart.
+void CoreControlApiTests::clientSkipsConnectionDetailsWhileUnwanted()
+{
+    FakeControlApi api;
+    QVERIFY(api.listen());
+    CoreControlApiClient client;
+    QSignalSpy trafficSpy(&client, &CoreControlApiClient::trafficUpdated);
+    QSignalSpy connectionsSpy(&client, &CoreControlApiClient::connectionsUpdated);
+
+    bool detailsWanted = false;
+    client.setConnectionDetailsWanted([&detailsWanted]() { return detailsWanted; });
+    client.start(endpointFor(api));
+    QTRY_VERIFY_WITH_TIMEOUT(trafficSpy.count() >= 2, 3000);
+    QCOMPARE(connectionsSpy.count(), 0);
+
+    detailsWanted = true;
+    client.pollNow();
+    QTRY_VERIFY_WITH_TIMEOUT(connectionsSpy.count() >= 1, 3000);
+    client.stop();
 }
 
 void CoreControlApiTests::generateEndpointProducesUsablePortAndSecret()

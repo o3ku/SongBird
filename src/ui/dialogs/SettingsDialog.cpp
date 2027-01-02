@@ -11,6 +11,7 @@
 #include <QFormLayout>
 #include <QFrame>
 #include <QGuiApplication>
+#include <QHash>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
@@ -131,6 +132,16 @@ void SettingsDialog::setConfig(const Config& config)
 
     if (subscriptionSettingsPage_ != nullptr) {
         subscriptionSettingsPage_->setSubscriptions(config.collection().subscriptions);
+        // For the page's removal confirmation: how many servers each
+        // subscription would orphan. The page never sees the server list.
+        QHash<QString, int> serverCounts;
+        for (const VmessItem& server : config.collection().servers) {
+            const QString subscriptionId = server.subId.trimmed();
+            if (!subscriptionId.isEmpty()) {
+                serverCounts[subscriptionId] += 1;
+            }
+        }
+        subscriptionSettingsPage_->setServerCounts(serverCounts);
         subscriptionSettingsPage_->setAutoUpdate(
             config.subscriptionAutoUpdateEnabled, config.subscriptionAutoUpdateIntervalHours);
     }

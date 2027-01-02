@@ -92,6 +92,19 @@ LogFileWriter::LogFileWriter(
 
 QString LogFileWriter::defaultDirectory()
 {
+    // A --config instance logs inside its own runtime directory
+    // (runtime/<instance key>/logs): two instances appending to one
+    // songbird-<date>.NNN.log interleaved their records and each one's
+    // retention deleted the other's files. The default instance keeps
+    // <localData>/logs, the path it has always used.
+    if (!AppPaths::instanceKey().isEmpty()) {
+        const QString runtime = AppPaths::runtimeDirectory();
+        if (runtime.trimmed().isEmpty()) {
+            return {};
+        }
+        return QDir(runtime).filePath(QStringLiteral("logs"));
+    }
+
     const QString base = AppPaths::localDataDirectory();
     if (base.trimmed().isEmpty()) {
         return {};

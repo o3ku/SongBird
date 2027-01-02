@@ -57,10 +57,22 @@ QString fallbackAssetName(const QString& platformPart, const QString& variantPar
 // startup preflight instead, which is how a first launch ends in a preflight timeout. Both the
 // run and the preflight have to carry it, or the preflight would validate a different directory
 // from the one the core actually uses.
+//
+// Per instance: the default instance's home is <exe>/mihomo, as it has
+// always been; a --config instance gets runtime/<instance key>/mihomo, so
+// its cache and log stop colliding with the default instance's. The ensure
+// call creates that directory and seeds the geo databases from the default
+// home before either the run or the preflight looks inside -- a copy that
+// fails is left to the validator's download path, never a launch failure.
+// The geo validator/seeder resolves the same directory through the same
+// helper, so the two cannot drift apart.
 QStringList dataDirectoryArguments(CoreType coreType)
 {
-    const QString dataDirectory =
-        catalogCoreDataDirectory(coreType, AppPaths::applicationDirectory());
+    const QString dataDirectory = ensureCatalogCoreDataDirectoryForInstance(
+        coreType,
+        AppPaths::applicationDirectory(),
+        AppPaths::runtimeDirectory(),
+        AppPaths::instanceKey());
     return dataDirectory.isEmpty()
         ? QStringList{}
         : QStringList{QStringLiteral("-d"), QDir::toNativeSeparators(dataDirectory)};

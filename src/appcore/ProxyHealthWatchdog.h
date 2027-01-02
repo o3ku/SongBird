@@ -3,6 +3,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 
 #include <QObject>
 #include <QString>
@@ -29,11 +30,18 @@ class ProxySession;
 // Threading contract, inherited unchanged from the code that lived in ProxySession:
 //   * The probes (AvailabilityCheck, DirectConnectivityCheck) are called on a worker
 //     thread, so their implementations must not touch this object.
-//   * The workers post their answers back with QMetaObject::invokeMethod(this, ...) plus a
-//     lifetime guard, so a watchdog destroyed mid-probe only loses the answer.
+//   * The workers post their answers back through postProbeAnswer(), which checks the
+//     lifetime guard and the posting gate (below) before it dereferences `this` in
+//     QMetaObject::invokeMethod. Checking the guard inside the queued lambda is not
+//     enough: the destructor abandons a probe that outlives the drain budget, and that
+//     probe would then call invokeMethod on a destroyed watchdog before the queued
+//     check could ever run.
 // The guard used for that is supplied by the session (sessionLifetimeGuard): the session
-// outlives the watchdog (QObject parenting), so expiring the session's guard already covers
-// every case in which the watchdog is gone too.
+// resets it at the start of its own destructor, before this child is destroyed, so an
+// expired guard already covers every case in which the watchdog is gone too. The gate
+// covers the remaining race -- the guard still alive at the check, the watchdog
+// destroyed while invokeMethod is dereferencing it -- by serialising the post against
+// the destructor.
 class ProxyHealthWatchdog final : public QObject
 {
     Q_OBJECT
@@ -82,8 +90,9 @@ public:
         SessionStrings sessionStrings,
         QObject* parent);
 
-    // Drains the probe pool within kPoolDrainTimeoutMs; a probe still running is
-    // abandoned (its queued answer is dropped by the lifetime guard) rather than
+    // Closes the posting gate, then drains the probe pool within
+    // kPoolDrainTimeoutMs; a probe still running is abandoned (its answer is
+    // dropped at the gate, before it can touch this object) rather than
     // waited out, keeping the session's bounded shutdown intact.
     ~ProxyHealthWatchdog() override;
 
@@ -110,7 +119,7 @@ public:
     void arm();
 
     // Disarmed whenever the session leaves Proxying. Stops both timers and forgets the
-    // in-flight flags; a probe already on a worker is dropped by the lifetime guard.
+    // in-flight flags; a probe already on a worker is dropped by the generation check.
     void cancel();
 
     // The session's outbound gate has one branch that comes up anyway: the node answered
@@ -152,6 +161,24 @@ signals:
     void logMessage(const QString& message);
 
 private:
+    // Posts a probe answer to `self` from the worker thread, or drops it when
+    // the session is gone or destruction has begun. Static, and the worker
+    // captures the gate by value: reading a member (or calling a member
+    // function) on a watchdog that may already be destroyed would be the very
+    // use-after-free this exists to prevent, so `self` travels as a bare
+    // pointer value and is dereferenced only under the gate lock. The lock is
+    // held across invokeMethod (a queued post, so it never blocks on the GUI
+    // thread): the destructor either closes the gate first, and the answer is
+    // dropped without touching `self`, or waits for the post to finish while
+    // the object is still alive. The queued lambda still re-checks the guard,
+    // because the session can go away after a successful post.
+    struct PostGate;
+    static void postProbeAnswer(
+        const std::shared_ptr<PostGate>& gate,
+        ProxyHealthWatchdog* self,
+        const std::weak_ptr<char>& guard,
+        std::function<void()> answer);
+
     void scheduleWatch();
     void scheduleDirectRecheck();
     void runWatch();
@@ -169,6 +196,14 @@ private:
     // thread per check.
     QThreadPool* watchPool();
     void releaseWatchPool();
+
+    // Shared with every in-flight probe worker, so the gate outlives this
+    // object exactly as long as a worker might still try to post through it.
+    struct PostGate {
+        std::mutex mutex;
+        bool alive = true;
+    };
+    std::shared_ptr<PostGate> postGate_ = std::make_shared<PostGate>();
 
     std::weak_ptr<char> sessionLifetimeGuard_;
     SessionStrings sessionStrings_;

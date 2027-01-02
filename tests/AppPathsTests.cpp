@@ -17,6 +17,7 @@ class AppPathsTests : public QObject {
 private slots:
     void localDataDirectoryUsesLocalNotRoamingAppData();
     void runtimeDirectoryIsNotUnderApplicationDir();
+    void runtimeDirectoryIsPerInstanceForNonDefaultConfig();
 };
 
 void AppPathsTests::localDataDirectoryUsesLocalNotRoamingAppData()
@@ -73,6 +74,84 @@ void AppPathsTests::runtimeDirectoryIsNotUnderApplicationDir()
     // synced portable folder would carry it to every other machine.
     QVERIFY(!QDir::cleanPath(runtimeDirectory)
                  .startsWith(QDir::cleanPath(QCoreApplication::applicationDirPath())));
+}
+
+// Two --config instances run side by side, so each gets its own runtime
+// subdirectory; the default instance (and a process that resolved no
+// config at all) keeps the historical runtime directory byte for byte, so
+// an existing install's core.pid, generated configs and runtime state stay
+// exactly where they were recorded. Paths only -- nothing is written.
+void AppPathsTests::runtimeDirectoryIsPerInstanceForNonDefaultConfig()
+{
+    const QString savedPath = AppPaths::resolvedConfigPath();
+    const bool savedIsDefault = AppPaths::resolvedConfigIsDefault();
+    const QString expectedRoot =
+        QDir(AppPaths::localDataDirectory()).filePath(QStringLiteral("runtime"));
+    if (AppPaths::localDataDirectory().trimmed().isEmpty()) {
+        QVERIFY(AppPaths::runtimeRootDirectory().isEmpty());
+        QVERIFY(AppPaths::runtimeDirectory().isEmpty());
+        return;
+    }
+
+    // No config resolved: the default instance by definition.
+    AppPaths::setResolvedConfigPath(QString());
+    AppPaths::setResolvedConfigIsDefault(false);
+    const QString noConfigKey = AppPaths::instanceKey();
+    const QString noConfigRuntime = AppPaths::runtimeDirectory();
+    const QString noConfigCoreLog =
+        AppPaths::instanceCoreLogFilePath(QStringLiteral("singbox.log"));
+
+    // The default config, including an explicit --config naming it.
+    AppPaths::setResolvedConfigPath(QStringLiteral("/opt/songbird/songbird.json"));
+    AppPaths::setResolvedConfigIsDefault(true);
+    const QString defaultKey = AppPaths::instanceKey();
+    const QString defaultRuntime = AppPaths::runtimeDirectory();
+    const QString defaultCoreLog =
+        AppPaths::instanceCoreLogFilePath(QStringLiteral("singbox.log"));
+
+    // Two non-default configs with the same base name in different
+    // directories -- the pair that used to collide on every runtime file.
+    const QString configA = QStringLiteral("/tmp/instance-a/songbird.json");
+    const QString configB = QStringLiteral("/tmp/instance-b/songbird.json");
+    AppPaths::setResolvedConfigPath(configA);
+    AppPaths::setResolvedConfigIsDefault(false);
+    const QString keyA = AppPaths::instanceKey();
+    const QString runtimeA = AppPaths::runtimeDirectory();
+    const QString coreLogA =
+        AppPaths::instanceCoreLogFilePath(QStringLiteral("singbox.log"));
+    AppPaths::setResolvedConfigPath(configB);
+    const QString keyB = AppPaths::instanceKey();
+    const QString runtimeB = AppPaths::runtimeDirectory();
+
+    // Restore before asserting, so a failure cannot leak the scoped state
+    // into the next case.
+    AppPaths::setResolvedConfigPath(savedPath);
+    AppPaths::setResolvedConfigIsDefault(savedIsDefault);
+
+    QCOMPARE(AppPaths::runtimeRootDirectory(), expectedRoot);
+    QVERIFY(noConfigKey.isEmpty());
+    QCOMPARE(noConfigRuntime, expectedRoot);
+    QCOMPARE(noConfigCoreLog, QStringLiteral("singbox.log"));
+    QVERIFY(defaultKey.isEmpty());
+    QCOMPARE(defaultRuntime, expectedRoot);
+    QCOMPARE(defaultCoreLog, QStringLiteral("singbox.log"));
+
+    QCOMPARE(keyA, instanceKeyForConfigPath(configA));
+    QCOMPARE(keyB, instanceKeyForConfigPath(configB));
+    QVERIFY(!keyA.isEmpty());
+    QVERIFY(keyA != keyB);
+    QCOMPARE(runtimeA, QDir(expectedRoot).filePath(keyA));
+    QCOMPARE(runtimeB, QDir(expectedRoot).filePath(keyB));
+    QVERIFY(runtimeA != expectedRoot);
+    QVERIFY(runtimeB != expectedRoot);
+    QVERIFY(runtimeA != runtimeB);
+    // Neither scoped directory contains the other, and the core log lands
+    // inside the instance's own directory instead of beside the exe.
+    QVERIFY(!QDir::cleanPath(runtimeA)
+                 .startsWith(QDir::cleanPath(runtimeB) + QLatin1Char('/')));
+    QVERIFY(!QDir::cleanPath(runtimeB)
+                 .startsWith(QDir::cleanPath(runtimeA) + QLatin1Char('/')));
+    QCOMPARE(coreLogA, QDir(runtimeA).filePath(QStringLiteral("singbox.log")));
 }
 
 QTEST_MAIN(AppPathsTests)

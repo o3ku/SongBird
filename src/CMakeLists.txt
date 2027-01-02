@@ -50,6 +50,8 @@ set(SONGBIRD_SHARED_SOURCES
     appcore/TunRuntimeService.h
     appcore/TunRuntimeService.cpp
     common/AppPaths.h
+    common/CorePidFile.h
+    common/InstanceKey.h
     common/GeneratedRuntimeConfigCleanup.h
     common/AppDataMigration.h
     common/AppDataMigration.cpp
@@ -424,8 +426,6 @@ set(SONGBIRD_APP_SOURCES
     app/SessionFailureFallbackCoordinator.cpp
     app/CoreUpdateCoordinator.h
     app/CoreUpdateCoordinator.cpp
-    app/CoreUpdatePendingState.h
-    app/CoreUpdatePendingState.cpp
     app/GeoResourceUpdateCoordinator.h
     app/GeoResourceUpdateCoordinator.cpp
     app/ServerCollectionCoordinator.h

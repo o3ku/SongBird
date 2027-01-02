@@ -158,6 +158,39 @@ void JsonThreeWayMergeTests::ensureConfigArgumentPinsResolvedPath()
     QCOMPARE(explicitConfig.size(), 2);
 
     QCOMPARE(ensureConfigArgument(QStringList{}, QString()).size(), 0);
+
+    // A default instance pins the marker alongside the path, so the
+    // relaunched process stays the default instance even from a working
+    // directory where the pinned path is not the default. The marker is
+    // added exactly once, and also when the user passed --config
+    // themselves naming the default file.
+    const QStringList pinnedDefault = ensureConfigArgument(
+        QStringList{QStringLiteral("--start-hidden")},
+        QStringLiteral("D:/data/songbird.json"),
+        true);
+    QVERIFY(pinnedDefault.contains(QStringLiteral("--config=D:/data/songbird.json")));
+    QCOMPARE(pinnedDefault.count(AppPaths::configIsDefaultArgument()), 1);
+    QCOMPARE(
+        ensureConfigArgument(pinnedDefault, QStringLiteral("D:/data/songbird.json"), true)
+            .count(AppPaths::configIsDefaultArgument()),
+        1);
+
+    const QStringList explicitDefault = ensureConfigArgument(
+        QStringList{QStringLiteral("--config"), QStringLiteral("songbird.json")},
+        QStringLiteral("D:/data/songbird.json"),
+        true);
+    QCOMPARE(explicitDefault.size(), 3);
+    QVERIFY(explicitDefault.contains(AppPaths::configIsDefaultArgument()));
+
+    // A non-default instance never carries the marker: a stale one from an
+    // earlier relaunch is stripped rather than left to claim the default
+    // runtime directory for a --config instance.
+    const QStringList pinnedNonDefault = ensureConfigArgument(
+        QStringList{AppPaths::configIsDefaultArgument()},
+        QStringLiteral("D:/data/custom.json"),
+        false);
+    QVERIFY(!pinnedNonDefault.contains(AppPaths::configIsDefaultArgument()));
+    QVERIFY(pinnedNonDefault.contains(QStringLiteral("--config=D:/data/custom.json")));
 }
 
 void JsonThreeWayMergeTests::allowInsecureDefaultMigrationPreservesExistingConfig()

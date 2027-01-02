@@ -227,6 +227,54 @@ QString runtimeStatePathFor(const QString& configPath, const QString& runtimeDir
         QStringLiteral("%1.%2.runtime-state.json").arg(configBaseName(configPath), hash));
 }
 
+QString legacyLocalStatePathFor(
+    const QString& configPath,
+    const QString& runtimeDirectory,
+    bool runtimeDirectoryInjected,
+    const QString& instanceKey)
+{
+    // A non-default instance has no legacy candidate. Its runtime
+    // directory is runtime/<instance key>/, so the parent-directory
+    // candidate below would be runtime/<base>.state.json -- inside the
+    // default instance's runtime directory, where a same-named config's
+    // state is another instance's data, not this one's history. The
+    // whole-document legacy layout predates --config instances sharing a
+    // machine, so only the default instance can own that file.
+    if (!runtimeDirectoryInjected && !instanceKey.trimmed().isEmpty()) {
+        return {};
+    }
+    if (runtimeDirectory.trimmed().isEmpty()) {
+        return {};
+    }
+    // A build that kept the whole state document in the machine-local data
+    // directory wrote `<local>/<base>.state.json`; the runtime directory is
+    // `<local>/runtime`, so the legacy file is its parent directory's
+    // companion. With an injected runtime directory (tests, backup staging)
+    // the legacy file may instead sit directly in that directory. Either
+    // candidate that is just the beside-config path again is no candidate.
+    const QString fileName = QFileInfo(userStatePathFor(configPath)).fileName();
+    const QString besideConfig =
+        QDir::cleanPath(QFileInfo(userStatePathFor(configPath)).absoluteFilePath());
+    QStringList candidates{QDir(runtimeDirectory).filePath(fileName)};
+    // The parent-directory form only makes sense when the runtime directory
+    // really is the `runtime` subdirectory of the local data directory;
+    // with an arbitrary injected directory the parent is somebody else's
+    // folder and must not be read. (A non-default instance's own directory
+    // is runtime/<key>, whose parent is the runtime root -- excluded by
+    // the instance-key gate above, never reaching here.)
+    if (!runtimeDirectoryInjected
+        || QFileInfo(runtimeDirectory).fileName() == QStringLiteral("runtime")) {
+        candidates.append(QFileInfo(runtimeDirectory).dir().filePath(fileName));
+    }
+    for (const QString& candidate : candidates) {
+        if (QDir::cleanPath(QFileInfo(candidate).absoluteFilePath()) != besideConfig
+            && QFileInfo::exists(candidate)) {
+            return candidate;
+        }
+    }
+    return {};
+}
+
 void readUserState(const QJsonObject& root, Config& config)
 {
     const QJsonObject ui = readObject(root, QStringLiteral("ui"));

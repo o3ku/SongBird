@@ -23,6 +23,9 @@ namespace {
 
 QString resolveLocalSingBoxRuleSetPath(const QString& tag)
 {
+    if (!SingBoxPaths::isValidRuleSetTag(tag)) {
+        return {};
+    }
     const QString fileName = QStringLiteral("%1.srs").arg(tag);
     const QString path = QDir(AppPaths::applicationDirectory())
                              .filePath(QStringLiteral("%1/%2").arg(SingBoxPaths::ruleSetDirectoryName(), fileName));
@@ -164,7 +167,12 @@ void SingBoxRoutingConfigFragments::migrateGeoToRuleSet(QJsonObject& root)
                 QJsonArray values = rule.take(QStringLiteral("geosite")).toArray();
                 for (const QJsonValue& v : values) {
                 const QString tag = QStringLiteral("geosite-%1").arg(v.toString());
-                if (!isSingBoxRuleSetPublishedUpstream(tag)) {
+                // An invalid tag (a traversal attempt, an empty category)
+                // is dropped like an unpublished one: it can name no file
+                // upstream, and keeping it would write its path into the
+                // generated config.
+                if (!SingBoxPaths::isValidRuleSetTag(tag)
+                    || !isSingBoxRuleSetPublishedUpstream(tag)) {
                     continue;
                 }
                     ruleSetTags.append(tag);
@@ -177,7 +185,8 @@ void SingBoxRoutingConfigFragments::migrateGeoToRuleSet(QJsonObject& root)
                 QJsonArray values = rule.take(QStringLiteral("geoip")).toArray();
                 for (const QJsonValue& v : values) {
                     const QString tag = QStringLiteral("geoip-%1").arg(v.toString());
-                    if (!isSingBoxRuleSetPublishedUpstream(tag)) {
+                    if (!SingBoxPaths::isValidRuleSetTag(tag)
+                        || !isSingBoxRuleSetPublishedUpstream(tag)) {
                         continue;
                     }
                     ruleSetTags.append(tag);

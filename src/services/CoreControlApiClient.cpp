@@ -1,5 +1,7 @@
 #include "services/CoreControlApiClient.h"
 
+#include <utility>
+
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
 #include <QNetworkReply>
@@ -81,6 +83,16 @@ void CoreControlApiClient::stop()
 bool CoreControlApiClient::isRunning() const
 {
     return running_;
+}
+
+void CoreControlApiClient::setConnectionDetailsWanted(ConnectionDetailsWanted wanted)
+{
+    connectionDetailsWanted_ = std::move(wanted);
+}
+
+void CoreControlApiClient::pollNow()
+{
+    poll();
 }
 
 bool CoreControlApiClient::secretTrusted() const
@@ -235,9 +247,16 @@ void CoreControlApiClient::pollConnections(quint64 generation)
             notePollResult(false);
             return;
         }
-        const std::optional<CoreControlApiParsing::ConnectionsTotals> totals =
-            CoreControlApiParsing::parseConnections(body);
-        if (!totals.has_value()) {
+        // One parse for totals and details, and the details only when
+        // somebody is looking at the table: the body grows with the live
+        // connection count, and this runs every second whether or not the
+        // panel is open. Asked at answer time, not request time, so a panel
+        // opened while the request was in flight still gets its rows.
+        const bool detailsWanted = !connectionDetailsWanted_
+            || connectionDetailsWanted_();
+        const std::optional<CoreControlApiParsing::ConnectionsSnapshot> snapshot =
+            CoreControlApiParsing::parseConnectionsSnapshot(body, detailsWanted);
+        if (!snapshot.has_value()) {
             secretVerified_ = false;
             clearSelection();
             resetTrafficBaseline();
@@ -245,31 +264,30 @@ void CoreControlApiClient::pollConnections(quint64 generation)
             return;
         }
 
+        const CoreControlApiParsing::ConnectionsTotals& totals = snapshot->totals;
         qint64 upBytesPerSecond = 0;
         qint64 downBytesPerSecond = 0;
         const qint64 elapsedMs = lastTotalsTimer_.elapsed();
         if (hasTrafficBaseline_ && elapsedMs > 0
-            && totals->uploadTotalBytes >= lastTotals_.uploadTotalBytes
-            && totals->downloadTotalBytes >= lastTotals_.downloadTotalBytes) {
-            upBytesPerSecond = (totals->uploadTotalBytes - lastTotals_.uploadTotalBytes)
+            && totals.uploadTotalBytes >= lastTotals_.uploadTotalBytes
+            && totals.downloadTotalBytes >= lastTotals_.downloadTotalBytes) {
+            upBytesPerSecond = (totals.uploadTotalBytes - lastTotals_.uploadTotalBytes)
                 * 1000 / elapsedMs;
             downBytesPerSecond =
-                (totals->downloadTotalBytes - lastTotals_.downloadTotalBytes)
+                (totals.downloadTotalBytes - lastTotals_.downloadTotalBytes)
                 * 1000 / elapsedMs;
         }
         // Totals that went backwards mean the core restarted under us; the
         // sample still counts, it just becomes the new baseline instead of
         // producing a negative rate.
-        lastTotals_ = *totals;
+        lastTotals_ = totals;
         hasTrafficBaseline_ = true;
         lastTotalsTimer_.restart();
 
         notePollResult(true);
-        emit trafficUpdated(upBytesPerSecond, downBytesPerSecond, totals->connectionCount);
-        const std::optional<QVector<CoreControlApiParsing::ConnectionInfo>> details =
-            CoreControlApiParsing::parseConnectionDetails(body);
-        if (details.has_value()) {
-            emit connectionsUpdated(*details);
+        emit trafficUpdated(upBytesPerSecond, downBytesPerSecond, totals.connectionCount);
+        if (detailsWanted) {
+            emit connectionsUpdated(snapshot->connections);
         }
     });
 }

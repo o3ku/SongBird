@@ -33,7 +33,7 @@ QStringList normalizedUniqueTags(const QStringList& tags)
     QSet<QString> seenTags;
     for (const QString& tag : tags) {
         const QString normalizedTag = tag.trimmed().toLower();
-        if (normalizedTag.isEmpty() || seenTags.contains(normalizedTag)) {
+        if (!SingBoxPaths::isValidRuleSetTag(normalizedTag) || seenTags.contains(normalizedTag)) {
             continue;
         }
         seenTags.insert(normalizedTag);

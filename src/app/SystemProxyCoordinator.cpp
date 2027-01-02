@@ -147,15 +147,30 @@ void SystemProxyCoordinator::applyModeOnExit(bool windowsShutdown)
     // quitting deleted ProxyServer/ProxyOverride even when the user had a proxy of their own
     // before starting the app. The snapshot is the only thing that knows the difference, so it is
     // consulted first and clearing is only the fallback when no snapshot survived.
-    if (restoreCapturedSnapshot()) {
+    const SnapshotRestoreOutcome restoreOutcome = restoreCapturedSnapshotOutcome();
+    if (restoreOutcome == SnapshotRestoreOutcome::Restored) {
+        deps_.proxySession->adoptManagedSystemProxy(false);
+        return;
+    }
+    if (restoreOutcome == SnapshotRestoreOutcome::Failed) {
+        // A snapshot exists and putting it back failed. Falling through to
+        // the clear below -- as this used to, because the outcome was a
+        // bool -- deletes ProxyServer/ProxyOverride/AutoConfigURL, which
+        // is the user's own proxy being erased by the failure to restore
+        // it. The snapshot is deliberately left unspent (the restore path
+        // only spends it on success), so the next launch's recovery is the
+        // retry; the claim is dropped like a plain stop's failed undo, so
+        // the session stop that follows does not undo a second time. The
+        // windowsShutdown reset is a clear too, so it is skipped for the
+        // same reason: the restore was already attempted, and the reset
+        // would only destroy what it failed to put back.
         deps_.proxySession->adoptManagedSystemProxy(false);
         return;
     }
 
-    // windowsShutdown has no time budget for a full restore, so it falls back to the cheap
-    // clear it has always done. Outside a shutdown the same fallback runs only when the snapshot
-    // is missing, which means the state file was lost -- the one case where clearing is the best
-    // available answer.
+    // No snapshot survived, which means the state file was lost -- the one
+    // case where clearing is the best available answer. windowsShutdown
+    // has no time budget for more than the cheap clear it has always done.
     if (windowsShutdown) {
         deps_.systemProxyService->resetOnShutdown();
         deps_.proxySession->adoptManagedSystemProxy(false);
@@ -182,24 +197,30 @@ void SystemProxyCoordinator::captureSnapshotIfNeeded()
     }
 }
 
-bool SystemProxyCoordinator::restoreCapturedSnapshot()
+SystemProxyCoordinator::SnapshotRestoreOutcome
+SystemProxyCoordinator::restoreCapturedSnapshotOutcome()
 {
     if (deps_.systemProxyService == nullptr) {
-        return false;
+        return SnapshotRestoreOutcome::NoSnapshot;
     }
     const SystemProxySnapshot snapshot = deps_.config.systemProxySnapshot();
     if (!isRestorableSystemProxySnapshot(snapshot)) {
-        return false;
+        return SnapshotRestoreOutcome::NoSnapshot;
     }
     if (!deps_.systemProxyService->restore(snapshot)) {
-        return false;
+        return SnapshotRestoreOutcome::Failed;
     }
     // Spent: leaving it would make the next quit "restore" a state the user has since changed.
     deps_.config.systemProxySnapshot() = SystemProxySnapshot{};
     if (callbacks_.persistConfig) {
         callbacks_.persistConfig();
     }
-    return true;
+    return SnapshotRestoreOutcome::Restored;
+}
+
+bool SystemProxyCoordinator::restoreCapturedSnapshot()
+{
+    return restoreCapturedSnapshotOutcome() == SnapshotRestoreOutcome::Restored;
 }
 
 // Startup with the app's proxy off. The old disabled branch called disable() (ForcedClear),

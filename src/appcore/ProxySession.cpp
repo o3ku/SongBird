@@ -121,7 +121,10 @@ QStringList missingSingBoxRuleSetTagsFor(const QString& configPath)
             continue;
         }
         const QString tag = ruleSet.value(QStringLiteral("tag")).toString().trimmed().toLower();
-        if (tag.isEmpty() || seenTags.contains(tag)) {
+        // An invalid tag is never queued for download and never turned into
+        // a path to probe: it names no rule-set file (see
+        // SingBoxPaths::isValidRuleSetTag).
+        if (!SingBoxPaths::isValidRuleSetTag(tag) || seenTags.contains(tag)) {
             continue;
         }
         seenTags.insert(tag);
@@ -424,6 +427,9 @@ void ProxySession::restartIfRunning(const StartRequest& request)
         return;
     }
 
+    // The restart replaces any core-update stop still waiting to resume:
+    // the update must not install over, or restart after, this restart.
+    supersedePendingCoreUpdateStop();
     currentRequest_ = request;
     groupPlanRendered_ = false;
     controlEndpointRendered_ = false;
@@ -437,6 +443,10 @@ void ProxySession::switchServer(const QString& indexId, bool enableTun, bool sho
         return;
     }
 
+    // The switch replaces any core-update stop still waiting to resume:
+    // the update must not install over, or restart after, the switched-to
+    // node.
+    supersedePendingCoreUpdateStop();
     postStopAction_ = PostStop::SwitchDefaultServer{indexId, enableTun, showOverlay};
     stopInternal(false, false);
 }
@@ -447,8 +457,19 @@ void ProxySession::stopForCoreUpdate()
         return;
     }
 
+    coreUpdateStopPending_ = true;
     postStopAction_ = PostStop::CoreUpdate{};
     stopInternal(false, false);
+}
+
+void ProxySession::supersedePendingCoreUpdateStop()
+{
+    if (!coreUpdateStopPending_
+        && !std::holds_alternative<PostStop::CoreUpdate>(postStopAction_)) {
+        return;
+    }
+    coreUpdateStopPending_ = false;
+    emit coreUpdateStopSuperseded();
 }
 
 ProxySession::Phase ProxySession::phase() const
@@ -1816,6 +1837,11 @@ void ProxySession::stopInternal(bool immediate, bool clearPostStopAction)
         setTunCleanupState(TunCleanupState::Cleaning);
     }
     if (clearPostStopAction) {
+        // A plain stop also supersedes a core-update stop still waiting to
+        // resume -- including one whose post-stop action was already
+        // consumed and whose TUN cleanup is still running, which is why
+        // this goes through the pending flag and not only the action.
+        supersedePendingCoreUpdateStop();
         postStopAction_ = std::monostate{};
     }
     clearAppliedProxyAfterStopped();
@@ -1910,6 +1936,14 @@ void ProxySession::handleCoreExited(int exitCode, int status, bool stopRequested
     if (restartAfterStop || switchAfterStop || coreUpdateAfterStop) {
         postStopAction_ = std::monostate{};
     }
+    if (!auxiliary && coreUpdateStopPending_ && !coreUpdateAfterStop) {
+        // The core exited without the stop the update asked for -- it
+        // crashed while stopping, or another stop/switch already replaced
+        // the post-stop action. No resume is coming for this stop, and the
+        // crash-restart policy below may bring the core back, so the update
+        // waiting on it is superseded now rather than at its timeout.
+        supersedePendingCoreUpdateStop();
+    }
     if (!auxiliary) {
         clearAppliedProxyAfterStopped();
     }
@@ -1923,6 +1957,16 @@ void ProxySession::handleCoreExited(int exitCode, int status, bool stopRequested
     if (cleanupTunAfterStop && stopRequested) {
         if (tunCleanupState_ != TunCleanupState::Idle) {
             emit stopped();
+            if (coreUpdateAfterStop && coreUpdateStopPending_) {
+                // Another cleanup is already running and this stop will not
+                // get a completion callback of its own. The core has exited,
+                // which is all the install was waiting for, so resume the
+                // update now instead of leaving it to its stop-wait timeout.
+                coreUpdateStopPending_ = false;
+                if (!shuttingDown_.load()) {
+                    emit coreUpdateResumeRequested();
+                }
+            }
             return;
         }
 
@@ -1937,11 +1981,20 @@ void ProxySession::handleCoreExited(int exitCode, int status, bool stopRequested
                                     restartShowOverlay](const OperationResult& result) {
             setTunCleanupState(TunCleanupState::Idle);
             emit logMessage(result.message);
-            if (shouldRunPostStopActionAfterTunCleanup(
-                    result.success,
-                    coreUpdateAfterStop,
-                    shuttingDown_.load())) {
-                emit coreUpdateResumeRequested();
+            if (coreUpdateAfterStop && coreUpdateStopPending_) {
+                // The resume is sent even when the cleanup failed: the core
+                // has exited, which is what the install was waiting for,
+                // and a leftover TUN adapter does not block replacing the
+                // core files -- the restart after the install re-runs the
+                // pre-start cleanup. Withholding the resume on failure
+                // left the update waiting out its full stop-wait timeout
+                // with the core down. The pending flag is re-read here
+                // because a user stop during the cleanup supersedes the
+                // update, and its resume must not arrive afterwards.
+                coreUpdateStopPending_ = false;
+                if (!shuttingDown_.load()) {
+                    emit coreUpdateResumeRequested();
+                }
                 return;
             }
             if (shouldRunPostStopActionAfterTunCleanup(result.success, switchAfterStop, shuttingDown_.load())) {
@@ -1956,8 +2009,11 @@ void ProxySession::handleCoreExited(int exitCode, int status, bool stopRequested
             emit stopped();
             return;
         }
-    } else if (coreUpdateAfterStop && !shuttingDown_.load()) {
-        emit coreUpdateResumeRequested();
+    } else if (coreUpdateAfterStop && coreUpdateStopPending_) {
+        coreUpdateStopPending_ = false;
+        if (!shuttingDown_.load()) {
+            emit coreUpdateResumeRequested();
+        }
     } else if (switchAfterStop && !shuttingDown_.load()) {
         emit serverSwitchResumeRequested(switchIndexId, switchEnableTun, switchShowOverlay);
     } else if (restartAfterStop && !shuttingDown_.load()) {

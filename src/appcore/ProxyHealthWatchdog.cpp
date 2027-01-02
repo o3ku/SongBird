@@ -29,7 +29,33 @@ ProxyHealthWatchdog::ProxyHealthWatchdog(
 
 ProxyHealthWatchdog::~ProxyHealthWatchdog()
 {
+    // Close the gate before draining: a probe that finishes from here on has
+    // nobody to answer, and postProbeAnswer must drop it without dereferencing
+    // this object. A worker already inside postProbeAnswer holds the gate lock,
+    // so this waits only for that queued post to land, never for the probe.
+    {
+        const std::lock_guard<std::mutex> lock(postGate_->mutex);
+        postGate_->alive = false;
+    }
     releaseWatchPool();
+}
+
+void ProxyHealthWatchdog::postProbeAnswer(
+    const std::shared_ptr<PostGate>& gate,
+    ProxyHealthWatchdog* self,
+    const std::weak_ptr<char>& guard,
+    std::function<void()> answer)
+{
+    // Called on the probe worker thread. The gate copy the worker captured
+    // keeps the gate alive even when the watchdog is already gone; `self` is
+    // only dereferenced under the lock, while the destructor is either still
+    // waiting to close the gate (object alive) or has closed it (alive ==
+    // false, and we return without touching `self`).
+    const std::lock_guard<std::mutex> lock(gate->mutex);
+    if (!gate->alive || guard.expired()) {
+        return;
+    }
+    QMetaObject::invokeMethod(self, std::move(answer), Qt::QueuedConnection);
 }
 
 // One pooled thread, kept for the life of the watch.
@@ -73,9 +99,10 @@ void ProxyHealthWatchdog::releaseWatchPool()
     }
     // A probe is still running. Deleting the pool would block on it (its
     // destructor waits unbounded), so the pool is abandoned: its thread is let
-    // expire, the object leaks until process exit, and the probe's queued
-    // answer is dropped by the lifetime guard. The same trade the session's
-    // tracker makes when a worker ignores its interruption budget.
+    // expire, the object leaks until process exit, and the probe's answer is
+    // dropped at the posting gate the destructor already closed. The same
+    // trade the session's tracker makes when a worker ignores its
+    // interruption budget.
     watchPool_->setExpiryTimeout(kPoolDrainTimeoutMs);
     watchPool_ = nullptr;
 }
@@ -209,17 +236,20 @@ void ProxyHealthWatchdog::runWatch()
     watchInProgress_ = true;
     const quint64 generation = generation_;
     const std::weak_ptr<char> guard = sessionLifetimeGuard_;
+    const std::shared_ptr<PostGate> gate = postGate_;
     // The pooled thread, not a fresh one per probe: see watchPool(). The
     // generation rides along so an answer from a previous activation is
-    // dropped instead of being recorded against the node now running.
-    watchPool()->start([this, guard, check, config, generation]() {
+    // dropped instead of being recorded against the node now running. The
+    // gate is captured by value so the worker can post (or drop) its answer
+    // without dereferencing a watchdog that may already be destroyed.
+    watchPool()->start([this, gate, guard, check, config, generation]() {
         const OperationResult result = check(config);
-        QMetaObject::invokeMethod(this, [this, result, guard, generation]() {
+        postProbeAnswer(gate, this, guard, [this, result, guard, generation]() {
             if (guard.expired()) {
                 return;
             }
             finishWatch(result, generation);
-        }, Qt::QueuedConnection);
+        });
     });
 }
 
@@ -277,19 +307,20 @@ void ProxyHealthWatchdog::runDirectRecheck()
     directRecheckInProgress_ = true;
     const quint64 generation = generation_;
     const std::weak_ptr<char> guard = sessionLifetimeGuard_;
+    const std::shared_ptr<PostGate> gate = postGate_;
     // The pooled thread, not a fresh one per probe: see watchPool(). The
     // generation rides along, same rule as runWatch().
-    watchPool()->start([this, guard, check, fallback, timeoutMs, generation]() {
+    watchPool()->start([this, gate, guard, check, fallback, timeoutMs, generation]() {
         // Unproxied, and therefore independent of this object: the worker reads nothing but
         // the copied checks and the timeout, so a watchdog torn down mid-probe only loses
         // the answer.
         const bool directReachable = check ? check(timeoutMs) : fallback(timeoutMs);
-        QMetaObject::invokeMethod(this, [this, guard, directReachable, generation]() {
+        postProbeAnswer(gate, this, guard, [this, guard, directReachable, generation]() {
             if (guard.expired()) {
                 return;
             }
             finishDirectRecheck(directReachable, generation);
-        }, Qt::QueuedConnection);
+        });
     });
 }
 

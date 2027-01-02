@@ -120,6 +120,10 @@ public:
     // tab bar and shows the log alone.
     void setConnections(const QVector<CoreControlApiParsing::ConnectionInfo>& connections);
     void setConnectionsTabAvailable(bool available);
+    // Whether the connections table is actually on screen (diagnostics
+    // panel open, Connections tab current, window shown). The control-API
+    // client asks this before building/emitting detail rows.
+    bool isConnectionsPanelVisible() const;
     // Short result line in the status bar's notice segment (success green,
     // warning/error clickable through to the log). Internal callers use it
     // for export/copy/selection outcomes; appendLog() feeds it for
@@ -144,6 +148,9 @@ signals:
     void updateSubscriptionsRequested();
     void cancelBackgroundTaskRequested();
     void closeConnectionRequested(const QString& id);
+    // The connections panel just became visible; the composition root
+    // answers with an immediate control-API poll.
+    void connectionsPanelShown();
     void updateCurrentSubscriptionRequested(const QString& subscriptionId);
     void updateCurrentSubscriptionViaProxyRequested(const QString& subscriptionId);
     void hideSubscriptionRequested(const QString& subscriptionId);

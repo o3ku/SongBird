@@ -402,7 +402,9 @@ QJsonObject SingBoxCoreBackend::buildLog(const Config& config, bool writeLogFile
     // (sing-box's own descriptor lists no auxiliary TUN core), so naming a file there would leave a
     // singbox.log containing an internal helper's output while the user's actual core is Xray.
     if (writeLogFile && config.logEnabled) {
-        log.insert(QStringLiteral("output"), kDefaultLogFileName);
+        log.insert(
+            QStringLiteral("output"),
+            AppPaths::instanceCoreLogFilePath(kDefaultLogFileName));
     }
     return log;
 }

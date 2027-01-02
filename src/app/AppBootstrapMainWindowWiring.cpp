@@ -419,6 +419,19 @@ void AppBootstrap::wireProxySessionSignals()
                          &MainWindow::closeConnectionRequested,
                          objects_->coreControlApiClient.get(),
                          &CoreControlApiClient::closeConnection);
+        // Detail rows only while the table is on screen. The totals poll
+        // keeps running either way -- the status-bar rate and count come
+        // from it -- but building and emitting the per-connection rows
+        // every second for a hidden panel (the default) was waste that
+        // grew with the connection count.
+        objects_->coreControlApiClient->setConnectionDetailsWanted([this]() {
+            return objects_->mainWindow != nullptr
+                && objects_->mainWindow->isConnectionsPanelVisible();
+        });
+        QObject::connect(objects_->mainWindow.get(),
+                         &MainWindow::connectionsPanelShown,
+                         objects_->coreControlApiClient.get(),
+                         &CoreControlApiClient::pollNow);
         QObject::connect(objects_->coreControlApiClient.get(),
                          &CoreControlApiClient::availabilityChanged,
                          objects_->mainWindow.get(),
@@ -475,6 +488,16 @@ void AppBootstrap::wireProxySessionSignals()
                      objects_->mainWindow.get(), [this]() {
                          if (objects_->coreUpdateCoordinator != nullptr) {
                              objects_->coreUpdateCoordinator->continuePendingCoreUpdate();
+                         }
+                     });
+    QObject::connect(objects_->proxySession.get(), &ProxySession::coreUpdateStopSuperseded,
+                     objects_->mainWindow.get(), [this]() {
+                         // The user stopped/switched/restarted the core while
+                         // an update was waiting for it to stop: invalidate
+                         // the update's gate so it neither installs over nor
+                         // restarts after the user's action.
+                         if (objects_->coreUpdateCoordinator != nullptr) {
+                             objects_->coreUpdateCoordinator->supersedePendingCoreUpdate();
                          }
                      });
     QObject::connect(objects_->proxySession.get(), &ProxySession::serverSwitchResumeRequested,
