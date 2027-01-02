@@ -1,24 +1,20 @@
 #include "app/SingleInstanceBootstrap.h"
 
-#include <QCryptographicHash>
-#include <QDir>
-#include <QFileInfo>
-
+#include "common/InstanceKey.h"
 #include "platform/SingleInstanceGuard.h"
 
 namespace {
 
 QString singleInstanceKeyForConfig(const QString& configPath)
 {
-    if (configPath.trimmed().isEmpty()) {
+    // The same key that scopes the core pid file (common/InstanceKey.h):
+    // one derivation, so the guard and the pid file always agree on which
+    // instance is which. The composed names are unchanged.
+    const QString instanceKey = instanceKeyForConfigPath(configPath);
+    if (instanceKey.isEmpty()) {
         return QStringLiteral("SongBird-single-instance");
     }
-    const QString normalized = QDir::cleanPath(
-        QFileInfo(configPath).absoluteFilePath()).toLower();
-    const QByteArray digest = QCryptographicHash::hash(
-        normalized.toUtf8(), QCryptographicHash::Sha1).toHex();
-    return QStringLiteral("SongBird-single-instance-%1")
-        .arg(QString::fromLatin1(digest.left(16)));
+    return QStringLiteral("SongBird-single-instance-%1").arg(instanceKey);
 }
 
 } // namespace

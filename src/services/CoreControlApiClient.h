@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include <QElapsedTimer>
 #include <QObject>
 #include <QString>
@@ -67,6 +69,24 @@ public:
     void stop();
     bool isRunning() const;
 
+    // Whether the connection detail rows are wanted right now, asked on
+    // every /connections answer. Unset means always wanted. The composition
+    // root points this at the connections panel's visibility: while nobody
+    // is looking at the table, the detail rows are neither built nor
+    // emitted, and only the totals (the traffic rate and the count, which
+    // the status bar shows) are read. A connection that opens and closes
+    // entirely while the panel is hidden therefore never appears in its
+    // recently-closed list; one that was open when it hid is still diffed
+    // into that list by the first visible snapshot.
+    using ConnectionDetailsWanted = std::function<bool()>;
+    void setConnectionDetailsWanted(ConnectionDetailsWanted wanted);
+
+    // Polls immediately instead of waiting for the next interval, for the
+    // moment the connections panel becomes visible: its table would
+    // otherwise show the stale snapshot for up to a second. A no-op while
+    // stopped; in-flight requests are not duplicated.
+    void pollNow();
+
     // Asks the core to close one live connection (DELETE
     // /connections/<id>). Fire-and-forget: the next poll shows the result.
     // A no-op while stopped or for an empty id.
@@ -84,7 +104,8 @@ signals:
     // real connection count.
     void trafficUpdated(qint64 upBytesPerSecond, qint64 downBytesPerSecond, int connectionCount);
     // The live connection detail from the same poll, for the connections
-    // table. Emitted alongside trafficUpdated on every successful poll.
+    // table. Emitted alongside trafficUpdated on every successful poll
+    // whose details were wanted (see setConnectionDetailsWanted).
     void connectionsUpdated(const QVector<CoreControlApiParsing::ConnectionInfo>& connections);
     // Emitted on transitions only, driven by the /connections poll: true on
     // its first success, false when it fails after having succeeded. The
@@ -110,6 +131,7 @@ private:
     QNetworkAccessManager* network_ = nullptr;
     QTimer* pollTimer_ = nullptr;
     Endpoint endpoint_;
+    ConnectionDetailsWanted connectionDetailsWanted_;
     bool running_ = false;
     // Bumped on every start()/stop() so a reply issued for a previous
     // endpoint (or before a stop) can be told apart from a current one when

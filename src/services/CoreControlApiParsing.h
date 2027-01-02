@@ -58,6 +58,16 @@ struct ConnectionsTotals {
     int connectionCount = 0;
 };
 
+// One /connections answer: the totals, plus the detail rows when they were
+// asked for. The polling client reads both from a single JSON parse (see
+// parseConnectionsSnapshot); `connections` is empty when details were not
+// requested, which is not the same as "no live connections" -- the count
+// in `totals` always says how many there are.
+struct ConnectionsSnapshot {
+    ConnectionsTotals totals;
+    QVector<ConnectionInfo> connections;
+};
+
 namespace detail {
 
 inline std::optional<QJsonObject> parseJsonObject(const QByteArray& payload)
@@ -124,24 +134,22 @@ inline std::optional<TrafficRates> parseTraffic(const QByteArray& payload)
     return TrafficRates{*up, *down};
 }
 
+namespace detail {
+
 // Cumulative totals plus the live connection count. `connections` is null
 // (not an empty array) when nothing is connected on some core versions, so
 // null reads as zero while a missing or wrongly-typed key is malformed.
-inline std::optional<ConnectionsTotals> parseConnections(const QByteArray& payload)
+inline std::optional<ConnectionsTotals> connectionsTotals(const QJsonObject& object)
 {
-    const std::optional<QJsonObject> object = detail::parseJsonObject(payload);
-    if (!object.has_value()) {
-        return std::nullopt;
-    }
     const std::optional<qint64> uploadTotal =
-        detail::readNonNegativeInt64(*object, QStringLiteral("uploadTotal"));
+        readNonNegativeInt64(object, QStringLiteral("uploadTotal"));
     const std::optional<qint64> downloadTotal =
-        detail::readNonNegativeInt64(*object, QStringLiteral("downloadTotal"));
+        readNonNegativeInt64(object, QStringLiteral("downloadTotal"));
     if (!uploadTotal.has_value() || !downloadTotal.has_value()) {
         return std::nullopt;
     }
 
-    const QJsonValue connections = object->value(QStringLiteral("connections"));
+    const QJsonValue connections = object.value(QStringLiteral("connections"));
     int connectionCount = 0;
     if (connections.isArray()) {
         connectionCount = connections.toArray().size();
@@ -154,14 +162,10 @@ inline std::optional<ConnectionsTotals> parseConnections(const QByteArray& paylo
 // The detail array behind the totals. A malformed entry is skipped rather
 // than failing the whole snapshot: one odd connection must not blank the
 // table. A missing/wrongly-typed array is malformed; null reads as empty,
-// matching parseConnections.
-inline std::optional<QVector<ConnectionInfo>> parseConnectionDetails(const QByteArray& payload)
+// matching connectionsTotals.
+inline std::optional<QVector<ConnectionInfo>> connectionDetails(const QJsonObject& object)
 {
-    const std::optional<QJsonObject> object = detail::parseJsonObject(payload);
-    if (!object.has_value()) {
-        return std::nullopt;
-    }
-    const QJsonValue connections = object->value(QStringLiteral("connections"));
+    const QJsonValue connections = object.value(QStringLiteral("connections"));
     if (connections.isNull()) {
         return QVector<ConnectionInfo>{};
     }
@@ -217,9 +221,9 @@ inline std::optional<QVector<ConnectionInfo>> parseConnectionDetails(const QByte
             }
         }
         info.chainText = chain.join(QStringLiteral(" \u2192 "));
-        info.uploadBytes = detail::readNonNegativeInt64(item, QStringLiteral("upload"))
+        info.uploadBytes = readNonNegativeInt64(item, QStringLiteral("upload"))
                                .value_or(0);
-        info.downloadBytes = detail::readNonNegativeInt64(item, QStringLiteral("download"))
+        info.downloadBytes = readNonNegativeInt64(item, QStringLiteral("download"))
                                  .value_or(0);
         info.startTime = QDateTime::fromString(
             item.value(QStringLiteral("start")).toString(), Qt::ISODateWithMs);
@@ -230,6 +234,60 @@ inline std::optional<QVector<ConnectionInfo>> parseConnectionDetails(const QByte
         result.append(info);
     }
     return result;
+}
+
+} // namespace detail
+
+// One /connections answer from one JSON parse. The poll used to parse the
+// same body twice -- once for the totals that drive the traffic rate, once
+// for the detail rows behind the connections table -- at 1 Hz, on a body
+// that grows with the live connection count. `includeDetails` false skips
+// building the detail rows entirely (the document still parses: the totals
+// and the count live in it), which is what the client does while nobody is
+// looking at the table.
+inline std::optional<ConnectionsSnapshot> parseConnectionsSnapshot(
+    const QByteArray& payload,
+    bool includeDetails)
+{
+    const std::optional<QJsonObject> object = detail::parseJsonObject(payload);
+    if (!object.has_value()) {
+        return std::nullopt;
+    }
+    const std::optional<ConnectionsTotals> totals =
+        detail::connectionsTotals(*object);
+    if (!totals.has_value()) {
+        return std::nullopt;
+    }
+    ConnectionsSnapshot snapshot;
+    snapshot.totals = *totals;
+    if (includeDetails) {
+        const std::optional<QVector<ConnectionInfo>> details =
+            detail::connectionDetails(*object);
+        if (!details.has_value()) {
+            return std::nullopt;
+        }
+        snapshot.connections = *details;
+    }
+    return snapshot;
+}
+
+inline std::optional<ConnectionsTotals> parseConnections(const QByteArray& payload)
+{
+    const std::optional<ConnectionsSnapshot> snapshot =
+        parseConnectionsSnapshot(payload, false);
+    if (!snapshot.has_value()) {
+        return std::nullopt;
+    }
+    return snapshot->totals;
+}
+
+inline std::optional<QVector<ConnectionInfo>> parseConnectionDetails(const QByteArray& payload)
+{
+    const std::optional<QJsonObject> object = detail::parseJsonObject(payload);
+    if (!object.has_value()) {
+        return std::nullopt;
+    }
+    return detail::connectionDetails(*object);
 }
 
 } // namespace CoreControlApiParsing

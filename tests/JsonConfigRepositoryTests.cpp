@@ -387,6 +387,8 @@ private slots:
     void generatedConfigCleanupKeepsRuntimeRecords();
     void generatedConfigCleanupPreservesCustomSourcePaths();
     void corePidReadsMergeLegacyAndCurrentLocations();
+    void corePidFileIsScopedPerInstance();
+    void otherInstanceCorePidsExcludeOwnFile();
 
 private:
     void verifyServerSecurityRoundTrip(
@@ -2268,6 +2270,53 @@ void JsonConfigRepositoryTests::corePidReadsMergeLegacyAndCurrentLocations()
 
     const QSet<qint64> pids = readCorePidsFromPaths({currentPath, legacyPath});
     QCOMPARE(pids, QSet<qint64>({1001, 1002}));
+}
+
+// Two --config instances share one runtime directory. With a single
+// core.pid, the second instance's startup orphan cleanup terminated the
+// first instance's live core. The pid file is scoped by the same instance
+// key as the single-instance guard; the default instance keeps core.pid
+// (and with it the legacy file an older build may have left).
+void JsonConfigRepositoryTests::corePidFileIsScopedPerInstance()
+{
+    QCOMPARE(corePidFileNameForInstanceKey(QString()), QStringLiteral("core.pid"));
+    QCOMPARE(corePidFileNameForInstanceKey(QStringLiteral("abc123")),
+             QStringLiteral("core-abc123.pid"));
+
+    const QString keyA = instanceKeyForConfigPath(QStringLiteral("/tmp/a/songbird.json"));
+    const QString keyB = instanceKeyForConfigPath(QStringLiteral("/tmp/b/songbird.json"));
+    QVERIFY(!keyA.isEmpty());
+    QVERIFY(keyA != keyB);
+    // Same file, spelled differently, is the same instance.
+    QCOMPARE(instanceKeyForConfigPath(QStringLiteral("/tmp/a/./songbird.json")), keyA);
+    QVERIFY(instanceKeyForConfigPath(QString()).isEmpty());
+
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString scopedPath = corePidFilePathIn(tempDir.path(), keyA);
+    QVERIFY(scopedPath.endsWith(corePidFileNameForInstanceKey(keyA)));
+    QVERIFY(scopedPath != corePidFilePathIn(tempDir.path()));
+}
+
+// Port-based cleanup must not terminate a sibling instance's core: the
+// other instances' recorded pids are exactly the set it subtracts, and
+// this instance's own file is never in it.
+void JsonConfigRepositoryTests::otherInstanceCorePidsExcludeOwnFile()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    writeCorePidsToPath(corePidFilePathIn(tempDir.path()), {1001});
+    writeCorePidsToPath(corePidFilePathIn(tempDir.path(), QStringLiteral("aaaa")), {1002});
+    writeCorePidsToPath(corePidFilePathIn(tempDir.path(), QStringLiteral("bbbb")), {1003});
+
+    // A scoped instance sees the default instance's and the other scoped
+    // instance's records as foreign, never its own.
+    QCOMPARE(readOtherInstanceCorePidsIn(tempDir.path(), QStringLiteral("aaaa")),
+             QSet<qint64>({1001, 1003}));
+    // The default instance sees both scoped files as foreign.
+    QCOMPARE(readOtherInstanceCorePidsIn(tempDir.path(), QString()),
+             QSet<qint64>({1002, 1003}));
+    QVERIFY(readOtherInstanceCorePidsIn(QString(), QStringLiteral("aaaa")).isEmpty());
 }
 
 void JsonConfigRepositoryTests::textImportFailureNamesTheProtocolsItCouldNotUse()

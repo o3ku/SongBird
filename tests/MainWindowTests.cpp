@@ -31,6 +31,7 @@
 #include <QStandardItemModel>
 #include <QStyleOptionViewItem>
 #include <QTableView>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QScreen>
 #include <QTextLayout>
@@ -45,6 +46,7 @@
 #include "domain/models/Config.h"
 #include "subscription/ShareUrlBuilder.h"
 #include "ui/dialogs/ShortcutsCheatSheetDialog.h"
+#include "ui/mainwindow/ConnectionsPanelWidget.h"
 #include "ui/mainwindow/LogItemDelegate.h"
 #include "ui/mainwindow/MainWindow.h"
 #include "ui/mainwindow/MainWindowServerSelectionSupport.h"
@@ -170,6 +172,7 @@ private slots:
     void disabledActionsNameTheirBlockerInTooltips();
     void menusThatCarryDisabledReasonsShowActionTooltips();
     void requestExitShowsConfirmationEvenWhenHideToTrayIsEnabled();
+    void connectionsPanelRebuildsOnlyWhileVisible();
     void requestExitConfirmationUsesMainWindowAsParentWhenHidden();
     void statusLabelsUseThemePropertiesInsteadOfInlineStyleSheets();
     void compactUiZonesDoNotExceedServerTableFont();
@@ -3021,6 +3024,12 @@ void MainWindowTests::subscriptionTabsFollowTheSubscriptionListOrderAndPinUngrou
         SubItem{QStringLiteral("sub-2"), QStringLiteral("Group 2"), QStringLiteral("https://example.com/2"), true, QString()},
         SubItem{QStringLiteral("sub-3"), QStringLiteral("Group 3"), QStringLiteral("https://example.com/3"), false, QString()},
         SubItem{QStringLiteral("sub-1"), QStringLiteral("Group 1"), QStringLiteral("https://example.com/1"), true, QString()}};
+    // An orphan a removed subscription left behind: the Ungrouped filter
+    // shows it, so the tab count must include it.
+    VmessItem orphan;
+    orphan.indexId = QStringLiteral("srv-orphan");
+    orphan.subId = QStringLiteral("sub-gone");
+    config.collection().servers.append(orphan);
     window.setConfig(config);
     QCoreApplication::processEvents();
 
@@ -3028,7 +3037,7 @@ void MainWindowTests::subscriptionTabsFollowTheSubscriptionListOrderAndPinUngrou
     QVERIFY(tabBar != nullptr);
     // A hidden subscription has no tab, and Ungrouped is not a subscription: it stays pinned last.
     QCOMPARE(tabTexts(tabBar), (QStringList{
-        QStringLiteral("Group 2 (1)"), QStringLiteral("Group 1 (2)"), QStringLiteral("Ungrouped (0)")}));
+        QStringLiteral("Group 2 (1)"), QStringLiteral("Group 1 (2)"), QStringLiteral("Ungrouped (1)")}));
     QCOMPARE(tabKeys(tabBar), (QStringList{
         QStringLiteral("sub:sub-2"), QStringLiteral("sub:sub-1"), QStringLiteral("ungrouped")}));
     QVERIFY(tabBar->isMovable());
@@ -4402,6 +4411,45 @@ void MainWindowTests::menusThatCarryDisabledReasonsShowActionTooltips()
 
     contextMenu->close();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
+// The connections poll runs every second and the panel is hidden by
+// default: snapshots must update the live/recent cache without rebuilding
+// the table, and the rebuild (plus the fresh-poll request) happens on
+// show. A connection that closes while hidden still lands in the recent
+// list, because the cache diff runs either way.
+void MainWindowTests::connectionsPanelRebuildsOnlyWhileVisible()
+{
+    ConnectionsPanelWidget panel;
+    auto* table = panel.findChild<QTableWidget*>(
+        QStringLiteral("connectionsTable"));
+    QVERIFY(table != nullptr);
+    QSignalSpy shownSpy(&panel, &ConnectionsPanelWidget::panelShown);
+
+    CoreControlApiParsing::ConnectionInfo info;
+    info.id = QStringLiteral("conn-1");
+    info.host = QStringLiteral("a.example");
+    info.startTime = QDateTime::currentDateTime();
+    panel.setConnections(QVector<CoreControlApiParsing::ConnectionInfo>{info});
+    // Hidden: cached, not rebuilt.
+    QCOMPARE(table->rowCount(), 0);
+
+    // It closes while still hidden.
+    panel.setConnections(QVector<CoreControlApiParsing::ConnectionInfo>{});
+    QCOMPARE(table->rowCount(), 0);
+
+    panel.show();
+    QCoreApplication::processEvents();
+    QCOMPARE(shownSpy.count(), 1);
+    QCOMPARE(table->rowCount(), 1);
+    QCOMPARE(table->item(0, 0)->text(), QStringLiteral("a.example"));
+    auto* countLabel = panel.findChild<QLabel*>(
+        QStringLiteral("connectionsCountLabel"));
+    QVERIFY(countLabel != nullptr);
+    QVERIFY2(countLabel->text().contains(QStringLiteral("0 active")),
+             qPrintable(countLabel->text()));
+    QVERIFY2(countLabel->text().contains(QStringLiteral("1 recent")),
+             qPrintable(countLabel->text()));
 }
 
 void MainWindowTests::requestExitShowsConfirmationEvenWhenHideToTrayIsEnabled()

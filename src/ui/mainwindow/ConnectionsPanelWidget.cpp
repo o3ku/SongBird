@@ -6,6 +6,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QMenu>
+#include <QShowEvent>
 #include <QTableWidget>
 #include <QVBoxLayout>
 
@@ -119,14 +120,28 @@ void ConnectionsPanelWidget::setConnections(
     while (closedOrder_.size() > kMaximumClosedRows) {
         known_.remove(closedOrder_.takeFirst());
     }
-    rebuildRows();
+    if (isVisible()) {
+        rebuildRows();
+    }
 }
 
 void ConnectionsPanelWidget::clearConnections()
 {
     known_.clear();
     closedOrder_.clear();
+    if (isVisible()) {
+        rebuildRows();
+    }
+}
+
+void ConnectionsPanelWidget::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    // Whatever the cache accumulated while hidden (including connections
+    // that closed in the meantime) becomes the table now, and the fresh
+    // snapshot the composition root polls for replaces it a moment later.
     rebuildRows();
+    emit panelShown();
 }
 
 void ConnectionsPanelWidget::rebuildRows()

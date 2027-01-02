@@ -419,6 +419,19 @@ void AppBootstrap::wireProxySessionSignals()
                          &MainWindow::closeConnectionRequested,
                          objects_->coreControlApiClient.get(),
                          &CoreControlApiClient::closeConnection);
+        // Detail rows only while the table is on screen. The totals poll
+        // keeps running either way -- the status-bar rate and count come
+        // from it -- but building and emitting the per-connection rows
+        // every second for a hidden panel (the default) was waste that
+        // grew with the connection count.
+        objects_->coreControlApiClient->setConnectionDetailsWanted([this]() {
+            return objects_->mainWindow != nullptr
+                && objects_->mainWindow->isConnectionsPanelVisible();
+        });
+        QObject::connect(objects_->mainWindow.get(),
+                         &MainWindow::connectionsPanelShown,
+                         objects_->coreControlApiClient.get(),
+                         &CoreControlApiClient::pollNow);
         QObject::connect(objects_->coreControlApiClient.get(),
                          &CoreControlApiClient::availabilityChanged,
                          objects_->mainWindow.get(),

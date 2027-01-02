@@ -4582,6 +4582,18 @@ This setting still controls the fallback when the whole group fails.</source>
         <source>Last Updated</source>
         <translation>最近更新</translation>
     </message>
+    <message>
+        <source>Remove Subscription</source>
+        <translation>删除订阅</translation>
+    </message>
+    <message>
+        <source>Remove subscription "%1"? %2 server(s) belong to it. The servers stay, but they lose their subscription grouping when you click OK.</source>
+        <translation>删除订阅“%1”？它有 %2 个服务器。点击“确定”后服务器会保留，但不再属于任何订阅分组。</translation>
+    </message>
+    <message>
+        <source>Remove %1 subscriptions? %2 server(s) belong to them. The servers stay, but they lose their subscription grouping when you click OK.</source>
+        <translation>删除 %1 个订阅？它们共有 %2 个服务器。点击“确定”后服务器会保留，但不再属于任何订阅分组。</translation>
+    </message>
 </context>
 <context>
     <name>SubscriptionUpdateService</name>

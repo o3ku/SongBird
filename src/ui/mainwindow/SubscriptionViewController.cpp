@@ -103,9 +103,16 @@ void SubscriptionViewController::rebuildSubscriptionTabs(const QString& previous
         // without opening the tab.
         QHash<QString, int> countBySubscriptionId;
         int ungroupedCount = 0;
+        // Ungrouped means what the filter shows there: no subscription, or
+        // one that is not an enabled tab -- a disabled subscription's
+        // servers, and the orphans a subscription removed in Settings
+        // leaves behind. Counting only the empty subId understated the
+        // tab against its own contents.
+        const QSet<QString> enabledIds =
+            SubscriptionViewSupport::enabledSubscriptionIds(subscriptions_);
         for (const VmessItem& server : servers_) {
             const QString subId = server.subId.trimmed();
-            if (subId.isEmpty()) {
+            if (subId.isEmpty() || !enabledIds.contains(subId)) {
                 ++ungroupedCount;
             } else {
                 ++countBySubscriptionId[subId];
