@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QPair>
 #include <QPalette>
+#include <QSizePolicy>
 #include <QPlainTextEdit>
 #include <QStringList>
 #include <QSpinBox>
@@ -335,6 +336,15 @@ void TunSettingsPageWidget::setupUi()
     AppTheme::applyCompactFont(tunUdpRoutingHint_);
     addAdvancedSpanning(tunUdpRoutingHint_);
     addSpanning(advancedSection_);
+
+    // Absorbs the form's leftover height (the dialog is as tall as its
+    // tallest page) so the rows keep their natural pitch instead of
+    // stretching to fill the page.
+    auto* formFiller = new QWidget(this);
+    formFiller->setObjectName(QStringLiteral("settingsTunBottomFiller"));
+    formFiller->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+    formFiller->setMinimumHeight(0);
+    tunLayout->setWidget(tunLayout->rowCount(), QFormLayout::SpanningRole, formFiller);
 
     connect(tunEnableCheck_, &QCheckBox::toggled, this, [this](bool enabled) {
         updateFieldState();

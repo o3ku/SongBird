@@ -513,14 +513,30 @@ ServerWorkspaceWidget::ServerWorkspaceWidget(
     diagnosticsStack_ = new QStackedWidget(diagnosticsPanel_);
     diagnosticsStack_->addWidget(logPanel_);
     diagnosticsStack_->addWidget(connectionsPanel_);
+    // One header row: tabs on the left, the current page's own controls
+    // (log filter/copy/clear, or the connections count) on the right,
+    // instead of a tab row stacked over a title row. The header stack
+    // follows the page stack in every path that switches it.
+    diagnosticsHeaderStack_ = new QStackedWidget(diagnosticsPanel_);
+    diagnosticsHeaderStack_->setObjectName(QStringLiteral("diagnosticsHeaderStack"));
+    diagnosticsHeaderStack_->addWidget(logPanel_->takeHeaderRow());
+    diagnosticsHeaderStack_->addWidget(connectionsPanel_->takeCountLabel());
     connect(diagnosticsTabBar_, &QTabBar::currentChanged, this, [this](int index) {
         rememberedDiagnosticsTab_ = index;
         diagnosticsStack_->setCurrentIndex(index);
+        diagnosticsHeaderStack_->setCurrentIndex(index);
     });
+    auto* diagnosticsHeaderRow = new QWidget(diagnosticsPanel_);
+    diagnosticsHeaderRow->setObjectName(QStringLiteral("diagnosticsHeaderRow"));
+    auto* diagnosticsHeaderLayout = new QHBoxLayout(diagnosticsHeaderRow);
+    diagnosticsHeaderLayout->setContentsMargins(0, 0, 0, 0);
+    diagnosticsHeaderLayout->setSpacing(6);
+    diagnosticsHeaderLayout->addWidget(diagnosticsTabBar_);
+    diagnosticsHeaderLayout->addWidget(diagnosticsHeaderStack_, 1);
     auto* diagnosticsLayout = new QVBoxLayout(diagnosticsPanel_);
     diagnosticsLayout->setContentsMargins(0, 0, 0, 0);
     diagnosticsLayout->setSpacing(0);
-    diagnosticsLayout->addWidget(diagnosticsTabBar_);
+    diagnosticsLayout->addWidget(diagnosticsHeaderRow);
     diagnosticsLayout->addWidget(diagnosticsStack_, 1);
     // Hidden until the status-bar Information entry (or a restored
     // preference) shows it: the table gets the height by default.
@@ -583,8 +599,12 @@ QWidget* ServerWorkspaceWidget::diagnosticsPanel() const
 void ServerWorkspaceWidget::setConnectionsTabAvailable(bool available)
 {
     diagnosticsTabBar_->setVisible(available);
-    diagnosticsStack_->setCurrentIndex(
-        available ? rememberedDiagnosticsTab_ : 0);
+    // With no tabs the log header's own title names the panel; with tabs
+    // it would duplicate the Information tab.
+    logPanel_->setTitleVisible(!available);
+    const int index = available ? rememberedDiagnosticsTab_ : 0;
+    diagnosticsStack_->setCurrentIndex(index);
+    diagnosticsHeaderStack_->setCurrentIndex(index);
     if (available) {
         diagnosticsTabBar_->setCurrentIndex(rememberedDiagnosticsTab_);
     }
@@ -594,8 +614,9 @@ void ServerWorkspaceWidget::setDiagnosticsTab(int index)
 {
     rememberedDiagnosticsTab_ = qBound(0, index, 1);
     diagnosticsTabBar_->setCurrentIndex(rememberedDiagnosticsTab_);
-    diagnosticsStack_->setCurrentIndex(
-        diagnosticsTabBar_->isVisible() ? rememberedDiagnosticsTab_ : 0);
+    const int current = diagnosticsTabBar_->isVisible() ? rememberedDiagnosticsTab_ : 0;
+    diagnosticsStack_->setCurrentIndex(current);
+    diagnosticsHeaderStack_->setCurrentIndex(current);
 }
 
 int ServerWorkspaceWidget::diagnosticsTab() const

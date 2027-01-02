@@ -29,7 +29,7 @@ SongBird 在一个小型桌面程序里管理 V2Ray 系代理服务器 —— VM
 | Windows 离线包 | `SongBird-<version>-offline-win-x64.zip` |
 | macOS | `SongBird-macos-universal.dmg` |
 
-- 离线包还包含全部三个核心（sing-box、Xray、Mihomo）、各自的地理数据以及 sing-box 规则集数据库，切换核心类型也不需要再下载。`songbird.exe` 本身不捆绑核心，首次启动会提示下载一个；离线包是给无法访问 GitHub 的机器准备的 —— 解压到 **`SongBird.exe` 旁边**，所需文件就已就位，之后仍可通过设置更新。
+- 离线包还包含 sing-box 核心（默认核心）及其规则集数据库，首次连接不需要下载；Xray 与 Mihomo 不再打包，有网络时通过设置按需下载。`songbird.exe` 本身不捆绑核心，首次启动会提示下载一个；离线包是给无法访问 GitHub 的机器准备的 —— 解压到 **`SongBird.exe` 旁边**，所需文件就已就位，之后仍可通过设置更新。
 - macOS 的 DMG 是 **通用包**，同一个文件在 Apple 芯片与 Intel 机器上都能运行。
 - 两个包都由 CI 从打标签的那个提交构建。它们都不发送遥测：唯一的对外流量是代理本身，加上订阅、核心、地理数据下载以及手动检查更新。
 

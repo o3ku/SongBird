@@ -29,7 +29,7 @@ Download the build for your platform from the [latest release](https://github.co
 | Windows, offline | `SongBird-<version>-offline-win-x64.zip` |
 | macOS | `SongBird-macos-universal.dmg` |
 
-- The offline zip also contains all three cores (sing-box, Xray, Mihomo), their geodata and the sing-box rule-set databases, so switching core type needs no download either. `songbird.exe` bundles no core, so its first start offers to download one; the zip is for a machine that cannot reach GitHub — unpack it **next to** `SongBird.exe` and everything is already there, still updatable through Settings.
+- The offline zip also contains the sing-box core (the default) and its rule-set databases, so the first connection needs no download; Xray and Mihomo are not bundled and download on demand through Settings once a network is available. `songbird.exe` bundles no core, so its first start offers to download one; the zip is for a machine that cannot reach GitHub — unpack it **next to** `SongBird.exe` and everything is already there, still updatable through Settings.
 - The macOS DMG is **universal**, so one file runs on both Apple silicon and Intel Macs.
 - Both packages are built by CI from the tagged commit. Neither sends telemetry: the only outbound traffic is the proxy itself, plus subscription, core and geodata downloads and a manual update check.
 

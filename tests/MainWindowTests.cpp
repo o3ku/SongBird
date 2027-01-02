@@ -699,6 +699,15 @@ void MainWindowTests::appendLogPreservesViewportWhenFilterActive()
     window.setConnectionsTabAvailable(true);
     QCoreApplication::processEvents();
     QVERIFY(diagnosticsTabBar->isVisible());
+    // Tabs and the log controls share one header row instead of stacking
+    // a tab row over a title row.
+    auto* diagnosticsHeaderRow = window.findChild<QWidget*>(
+        QStringLiteral("diagnosticsHeaderRow"));
+    auto* logHeaderRow = window.findChild<QWidget*>(QStringLiteral("logHeaderRow"));
+    QVERIFY(diagnosticsHeaderRow != nullptr);
+    QVERIFY(logHeaderRow != nullptr);
+    QVERIFY(diagnosticsHeaderRow->isAncestorOf(diagnosticsTabBar));
+    QVERIFY(diagnosticsHeaderRow->isAncestorOf(logHeaderRow));
     window.setConnectionsTabAvailable(false);
     QCoreApplication::processEvents();
     QVERIFY(!diagnosticsTabBar->isVisible());
@@ -754,7 +763,9 @@ void MainWindowTests::informationHeaderClickTogglesLogCollapse()
     QTest::mouseClick(logHeaderRow, Qt::LeftButton, Qt::NoModifier, QPoint(6, logHeaderRow->height() / 2));
     QCoreApplication::processEvents();
     QVERIFY(!logView->isVisible());
-    QCOMPARE(window.findChild<QWidget*>(QStringLiteral("logPanel"))->maximumHeight(), logHeaderRow->sizeHint().height());
+    // The header row lives in the diagnostics header, so the collapsed
+    // panel itself is zero-height and the header stays as the way back.
+    QCOMPARE(window.findChild<QWidget*>(QStringLiteral("logPanel"))->maximumHeight(), 0);
 
     QTest::mouseClick(filterEdit, Qt::LeftButton, Qt::NoModifier, QPoint(4, filterEdit->height() / 2));
     QCoreApplication::processEvents();

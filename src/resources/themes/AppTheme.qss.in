@@ -168,7 +168,7 @@ QLabel#loadingTitleLabel { color: @text@; font-weight: 700; font-size: @fontSize
 QWidget#loadingItemsWidget { background: transparent; border: none; }
 QLabel#loadingChecklistItem { color: @neutral@; font-family: 'Segoe UI', 'Microsoft YaHei UI', 'Segoe UI Emoji', sans-serif; font-size: @fontSizeLarge@pt; }
 QLabel#loadingChecklistDetail { color: @textSubtle@; font-family: 'Segoe UI', 'Microsoft YaHei UI', sans-serif; font-size: @fontSize@pt; }
-QToolButton#logStickToBottomButton { background: transparent; border: 1px solid @subtleButtonBorder@; padding: 0px; }
+QToolButton#logCopyAllButton, QToolButton#logClearButton, QToolButton#logStickToBottomButton { background: transparent; border: none; padding: 2px; }
 QToolButton#statusBarLogToggleButton { background: transparent; border: 1px solid transparent; padding: 1px 6px; color: @textMuted@; }
 QToolButton#statusBarLogToggleButton:hover { background: @hover@; color: @text@; }
 QToolButton#statusBarLogToggleButton:checked { background: @selection@; border: 1px solid @accentHover@; color: @text@; }
@@ -177,13 +177,10 @@ QTabBar#diagnosticsTabBar::tab { background: transparent; color: @textMuted@; fo
 QTabBar#diagnosticsTabBar::tab:selected { color: @accent@; border-bottom: 2px solid @accent@; }
 QTabBar#diagnosticsTabBar::tab:hover:!selected { color: @text@; }
 QLabel#connectionsCountLabel { color: @textMuted@; padding: 2px 6px; }
-QToolButton#logCopyAllButton, QToolButton#logClearButton { background: transparent; border: 1px solid @subtleButtonBorder@; padding: 2px; }
-QToolButton#logCopyAllButton:hover, QToolButton#logClearButton:hover { background: @hover@; border: 1px solid @accentHover@; }
-QToolButton#logCopyAllButton:pressed, QToolButton#logClearButton:pressed { background: @selection@; border: 1px solid @accentHover@; }
-QToolButton#logStickToBottomButton:hover { background: @hover@; border: 1px solid @accentHover@; }
-QToolButton#logStickToBottomButton:pressed { background: @selection@; border: 1px solid @accentHover@; }
-QToolButton#logStickToBottomButton:checked { background: @selection@; border: 1px solid @accentHover@; }
-QToolButton#logStickToBottomButton:checked:hover { background: @selection@; border: 1px solid @accentHover@; }
+QToolButton#logCopyAllButton:hover, QToolButton#logClearButton:hover, QToolButton#logStickToBottomButton:hover { background: @hover@; }
+QToolButton#logCopyAllButton:pressed, QToolButton#logClearButton:pressed, QToolButton#logStickToBottomButton:pressed { background: @selection@; }
+QToolButton#logStickToBottomButton:checked { background: @selection@; }
+QToolButton#logStickToBottomButton:checked:hover { background: @selection@; }
 #logPanel { background: transparent; border: none; border-bottom: 1px solid @border@; }
 #qrPanel { background: @surface@; }
 QWidget#shareContentPanel { background: @surface@; }

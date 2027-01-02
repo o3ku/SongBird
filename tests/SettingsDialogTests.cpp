@@ -1538,12 +1538,17 @@ void SettingsDialogTests::dnsPageKeepsTheSameRowRhythmAsTheOtherFormPages()
     QVERIFY(hostsEdit->maximumHeight() == QWIDGETSIZE_MAX);
     QCOMPARE(hostsEdit->sizePolicy().verticalPolicy(), QSizePolicy::Expanding);
 
-    // The filler carries the leftover once the hosts box has grown, so it must stay
-    // zero-height and expanding or the slack comes back as row gaps.
+    // The filler absorbs the form's leftover height; pinned to zero it
+    // absorbed nothing and every row stretched to fill the page.
     auto* filler = dialog.findChild<QWidget*>(QStringLiteral("settingsBottomFiller"));
     QVERIFY(filler != nullptr);
-    QCOMPARE(filler->height(), 0);
     QCOMPARE(filler->sizePolicy().verticalPolicy(), QSizePolicy::Expanding);
+    QVERIFY(filler->maximumHeight() == QWIDGETSIZE_MAX);
+
+    // The other form pages carry the same filler, or their rows stretch
+    // whenever the dialog is taller than their content.
+    QVERIFY(dialog.findChild<QWidget*>(QStringLiteral("settingsGeneralBottomFiller")) != nullptr);
+    QVERIFY(dialog.findChild<QWidget*>(QStringLiteral("settingsTunBottomFiller")) != nullptr);
 
     auto* remoteDnsEdit = dialog.findChild<QLineEdit*>(QStringLiteral("settingsRemoteDnsEdit"));
     auto* directDnsEdit = dialog.findChild<QLineEdit*>(QStringLiteral("settingsDirectDnsEdit"));
@@ -1606,10 +1611,10 @@ void SettingsDialogTests::dnsPageKeepsTheSameRowRhythmAsTheOtherFormPages()
                             .arg(dnsPitch)
                             .arg(generalPitch)));
 
-    const int hostsBottom = hostsEdit->mapTo(dnsPage, QPoint(0, 0)).y() + hostsEdit->height();
-    QVERIFY2(dnsPage->height() - hostsBottom <= 28,
-             qPrintable(QStringLiteral("DNS page leaves %1px of unused space below the hosts editor")
-                            .arg(dnsPage->height() - hostsBottom)));
+    // The filler, not the row gaps, holds whatever height the page has
+    // beyond its content: it sits below the Advanced section and takes
+    // the surplus the pitch assertion above proves the rows did not.
+    QVERIFY(filler->mapTo(dnsPage, QPoint(0, 0)).y() > hostsEdit->mapTo(dnsPage, QPoint(0, 0)).y());
 }
 
 
