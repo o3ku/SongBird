@@ -617,6 +617,13 @@ void MainWindow::setConnections(
     }
 }
 
+bool MainWindow::isConnectionsPanelVisible() const
+{
+    return serverWorkspace_ != nullptr
+        && serverWorkspace_->connectionsPanel() != nullptr
+        && serverWorkspace_->connectionsPanel()->isVisible();
+}
+
 void MainWindow::setConnectionsTabAvailable(bool available)
 {
     if (serverWorkspace_ != nullptr) {
@@ -1326,6 +1333,9 @@ void MainWindow::setupServerWorkspace()
         connect(serverWorkspace_->connectionsPanel(),
                 &ConnectionsPanelWidget::closeConnectionRequested,
                 this, &MainWindow::closeConnectionRequested);
+        connect(serverWorkspace_->connectionsPanel(),
+                &ConnectionsPanelWidget::panelShown,
+                this, &MainWindow::connectionsPanelShown);
     }
     windowLayoutStateController_ = new WindowLayoutStateController(
         this,

@@ -31,6 +31,7 @@
 #include <QStandardItemModel>
 #include <QStyleOptionViewItem>
 #include <QTableView>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QScreen>
 #include <QTextLayout>
@@ -45,6 +46,7 @@
 #include "domain/models/Config.h"
 #include "subscription/ShareUrlBuilder.h"
 #include "ui/dialogs/ShortcutsCheatSheetDialog.h"
+#include "ui/mainwindow/ConnectionsPanelWidget.h"
 #include "ui/mainwindow/LogItemDelegate.h"
 #include "ui/mainwindow/MainWindow.h"
 #include "ui/mainwindow/MainWindowServerSelectionSupport.h"
@@ -170,6 +172,7 @@ private slots:
     void disabledActionsNameTheirBlockerInTooltips();
     void menusThatCarryDisabledReasonsShowActionTooltips();
     void requestExitShowsConfirmationEvenWhenHideToTrayIsEnabled();
+    void connectionsPanelRebuildsOnlyWhileVisible();
     void requestExitConfirmationUsesMainWindowAsParentWhenHidden();
     void statusLabelsUseThemePropertiesInsteadOfInlineStyleSheets();
     void compactUiZonesDoNotExceedServerTableFont();
@@ -4402,6 +4405,45 @@ void MainWindowTests::menusThatCarryDisabledReasonsShowActionTooltips()
 
     contextMenu->close();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
+// The connections poll runs every second and the panel is hidden by
+// default: snapshots must update the live/recent cache without rebuilding
+// the table, and the rebuild (plus the fresh-poll request) happens on
+// show. A connection that closes while hidden still lands in the recent
+// list, because the cache diff runs either way.
+void MainWindowTests::connectionsPanelRebuildsOnlyWhileVisible()
+{
+    ConnectionsPanelWidget panel;
+    auto* table = panel.findChild<QTableWidget*>(
+        QStringLiteral("connectionsTable"));
+    QVERIFY(table != nullptr);
+    QSignalSpy shownSpy(&panel, &ConnectionsPanelWidget::panelShown);
+
+    CoreControlApiParsing::ConnectionInfo info;
+    info.id = QStringLiteral("conn-1");
+    info.host = QStringLiteral("a.example");
+    info.startTime = QDateTime::currentDateTime();
+    panel.setConnections(QVector<CoreControlApiParsing::ConnectionInfo>{info});
+    // Hidden: cached, not rebuilt.
+    QCOMPARE(table->rowCount(), 0);
+
+    // It closes while still hidden.
+    panel.setConnections(QVector<CoreControlApiParsing::ConnectionInfo>{});
+    QCOMPARE(table->rowCount(), 0);
+
+    panel.show();
+    QCoreApplication::processEvents();
+    QCOMPARE(shownSpy.count(), 1);
+    QCOMPARE(table->rowCount(), 1);
+    QCOMPARE(table->item(0, 0)->text(), QStringLiteral("a.example"));
+    auto* countLabel = panel.findChild<QLabel*>(
+        QStringLiteral("connectionsCountLabel"));
+    QVERIFY(countLabel != nullptr);
+    QVERIFY2(countLabel->text().contains(QStringLiteral("0 active")),
+             qPrintable(countLabel->text()));
+    QVERIFY2(countLabel->text().contains(QStringLiteral("1 recent")),
+             qPrintable(countLabel->text()));
 }
 
 void MainWindowTests::requestExitShowsConfirmationEvenWhenHideToTrayIsEnabled()
