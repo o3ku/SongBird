@@ -160,7 +160,27 @@ OperationResult GeoResourceDownload::downloadBytes(
         cancellationTimer.setInterval(ServiceTimeouts::kCancellationPollIntervalMs);
         timeoutTimer.setSingleShot(true);
 
+        bool stalledBeforeFirstByte = false;
         QNetworkReply* reply = manager.get(request);
+        // The first-byte clock. A source that has sent nothing yet is the one case the
+        // large-download budget must not cover: on a network that drops packets to the
+        // origin instead of refusing them, the official-first order waited the full 180 s
+        // per file before falling back to a mirror, and a first activation on a plain build
+        // has eighteen rule-set files to fetch. Cancelled by the first header or body byte;
+        // after that the transfer budget is the right one.
+        QTimer firstByteTimer;
+        firstByteTimer.setSingleShot(true);
+        QObject::connect(&firstByteTimer, &QTimer::timeout, reply, [&]() {
+            stalledBeforeFirstByte = true;
+            reply->abort();
+            loop.quit();
+        });
+        QObject::connect(reply, &QNetworkReply::metaDataChanged, reply, [&firstByteTimer]() {
+            firstByteTimer.stop();
+        });
+        QObject::connect(reply, &QNetworkReply::downloadProgress, reply,
+                         [&firstByteTimer](qint64, qint64) { firstByteTimer.stop(); });
+        firstByteTimer.start(ServiceTimeouts::kGeoFirstByteTimeoutMs);
         auto lastReportedPercent = std::make_shared<int>(-1);
         auto lastReportedBytes = std::make_shared<qint64>(0);
         QObject::connect(
@@ -239,6 +259,18 @@ OperationResult GeoResourceDownload::downloadBytes(
                 "GeoResourceUpdateService",
                 "Download exceeded the %1 MB size limit and was aborted.")
                 .arg(maxBytes / (1024 * 1024));
+            continue;
+        }
+        if (stalledBeforeFirstByte) {
+            reply->deleteLater();
+            reportProgress(
+                progressHandler,
+                QCoreApplication::translate(
+                    "GeoResourceUpdateService",
+                    "Source sent nothing within %1 s, trying the next one.")
+                    .arg(ServiceTimeouts::kGeoFirstByteTimeoutMs / 1000));
+            lastError = QCoreApplication::translate(
+                "GeoResourceUpdateService", "Geo download source unreachable.");
             continue;
         }
         if (timedOut) {

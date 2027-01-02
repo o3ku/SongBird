@@ -724,6 +724,23 @@ void ProxySession::startInternal(
         return;
     }
 
+    // Marked the moment the config is on disk, which is all this step does: the core checks the
+    // config as it starts (see the skipCoreChecks branch below). Marked any later -- it used to
+    // sit after the rule-set download's early return -- and a first activation on a plain build,
+    // which fetches the profile's rule-sets from GitHub one by one, showed "Validate core
+    // config: waiting" for the whole download while nothing waited on it.
+    if (deps_.environment.skipCoreChecks()) {
+        setCheckpointStatus(CoreStartupCheckpointStatus::Skipped, validateConfigStep,
+            QCoreApplication::translate("ProxySession", "Startup checks are disabled."));
+    } else {
+        // Kept as the diagnostic for a core that exits before it became ready -- see
+        // failStartupIfCoreConfigRejected().
+        mainConfigCheckTarget_ = StartupConfigCheckTarget{coreInfo, coreConfigPath};
+        setCheckpointStatus(CoreStartupCheckpointStatus::Passed, validateConfigStep,
+            QCoreApplication::translate("ProxySession",
+                "Runtime config written. The core checks it as it starts."));
+    }
+
     const QStringList activationContext{
         QStringLiteral("id=%1").arg(activationId_),
         QStringLiteral("core=%1 (%2)").arg(coreTypeDisplayName(launchCore), QDir::toNativeSeparators(coreInfo.program)),
@@ -779,20 +796,7 @@ void ProxySession::startInternal(
     setCheckpointStatus(CoreStartupCheckpointStatus::Passed, checkRuntimeResourcesStep,
         runtimeResourcesResult.message);
 
-    if (!deps_.environment.skipCoreChecks()) {
-        // The core validates its own config as it starts and exits with the reason when it
-        // rejects it, so the separate check is no longer paid on every start -- neither the
-        // synchronous GUI-thread run nor an async preflight re-entering startInternal. It is
-        // kept as the diagnostic for a core that exits before it became ready -- see
-        // failStartupIfCoreConfigRejected().
-        mainConfigCheckTarget_ = StartupConfigCheckTarget{coreInfo, coreConfigPath};
-        setCheckpointStatus(CoreStartupCheckpointStatus::Passed, validateConfigStep,
-            QCoreApplication::translate("ProxySession",
-                "Runtime config written. The core checks it as it starts."));
-    } else {
-        setCheckpointStatus(CoreStartupCheckpointStatus::Skipped, validateConfigStep,
-            QCoreApplication::translate("ProxySession", "Startup checks are disabled."));
-    }
+    // The validate-config row was already marked when the config was written, above.
 
     // Start TUN runtime (auxiliary core)
     if (!auxiliaryConfigPaths.isEmpty()) {
