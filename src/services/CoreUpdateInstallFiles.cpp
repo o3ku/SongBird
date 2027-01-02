@@ -208,7 +208,9 @@ OperationResult CoreUpdateInstallFiles::copyExtractedFiles(
         }
         entry.targetPermissions = QFile::permissions(entry.targetPath);
         entry.backupPath = QDir(backupDirectory.path()).filePath(QString::number(index));
-        if (!QFile::copy(entry.targetPath, entry.backupPath)) {
+        // QFile::copy of a directory succeeds (empty file) on macOS, so a
+        // non-file target must fail the backup explicitly on every platform.
+        if (!targetInfo.isFile() || !QFile::copy(entry.targetPath, entry.backupPath)) {
             return OperationResult::fail(
                 QCoreApplication::translate(
                     "CoreUpdateService", "Failed to back up %1 before installing the update.")
