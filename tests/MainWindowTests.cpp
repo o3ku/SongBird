@@ -3024,6 +3024,12 @@ void MainWindowTests::subscriptionTabsFollowTheSubscriptionListOrderAndPinUngrou
         SubItem{QStringLiteral("sub-2"), QStringLiteral("Group 2"), QStringLiteral("https://example.com/2"), true, QString()},
         SubItem{QStringLiteral("sub-3"), QStringLiteral("Group 3"), QStringLiteral("https://example.com/3"), false, QString()},
         SubItem{QStringLiteral("sub-1"), QStringLiteral("Group 1"), QStringLiteral("https://example.com/1"), true, QString()}};
+    // An orphan a removed subscription left behind: the Ungrouped filter
+    // shows it, so the tab count must include it.
+    VmessItem orphan;
+    orphan.indexId = QStringLiteral("srv-orphan");
+    orphan.subId = QStringLiteral("sub-gone");
+    config.collection().servers.append(orphan);
     window.setConfig(config);
     QCoreApplication::processEvents();
 
@@ -3031,7 +3037,7 @@ void MainWindowTests::subscriptionTabsFollowTheSubscriptionListOrderAndPinUngrou
     QVERIFY(tabBar != nullptr);
     // A hidden subscription has no tab, and Ungrouped is not a subscription: it stays pinned last.
     QCOMPARE(tabTexts(tabBar), (QStringList{
-        QStringLiteral("Group 2 (1)"), QStringLiteral("Group 1 (2)"), QStringLiteral("Ungrouped (0)")}));
+        QStringLiteral("Group 2 (1)"), QStringLiteral("Group 1 (2)"), QStringLiteral("Ungrouped (1)")}));
     QCOMPARE(tabKeys(tabBar), (QStringList{
         QStringLiteral("sub:sub-2"), QStringLiteral("sub:sub-1"), QStringLiteral("ungrouped")}));
     QVERIFY(tabBar->isMovable());
