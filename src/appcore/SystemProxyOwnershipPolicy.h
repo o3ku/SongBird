@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "common/SystemProxyMode.h"
 #include "common/SystemProxySnapshot.h"
@@ -105,4 +105,37 @@ inline StartupLeftoverProxyAction decideStartupLeftoverProxyAction(
     }
     return snapshotRestorable ? StartupLeftoverProxyAction::Restore
                               : StartupLeftoverProxyAction::Disable;
+}
+
+
+// What to do with the snapshot at activation time, decided from the two facts the wiring has.
+//
+// The activation capture is taken before the first write of a session, and on the path the
+// crash case actually takes it is the *second* activation that reaches it: the process was
+// killed while proxying, the next start adopts the leftover (`adoptManagedSystemProxy`) and
+// skips the leftover recovery because mainProxyEnabled asked for the proxy to be on, so when
+// the new session captures "what the user had" the registry still holds our own port. Kept as
+// the user's settings, that capture is what Stop faithfully restores -- 127.0.0.1:<dead port>,
+// and the machine goes offline. A fresh capture is therefore sanitized against our own
+// endpoint (a leftover becomes "proxy off", the only honest restore; anything else is the
+// user's and stays as read), and persisted at once so a process killed before the next
+// ordinary UI-state save still finds the real snapshot on disk. A snapshot that was already
+// valid is left alone and not re-persisted: it was sanitized and saved when it was taken.
+//
+// `ourServer` is the value this program would write ("127.0.0.1:10808"); an empty one disables
+// the self-reference check, because without it there is nothing to compare against.
+struct ActivationCaptureDecision {
+    SystemProxySnapshot snapshot;
+    bool persist = false;
+};
+
+inline ActivationCaptureDecision decideActivationCapture(
+    const SystemProxySnapshot& existing,
+    const SystemProxySnapshot& captured,
+    const QString& ourServer)
+{
+    if (existing.valid) {
+        return {existing, false};
+    }
+    return {sanitizeSelfReferentialSnapshot(captured, ourServer), true};
 }
