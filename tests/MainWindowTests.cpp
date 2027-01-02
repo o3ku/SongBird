@@ -1095,6 +1095,18 @@ void MainWindowTests::toolbarUsesFullWidthLayoutAndCompactVerticalMargins()
     QCOMPARE(proxyButton->height(), 28);
     QCOMPARE(tunButton->height(), 28);
     QCOMPARE(routingCapsule->height(), 28);
+    routingCapsule->layout()->activate();
+    // All five right-side buttons share one strict height, capsule
+    // segments included, as do the left-side toolbar buttons.
+    for (const QString& name : {QStringLiteral("routingRuleButton"),
+                                QStringLiteral("routingGlobalButton"),
+                                QStringLiteral("routingDirectButton"),
+                                QStringLiteral("subButton"),
+                                QStringLiteral("helpButton")}) {
+        auto* button = window.findChild<QToolButton*>(name);
+        QVERIFY(button != nullptr);
+        QCOMPARE(button->height(), 28);
+    }
 }
 
 void MainWindowTests::runtimeToolbarButtonsUseRoutingComboDefaultBorder()
@@ -1114,6 +1126,9 @@ void MainWindowTests::runtimeToolbarButtonsUseRoutingComboDefaultBorder()
         "QToolBar#mainToolBar QToolButton#proxyToggleButton, QToolBar#mainToolBar QToolButton#tunToggleButton { background: #f8fafc; border: 1px solid #c5ced8;")));
     QVERIFY(lightStyle.contains(QStringLiteral(
         "QToolBar#mainToolBar QToolButton#proxyToggleButton:checked, QToolBar#mainToolBar QToolButton#tunToggleButton:checked { background: #2f6d56; color: #ffffff; border: 1px solid #2f6d56;")));
+    // Mode capsule selection stays quieter than the solid START/TUN state.
+    QVERIFY(lightStyle.contains(QStringLiteral(
+        "QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton:checked { background: #e5f0eb; color: #2f6d56; border-color: #2f6d56;")));
     QVERIFY(lightStyle.contains(QStringLiteral(
         "QTabBar#subscriptionTabBar::tab:selected { background: #b7dec9; border: 1px solid #2f6d56; color: #1f2328;")));
 }
