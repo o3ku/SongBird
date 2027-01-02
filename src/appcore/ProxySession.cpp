@@ -1403,7 +1403,15 @@ void ProxySession::validateCoreListeningAndHandleStarted(
             if (guard.expired()) {
                 return;
             }
-            if (coreStartTime_ != startTime || !activationStillOwns(activeServerId)) {
+            // The phase is part of "stale": a node switch or a restart-after-stop leaves both the
+            // start time and currentServer_ in place (they stop with clearPostStopAction false), so
+            // the identity checks alone cannot see that the activation this probe belongs to was
+            // replaced. From launch until handleCoreStarted the phase is StartCoreProcess; anything
+            // else means stop, switch or failure -- the same guard the outbound gate's continuation
+            // opens with. Without it a TUN probe that times out after a switch failed the *new*
+            // activation with "did not open the local proxy port" and wrote the proxy mode to off.
+            if (coreStartTime_ != startTime || !activationStillOwns(activeServerId)
+                || phase_ != Phase::StartCoreProcess) {
                 setCheckpointStatus(CoreStartupCheckpointStatus::Skipped, startCoreStep,
                     QCoreApplication::translate("ProxySession", "Core listening validation result is stale."));
                 if (coreStartTime_ == startTime && deps_.mainCore.isRunning() && phase_ != Phase::Stopping) {
