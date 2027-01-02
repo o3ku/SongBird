@@ -628,9 +628,11 @@ void ProxySession::setPhase(Phase phase)
 void ProxySession::startInternal(
     bool skipTunCleanup,
     bool environmentAlreadyChecked,
-    bool showStartupOverlay)
+    bool showStartupOverlay,
+    bool crashRestartContinuation)
 {
-    const StartupContext context{startupSteps(), skipTunCleanup, environmentAlreadyChecked, showStartupOverlay};
+    const StartupContext context{
+        startupSteps(), skipTunCleanup, environmentAlreadyChecked, showStartupOverlay, crashRestartContinuation};
     const QString& downloadCoreStep = context.steps.downloadCore;
     const QString& checkRuntimeResourcesStep = context.steps.runtimeResources;
     const QString& validateConfigStep = context.steps.validateConfig;
@@ -927,6 +929,12 @@ void ProxySession::beginStartupAttempt(const StartupContext& context)
     beginActivation();
     if (!context.environmentAlreadyChecked) {
         crashRestartPolicy_.resetTunConflictRetries();
+    }
+    // A fresh attempt earns the whole crash-restart budget back, so a node the user restarts by
+    // hand gets its five retries however the previous attempt ended. The restart timer's own
+    // continuation is the one start that must not reset it -- that loop is the budget's job.
+    if (!context.crashRestartContinuation) {
+        crashRestartPolicy_.resetCrashRestartBudget();
     }
     cancelPendingCoreRestarts();
     outboundReachable_ = false;
@@ -2217,7 +2225,8 @@ void ProxySession::scheduleCoreRestart(const QString& reason, bool auxiliary, in
                                 tr("Environment cleanup"),
                                 result.message);
                         }
-                        startInternal(true, true, false);
+                        // The crash-restart continuation: keeps the budget it is spending.
+                        startInternal(true, true, false, /*crashRestartContinuation=*/true);
                     }
                 });
                 return;
@@ -2238,11 +2247,11 @@ void ProxySession::scheduleCoreRestart(const QString& reason, bool auxiliary, in
                     postStopAction_ = PostStop::Restart{false};
                     stopInternal(false, false);
                 } else {
-                    startInternal(false, false, false);
+                    startInternal(false, false, false, /*crashRestartContinuation=*/true);
                 }
                 return;
             }
-            startInternal(false, false, false);
+            startInternal(false, false, false, /*crashRestartContinuation=*/true);
         });
     }
     slot->start(delayMs);

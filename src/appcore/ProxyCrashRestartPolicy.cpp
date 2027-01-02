@@ -77,6 +77,13 @@ void ProxyCrashRestartPolicy::resetTunConflictRetries()
     coreTunAdapterConflictRetryCount_ = 0;
 }
 
+
+void ProxyCrashRestartPolicy::resetCrashRestartBudget()
+{
+    coreCrashRestartCount_ = 0;
+    auxiliaryCrashRestartCount_ = 0;
+}
+
 ProxyCrashRestartPolicy::Decision ProxyCrashRestartPolicy::decide(
     int exitCode,
     QProcess::ExitStatus exitStatus,

@@ -67,6 +67,9 @@ private slots:
     void givesUpAfterFiveConsecutiveFailures();
     void resetsTheFailureCountAfterAStableRun();
     void keepsTheMainAndAuxiliaryCountersIndependent();
+    // A fresh start earns the budget back; a stable run is not the only way to get there.
+    void aFreshStartEarnsTheWholeBudgetBackForBothCores();
+    void theRestartMessageCountsFromTheFreshStartNotFromTheProcessLifetime();
     void reportsWhetherTheDecisionIsForTheAuxiliaryCore();
 
     // --- message content ---
@@ -238,6 +241,64 @@ void ProxyCrashRestartPolicyTests::reportsWhetherTheDecisionIsForTheAuxiliaryCor
 
     QVERIFY(!policy.decide(1, QProcess::CrashExit, false, true, false, false, 0).auxiliary);
     QVERIFY(policy.decide(1, QProcess::CrashExit, true, true, false, false, 0).auxiliary);
+}
+
+// The bug this pins: the counts used to go back to zero only when a run lasted past the
+// stable threshold. A session that had spent its budget and was restarted by hand came back
+// with none, so its next single crash -- however early -- was the sixth "consecutive" one.
+void ProxyCrashRestartPolicyTests::aFreshStartEarnsTheWholeBudgetBackForBothCores()
+{
+    ProxyCrashRestartPolicy policy;
+    for (int i = 0; i < 6; ++i) {
+        policy.decide(1, QProcess::CrashExit, false, true, false, false, 0);
+    }
+    for (int i = 0; i < 6; ++i) {
+        policy.decide(1, QProcess::CrashExit, true, true, false, false, 0);
+    }
+    QCOMPARE(
+        policy.decide(1, QProcess::CrashExit, false, true, false, false, 0).action,
+        ProxyCrashRestartPolicy::Action::DisableRestart);
+    QCOMPARE(
+        policy.decide(1, QProcess::CrashExit, true, true, false, false, 0).action,
+        ProxyCrashRestartPolicy::Action::DisableRestart);
+
+    policy.resetCrashRestartBudget();
+
+    // Both cores get the full budget again, and the counts run from zero.
+    for (int i = 0; i < 5; ++i) {
+        QCOMPARE(
+            policy.decide(1, QProcess::CrashExit, false, true, false, false, 0).action,
+            ProxyCrashRestartPolicy::Action::ScheduleRestart);
+    }
+    for (int i = 0; i < 5; ++i) {
+        QCOMPARE(
+            policy.decide(1, QProcess::CrashExit, true, true, false, false, 0).action,
+            ProxyCrashRestartPolicy::Action::ScheduleRestart);
+    }
+    const ProxyCrashRestartPolicy::Decision sixthMain =
+        policy.decide(1, QProcess::CrashExit, false, true, false, false, 0);
+    QCOMPARE(sixthMain.action, ProxyCrashRestartPolicy::Action::DisableRestart);
+    QVERIFY2(sixthMain.message.contains(QStringLiteral("6")),
+        qPrintable(sixthMain.message));
+}
+
+// "after N consecutive failures" must count this attempt, not the life of the process: the
+// seventh crash of a hand-restarted session is its second, and the message has to say so.
+void ProxyCrashRestartPolicyTests::theRestartMessageCountsFromTheFreshStartNotFromTheProcessLifetime()
+{
+    ProxyCrashRestartPolicy policy;
+    for (int i = 0; i < 6; ++i) {
+        policy.decide(1, QProcess::CrashExit, false, true, false, false, 0);
+    }
+    policy.resetCrashRestartBudget();
+    policy.decide(1, QProcess::CrashExit, false, true, false, false, 0);
+    const ProxyCrashRestartPolicy::Decision second =
+        policy.decide(1, QProcess::CrashExit, false, true, false, false, 0);
+    QCOMPARE(second.action, ProxyCrashRestartPolicy::Action::ScheduleRestart);
+    QVERIFY2(second.message.contains(QStringLiteral("2")),
+        qPrintable(second.message));
+    QVERIFY2(!second.message.contains(QStringLiteral("8")),
+        qPrintable(second.message));
 }
 
 void ProxyCrashRestartPolicyTests::namesTheCoreTheExitKindAndTheCodeInTheMessage()

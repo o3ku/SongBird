@@ -20,6 +20,13 @@ public:
     };
 
     void resetTunConflictRetries();
+    // A fresh start (the user's Start, a node switch, a restart after stop) earns the whole
+    // budget back for both cores. The crash-restart timer's own continuation must not call
+    // this: that loop is what the budget bounds. Until this existed the counts only went back
+    // to zero when a run lasted past kStableRunThresholdMs, so a session that had spent its
+    // budget and was restarted by hand came back with none, and its next single crash --
+    // however early -- was the sixth "consecutive" one.
+    void resetCrashRestartBudget();
     // An auxiliary recovery attempt that failed before the core could exit on
     // its own (adapter cleanup failed, the start call itself failed). It draws
     // on the same budget and backoff as an auxiliary crash, so the two failure
