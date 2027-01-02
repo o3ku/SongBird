@@ -231,9 +231,18 @@ int main(int argc, char* argv[])
     // included (and its legacy location); a --config naming another file
     // gets its own runtime subdirectory so the two instances never
     // overwrite or clean up each other's runtime files. An explicit
-    // --config naming the default file is still the default.
-    AppPaths::setResolvedConfigIsDefault(
-        requestedConfigPath.compare(resolveDefaultConfigPath(), Qt::CaseInsensitive) == 0);
+    // --config naming the default file is still the default, under any
+    // spelling of that path (backslashes, relative, Windows casing), and a
+    // relaunch that pinned the default configuration says so explicitly --
+    // from its new working directory the pinned path alone no longer
+    // compares equal to the default resolved here.
+    const bool resolvedConfigIsDefault = resolveConfigIsDefault(
+        QCoreApplication::arguments(),
+        requestedConfigPath,
+        resolveDefaultConfigPath(),
+        QDir::currentPath(),
+        isWindowsPlatform());
+    AppPaths::setResolvedConfigIsDefault(resolvedConfigIsDefault);
     AppTheme::applyApplicationTheme(app, loadConfiguredThemeName(requestedConfigPath));
     const QIcon appIcon(QStringLiteral(":/app/logo.ico"));
     if (!appIcon.isNull()) {
@@ -275,6 +284,14 @@ int main(int argc, char* argv[])
         QString(),
         QStringLiteral("pid"));
     restartWaitPidOption.setFlags(QCommandLineOption::HiddenFromHelp);
+    // The relaunch marker ensureConfigArgument() pins alongside --config
+    // when the resolved configuration is the default instance. Registered
+    // (hidden) so the parser accepts the argument a relaunch passes; the
+    // decision itself is read from the raw arguments above, before the
+    // parser runs.
+    QCommandLineOption configIsDefaultOption(
+        QStringList{AppPaths::configIsDefaultArgument().mid(2)});
+    configIsDefaultOption.setFlags(QCommandLineOption::HiddenFromHelp);
     const QCommandLineOption skipCoreOption(
         QStringList{QStringLiteral("skip-core")},
         QCoreApplication::translate("main", "Skip startup core detection and auto-start for testing."));
@@ -291,6 +308,7 @@ int main(int argc, char* argv[])
     parser.addOption(disableSingleInstanceOption);
     parser.addOption(adminRelaunchOption);
     parser.addOption(restartWaitPidOption);
+    parser.addOption(configIsDefaultOption);
     parser.addOption(skipCoreOption);
     parser.addOption(nonInteractiveOption);
     parser.addOption(quitAfterMsOption);
@@ -329,7 +347,9 @@ int main(int argc, char* argv[])
         if (restartProcessAsAdministrator(
                 QCoreApplication::applicationFilePath(),
                 ensureConfigArgument(
-                    startupAdminElevation.relaunchArguments, requestedConfigPath))) {
+                    startupAdminElevation.relaunchArguments,
+                    requestedConfigPath,
+                    resolvedConfigIsDefault))) {
             return 0;
         }
     }

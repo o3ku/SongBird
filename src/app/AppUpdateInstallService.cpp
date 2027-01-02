@@ -46,14 +46,23 @@ bool AppUpdateInstallService::launchUpdateScript(const QString& newExecutablePat
     stream << "  [string]$NewExe,\n";
     stream << "  [string]$BackupExe,\n";
     stream << "  [string]$LogPath,\n";
-    stream << "  [string]$ConfigPath\n";
+    stream << "  [string]$ConfigPath,\n";
+    stream << "  [switch]$ConfigIsDefault\n";
     stream << ")\n";
     stream << "$ErrorActionPreference = 'Stop'\n";
     // Pin the resolved configuration file: the script relaunches from the
     // executable directory, so without --config a working-directory or
     // --config setup would silently switch configuration after updating.
+    // The default-instance marker rides along for the same reason: pinned
+    // from the executable directory, a working-directory default no longer
+    // compares equal to the default the relaunched process resolves, and
+    // without the marker it would come back as a --config instance.
     stream << "function Start-SongBird {\n";
-    stream << "  if ($ConfigPath) { Start-Process -FilePath $CurrentExe -ArgumentList @('--config', ('\"' + $ConfigPath + '\"')) -WorkingDirectory (Split-Path -Parent $CurrentExe) }\n";
+    stream << "  $arguments = @()\n";
+    stream << "  if ($ConfigPath) { $arguments += @('--config', ('\"' + $ConfigPath + '\"')) }\n";
+    stream << QStringLiteral("  if ($ConfigIsDefault) { $arguments += '%1' }\n")
+                  .arg(AppPaths::configIsDefaultArgument());
+    stream << "  if ($arguments.Count -gt 0) { Start-Process -FilePath $CurrentExe -ArgumentList $arguments -WorkingDirectory (Split-Path -Parent $CurrentExe) }\n";
     stream << "  else { Start-Process -FilePath $CurrentExe -WorkingDirectory (Split-Path -Parent $CurrentExe) }\n";
     stream << "}\n";
     stream << "function Write-UpdateLog([string]$Message) {\n";
@@ -80,7 +89,7 @@ bool AppUpdateInstallService::launchUpdateScript(const QString& newExecutablePat
     stream << "}\n";
     scriptFile.close();
 
-    const QStringList arguments{
+    QStringList arguments{
         QStringLiteral("-NoProfile"),
         QStringLiteral("-ExecutionPolicy"),
         QStringLiteral("Bypass"),
@@ -99,6 +108,9 @@ bool AppUpdateInstallService::launchUpdateScript(const QString& newExecutablePat
         QStringLiteral("-ConfigPath"),
         AppPaths::resolvedConfigPath()
     };
+    if (AppPaths::resolvedConfigIsDefault()) {
+        arguments.append(QStringLiteral("-ConfigIsDefault"));
+    }
 
     if (isWindowsPlatform() && !isProcessElevated() && !QFileInfo(currentExecutablePath).isWritable()) {
         return elevatedLauncher_ && elevatedLauncher_(QStringLiteral("powershell.exe"), arguments);

@@ -46,7 +46,10 @@ QString macLaunchAgentPath()
                .filePath(QStringLiteral("Library/LaunchAgents/") + macLaunchAgentLabel() + QStringLiteral(".plist"));
 }
 
-QString macLaunchAgentContents(const QString& programPath, const QString& configPath)
+QString macLaunchAgentContents(
+    const QString& programPath,
+    const QString& configPath,
+    bool configIsDefault)
 {
     // Built through QXmlStreamWriter rather than a hand-written template. Two reasons: the
     // escaping of the program path -- which is user data, and a home directory named `a&b`
@@ -84,6 +87,10 @@ QString macLaunchAgentContents(const QString& programPath, const QString& config
     if (!configPath.trimmed().isEmpty()) {
         writer.writeTextElement(QStringLiteral("string"), QStringLiteral("--config"));
         writer.writeTextElement(QStringLiteral("string"), configPath);
+        if (configIsDefault) {
+            writer.writeTextElement(
+                QStringLiteral("string"), AppPaths::configIsDefaultArgument());
+        }
     }
     writer.writeEndElement();
 
@@ -120,7 +127,9 @@ bool MacAutoRunService::setEnabled(bool enabled) const
         return false;
     }
     const QByteArray contents = macLaunchAgentContents(
-        QCoreApplication::applicationFilePath(), AppPaths::resolvedConfigPath()).toUtf8();
+        QCoreApplication::applicationFilePath(),
+        AppPaths::resolvedConfigPath(),
+        AppPaths::resolvedConfigIsDefault()).toUtf8();
     if (file.write(contents) != contents.size()) {
         return false;
     }

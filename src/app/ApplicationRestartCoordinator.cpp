@@ -156,7 +156,8 @@ bool ApplicationRestartCoordinator::restartApplication(bool requireAdministrator
             QCoreApplication::arguments(),
             requireAdministrator,
             QCoreApplication::applicationPid()),
-        AppPaths::resolvedConfigPath());
+        AppPaths::resolvedConfigPath(),
+        AppPaths::resolvedConfigIsDefault());
 
     SingleInstanceBootstrap::releaseCurrentInstance();
 

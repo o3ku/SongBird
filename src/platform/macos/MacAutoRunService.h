@@ -31,8 +31,13 @@ QString macLaunchAgentPath();
 // `configPath`, when non-empty, is pinned with an explicit --config:
 // launchd starts the agent with an arbitrary working directory, so a
 // working-directory or --config setup would otherwise silently land on the
-// executable-directory config at every login.
-QString macLaunchAgentContents(const QString& programPath, const QString& configPath = {});
+// executable-directory config at every login. `configIsDefault` pins the
+// default-instance marker alongside it, so a default instance that resolved
+// the working-directory config does not log on as a --config instance.
+QString macLaunchAgentContents(
+    const QString& programPath,
+    const QString& configPath = {},
+    bool configIsDefault = false);
 
 class MacAutoRunService : public IAutoRunService {
 public:

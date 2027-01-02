@@ -52,6 +52,7 @@ private slots:
     void launchAgentLabelAndPathAreFixed();
     void launchAgentContentsIsAWellFormedPlistThatRunsAtLoad();
     void launchAgentContentsEscapesXmlMetacharactersInTheProgramPath();
+    void launchAgentContentsPinsConfigAndDefaultMarker();
 };
 
 void MacOSPlatformServicesTests::bypassDomainsSplitsOnBothSeparatorsAndTrims()
@@ -213,6 +214,30 @@ void MacOSPlatformServicesTests::launchAgentContentsEscapesXmlMetacharactersInTh
         reader.readNext();
     }
     QVERIFY2(!reader.hasError(), qPrintable(reader.errorString()));
+}
+
+// launchd starts the agent with an arbitrary working directory, so the
+// resolved configuration is pinned with --config, and a default instance
+// pins the default-instance marker with it: without the marker a
+// working-directory default would log on as a --config instance with its
+// own runtime directory. A non-default instance pins no marker.
+void MacOSPlatformServicesTests::launchAgentContentsPinsConfigAndDefaultMarker()
+{
+    const QString program = QStringLiteral("/Applications/SongBird.app/Contents/MacOS/SongBird");
+    const QString config = QStringLiteral("/Users/test/work/songbird.json");
+
+    const QString defaultContents = macLaunchAgentContents(program, config, true);
+    QVERIFY(defaultContents.contains(QStringLiteral("<string>--config</string>")));
+    QVERIFY(defaultContents.contains(QStringLiteral("<string>") + config + QStringLiteral("</string>")));
+    QVERIFY(defaultContents.contains(
+        QStringLiteral("<string>--config-is-default</string>")));
+
+    const QString customContents = macLaunchAgentContents(program, config, false);
+    QVERIFY(customContents.contains(QStringLiteral("<string>--config</string>")));
+    QVERIFY(!customContents.contains(QStringLiteral("--config-is-default")));
+
+    const QString bareContents = macLaunchAgentContents(program);
+    QVERIFY(!bareContents.contains(QStringLiteral("--config")));
 }
 
 QTEST_GUILESS_MAIN(MacOSPlatformServicesTests)

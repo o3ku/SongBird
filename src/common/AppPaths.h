@@ -241,4 +241,23 @@ inline bool resolvedConfigIsDefault()
     return resolvedConfigIsDefaultStorage();
 }
 
+// The hidden relaunch marker that carries "this pinned --config is the
+// default instance" across a relaunch. It exists because the pinned path
+// alone cannot always say so in the new process: a default instance that
+// resolved the working-directory songbird.json is relaunched from a
+// different working directory (admin elevation, autostart, app update),
+// where the default resolves beside the executable instead -- comparing the
+// pinned path against that default then demoted the default instance to a
+// --config instance with its own runtime directory. The process that
+// resolved the configuration knows whether it was the default; it says so
+// explicitly instead of leaving the next process to re-derive it from a
+// working directory it never saw. Declared here, with the state it
+// describes, so every relaunch path (including the platform autostart
+// services, which cannot include the app layer's argument helpers) spells
+// it the same way.
+inline QString configIsDefaultArgument()
+{
+    return QStringLiteral("--config-is-default");
+}
+
 } // namespace AppPaths
