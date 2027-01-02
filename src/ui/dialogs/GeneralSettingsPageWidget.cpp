@@ -9,6 +9,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPalette>
+#include <QSizePolicy>
 #include <QSpinBox>
 #include <QUrl>
 
@@ -396,6 +397,16 @@ void GeneralSettingsPageWidget::setupUi()
     addAdvancedSpanning(skipOutboundCheck_);
     addAdvancedSpanning(logToFileCheck_);
     addSpanning(advancedSection_);
+
+    // Absorbs the form's leftover height (the dialog is as tall as its
+    // tallest page) so the rows keep their natural pitch instead of
+    // stretching to fill the page.
+    auto* formFiller = new QWidget(this);
+    formFiller->setObjectName(QStringLiteral("settingsGeneralBottomFiller"));
+    formFiller->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+    formFiller->setMinimumHeight(0);
+    generalLayout->setWidget(generalLayout->rowCount(), QFormLayout::SpanningRole, formFiller);
+
     connect(sniffingEnabledCheck_, &QCheckBox::toggled, this, [this](bool) {
         updateFieldState();
     });

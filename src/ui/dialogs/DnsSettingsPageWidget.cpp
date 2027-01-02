@@ -439,13 +439,16 @@ void DnsSettingsPageWidget::setupUi()
     advancedForm->addRow(tr("DNS Hosts"), dnsHostsEdit_);
     addSpanning(advancedSection_);
 
-    // Absorbs the form's leftover height so the row rhythm matches the
-    // other pages instead of spreading over the gaps (see the hosts-box
-    // history: an expanding editor plus this zero-height filler).
+    // Absorbs the form's leftover height so the rows keep their natural
+    // pitch instead of the dialog's extra height spreading over the gaps.
+    // It must be free to grow: pinning it to zero height left the form
+    // layout nothing expanding to give the surplus to, and every row
+    // stretched. When Advanced is open the hosts editor shares the
+    // surplus with it.
     formFiller_ = new QWidget(this);
     formFiller_->setObjectName(QStringLiteral("settingsBottomFiller"));
     formFiller_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
-    formFiller_->setFixedHeight(0);
+    formFiller_->setMinimumHeight(0);
     dnsLayout->setWidget(dnsLayout->rowCount(), QFormLayout::SpanningRole, formFiller_);
 
     connect(fakeIpCheck_, &QCheckBox::toggled, this, [this](bool) {
