@@ -172,7 +172,15 @@ public:
     Config load() override { return config_; }
     bool save(const Config& c) override
     {
-        config_ = c;
+        // Keep the saved value apart from config_: the harness hands
+        // repo.config_ itself to the service, so asserting on config_ after
+        // an update reads the in-memory object the service mutated, saved or
+        // not. savedConfig_ is what a restart would read back.
+        savedConfig_ = c;
+        hasSavedConfig = true;
+        if (&c != &config_) {
+            config_ = c;
+        }
         ++saveCount;
         return true;
     }
@@ -180,6 +188,8 @@ public:
     QString lastSaveError() const override { return {}; }
 
     Config config_;
+    Config savedConfig_;
+    bool hasSavedConfig = false;
     int saveCount = 0;
 };
 
@@ -274,15 +284,32 @@ struct Harness {
 void SubscriptionUpdateServiceTests::successfulDownloadImportsServersAndSavesEtag()
 {
     Harness h;
+    // Seed state the update has to overwrite on disk, not just in memory.
+    for (SubItem& s : h.repo.config_.collection().subscriptions) {
+        if (s.id == h.subId) {
+            s.etag = QStringLiteral("\"stale\"");
+            s.failStreak = 3;
+            s.lastUpdatedAtMs = 1700000000000LL;
+        }
+    }
     h.server.setNextResponse(makeHttpResponse(200, kVmessPayload,
         "ETag: \"abc123\"\r\nLast-Modified: Mon, 01 Jan 2024 00:00:00 GMT\r\n"));
 
+    const qint64 before = QDateTime::currentMSecsSinceEpoch();
     const OperationResult result = h.update();
     QVERIFY2(result.success, qPrintable(result.message));
 
-    // At least one server imported.
+    // Assert on the saved snapshot, not repo.config_: the harness passes
+    // repo.config_ itself to the service, so the in-memory object carries
+    // the new headers whether or not any save persisted them. That is how
+    // this test used to pass while a 200 update saved the servers first and
+    // mutated etag/lastModified/failStreak/lastUpdatedAtMs afterwards,
+    // leaving all four stale on disk.
+    QVERIFY(h.repo.hasSavedConfig);
+    const Config& saved = h.repo.savedConfig_;
+
     bool hasServer = false;
-    for (const VmessItem& sv : h.repo.config_.collection().servers) {
+    for (const VmessItem& sv : saved.collection().servers) {
         if (sv.subId == h.subId) {
             hasServer = true;
             break;
@@ -290,13 +317,13 @@ void SubscriptionUpdateServiceTests::successfulDownloadImportsServersAndSavesEta
     }
     QVERIFY(hasServer);
 
-    // ETag and Last-Modified persisted on the subscription.
     bool found = false;
-    for (const SubItem& s : h.repo.config_.collection().subscriptions) {
+    for (const SubItem& s : saved.collection().subscriptions) {
         if (s.id == h.subId) {
             QCOMPARE(s.etag, QStringLiteral("\"abc123\""));
             QCOMPARE(s.lastModified, QStringLiteral("Mon, 01 Jan 2024 00:00:00 GMT"));
             QCOMPARE(s.failStreak, 0);
+            QVERIFY(s.lastUpdatedAtMs >= before);
             found = true;
         }
     }
@@ -344,7 +371,8 @@ void SubscriptionUpdateServiceTests::notModifiedSavesRefreshedEtag()
     const OperationResult result = h.update();
     QVERIFY2(result.success, qPrintable(result.message));
 
-    for (const SubItem& s : h.repo.config_.collection().subscriptions) {
+    QVERIFY(h.repo.hasSavedConfig);
+    for (const SubItem& s : h.repo.savedConfig_.collection().subscriptions) {
         if (s.id == h.subId) {
             // Refreshed ETag must be saved; Last-Modified falls back to the old value.
             QCOMPARE(s.etag, QStringLiteral("\"new\""));
@@ -412,9 +440,10 @@ void SubscriptionUpdateServiceTests::exhaustedRetriesIncrementFailStreak()
     const OperationResult result = h.update();
     QVERIFY(!result.success);
 
-    for (const SubItem& s : h.repo.config_.collection().subscriptions) {
+    QVERIFY(h.repo.hasSavedConfig);
+    for (const SubItem& s : h.repo.savedConfig_.collection().subscriptions) {
         if (s.id == h.subId) {
-            // failStreak must have been incremented (was 2, now at least 3).
+            // failStreak must have been incremented and saved (was 2, now at least 3).
             QVERIFY(s.failStreak > 2);
         }
     }
@@ -439,7 +468,10 @@ void SubscriptionUpdateServiceTests::unparseablePayloadDoesNotCountAsAnUnreachab
     const OperationResult result = h.update();
     QVERIFY2(!result.success, qPrintable(result.message));
 
-    for (const SubItem& s : h.repo.config_.collection().subscriptions) {
+    // The reset has to be saved too: this path returns without replacing
+    // servers, so nothing else persists it.
+    QVERIFY(h.repo.hasSavedConfig);
+    for (const SubItem& s : h.repo.savedConfig_.collection().subscriptions) {
         if (s.id == h.subId) {
             QCOMPARE(s.failStreak, 0);
         }
@@ -459,7 +491,8 @@ void SubscriptionUpdateServiceTests::failStreakResetOnSuccess()
     const OperationResult result = h.update();
     QVERIFY2(result.success, qPrintable(result.message));
 
-    for (const SubItem& s : h.repo.config_.collection().subscriptions) {
+    QVERIFY(h.repo.hasSavedConfig);
+    for (const SubItem& s : h.repo.savedConfig_.collection().subscriptions) {
         if (s.id == h.subId) {
             QCOMPARE(s.failStreak, 0);
         }
@@ -662,9 +695,10 @@ void SubscriptionUpdateServiceTests::successfulDownloadStampsLastUpdated()
     // `found` matters as much as the comparison: a subscription missing from the result would
     // make this loop run zero times and report a pass without asserting anything.
     bool found = false;
-    for (const SubItem& s : h.repo.config_.collection().subscriptions) {
+    QVERIFY(h.repo.hasSavedConfig);
+    for (const SubItem& s : h.repo.savedConfig_.collection().subscriptions) {
         if (s.id == h.subId) {
-            QVERIFY2(s.lastUpdatedAtMs >= before, "A successful download must stamp the refresh time.");
+            QVERIFY2(s.lastUpdatedAtMs >= before, "A successful download must stamp and save the refresh time.");
             QVERIFY(s.lastUpdatedAtMs <= QDateTime::currentMSecsSinceEpoch());
             found = true;
         }
@@ -684,7 +718,8 @@ void SubscriptionUpdateServiceTests::notModified304StampsLastUpdated()
     QVERIFY2(result.success, qPrintable(result.message));
 
     bool found = false;
-    for (const SubItem& s : h.repo.config_.collection().subscriptions) {
+    QVERIFY(h.repo.hasSavedConfig);
+    for (const SubItem& s : h.repo.savedConfig_.collection().subscriptions) {
         if (s.id == h.subId) {
             QVERIFY(s.lastUpdatedAtMs >= before);
             found = true;
@@ -722,7 +757,11 @@ void SubscriptionUpdateServiceTests::failedDownloadLeavesLastUpdatedAlone()
     // Read back from the repository as well as from the object the service edited: the failure
     // path calls save(), so a timestamp cleared before that save would only be visible here.
     bool found = false;
-    for (const SubItem& s : h.repo.load().collection().subscriptions) {
+    // Bind the loaded config first: ranging over a member of the temporary
+    // load() returns leaves the loop holding a reference into a Config that
+    // was destroyed before the first iteration.
+    const Config loaded = h.repo.load();
+    for (const SubItem& s : loaded.collection().subscriptions) {
         if (s.id == h.subId) {
             QCOMPARE(s.lastUpdatedAtMs, seeded);
             found = true;

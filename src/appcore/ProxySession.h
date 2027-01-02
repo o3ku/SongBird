@@ -504,6 +504,10 @@ private:
     bool auxiliaryRecoveryActive_ = false;
     quint64 auxiliaryRecoveryGeneration_ = 0;
     QString auxiliaryRecoveryWarning_;
+    // The waived-outbound sentence the outbound gate set, kept so the watch's retraction can
+    // clear exactly that one and leave a node warning that replaced it in place (same shape as
+    // auxiliaryRecoveryWarning_). Cleared with the warning, on the next activation.
+    QString waivedOutboundWarning_;
     // Per-stage timing of the current activation (one log line when it ends).
     ActivationTiming activationTiming_;
 

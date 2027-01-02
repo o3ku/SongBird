@@ -57,6 +57,11 @@ bool SpeedTestBatchRuntimeRunner::runBatchedGroup(
     QList<BatchConfig::ProbeEntry> entries;
     entries.reserve(groupItems.size());
     std::optional<BatchConfig::BatchFlavor> flavor;
+    // The generated config's dns section, kept so the batch assembly can
+    // carry the DNS servers the extracted outbounds reference (the
+    // proxy-server resolver). Every entry is generated from the same probe
+    // template, so the section is the same for all of them.
+    QJsonObject singBoxDnsSection;
     QList<std::pair<QString, QString>> rejectedNodes;
     const auto emitRejectedNodes = [&]() {
         if (!cancelled.load()) {
@@ -99,6 +104,10 @@ bool SpeedTestBatchRuntimeRunner::runBatchedGroup(
             // Mixed flavors in one group shouldn't normally happen (items
             // are grouped by core program path) but defend anyway.
             return false;
+        }
+
+        if (entryFlavor == BatchConfig::BatchFlavor::SingBox && singBoxDnsSection.isEmpty()) {
+            singBoxDnsSection = generated.primary.root.value(QStringLiteral("dns")).toObject();
         }
 
         QJsonObject outbound = extracted->second;
@@ -153,7 +162,7 @@ bool SpeedTestBatchRuntimeRunner::runBatchedGroup(
 
     const QString configPath = temporaryDirectory.filePath(QStringLiteral("batch.json"));
     const QJsonObject batchRoot = (*flavor == BatchConfig::BatchFlavor::SingBox)
-        ? BatchConfig::assembleSingBoxConfig(entries)
+        ? BatchConfig::assembleSingBoxConfig(entries, singBoxDnsSection)
         : BatchConfig::assembleLegacyConfig(entries);
     {
         QFile configFile(configPath);

@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QScopeGuard>
+#include <QSet>
 #include <QTemporaryDir>
 
 #include "common/AppPaths.h"
@@ -159,6 +160,10 @@ private slots:
     void generateClientConfigsDoesNotCreateTunCompatRelayForProtocolConfiguredSingBoxCore();
     void generateClientConfigsBuildsSingBoxHysteria2Outbound();
     void generateClientConfigsOmitsSingBoxDnsAndDefaultResolverWhenDnsInputsAreEmpty();
+    void generateClientConfigsDnsRoutingRulesFallBackWhenDirectDnsIsCleared();
+    void generateClientConfigsDnsRoutingRulesFallBackWhenRemoteDnsIsCleared();
+    void generateClientConfigsDnsRulesNameNoMissingServerWhenOnlyFakeDnsExists();
+    void generateClientConfigsOmitsBootstrapResolverReferenceWhenBootstrapDnsIsCleared();
     void generateClientConfigsDoesNotEmitSingBoxNetworkForAnyTls();
     void generateClientConfigsWritesSingBoxAnyTlsIdleSessionSettings();
     void generateClientConfigsWritesSingBoxVlessPacketEncoding();
@@ -261,6 +266,35 @@ QJsonObject findDnsRuleByServer(const QJsonArray& rules, const QString& server)
         }
     }
     return {};
+}
+
+// Every server tag a generated dns section names -- in a rule, in `final`,
+// or as another server's domain_resolver -- has to be a server the section
+// actually carries. A dangling tag is not a degraded config; the core
+// refuses it, so the whole session fails to start over a cleared DNS field.
+bool singBoxDnsReferencesResolve(const QJsonObject& dns)
+{
+    QSet<QString> tags;
+    for (const QJsonValue& value : dns.value(QStringLiteral("servers")).toArray()) {
+        const QString tag = value.toObject().value(QStringLiteral("tag")).toString();
+        if (!tag.isEmpty()) {
+            tags.insert(tag);
+        }
+    }
+    for (const QJsonValue& value : dns.value(QStringLiteral("servers")).toArray()) {
+        const QString resolver = value.toObject().value(QStringLiteral("domain_resolver")).toString();
+        if (!resolver.isEmpty() && !tags.contains(resolver)) {
+            return false;
+        }
+    }
+    for (const QJsonValue& value : dns.value(QStringLiteral("rules")).toArray()) {
+        const QString server = value.toObject().value(QStringLiteral("server")).toString();
+        if (!server.isEmpty() && !tags.contains(server)) {
+            return false;
+        }
+    }
+    const QString finalServer = dns.value(QStringLiteral("final")).toString();
+    return finalServer.isEmpty() || tags.contains(finalServer);
 }
 
 QString testPemChain()
@@ -4160,6 +4194,147 @@ void ClientConfigWriterTests::generateClientConfigsOmitsSingBoxDnsAndDefaultReso
 
     const QJsonObject route = generated.primary.root.value(QStringLiteral("route")).toObject();
     QVERIFY(route.value(QStringLiteral("default_domain_resolver")).isUndefined());
+}
+
+void ClientConfigWriterTests::generateClientConfigsDnsRoutingRulesFallBackWhenDirectDnsIsCleared()
+{
+    Config config = baseConfig();
+    config.tun().tunModeItem.enableTun = false;
+    config.dns().directDns.clear();
+    config.collection().routingCustomRules = {
+        createRoutingRule(QStringLiteral("direct"), QStringList{QStringLiteral("full:direct.example")}),
+        createRoutingRule(QStringLiteral("proxy"), QStringList{QStringLiteral("full:proxy.example")})};
+
+    VmessItem server = baseServer();
+    server.coreType = CoreType::SingBox;
+
+    ClientConfigWriter writer;
+    const ClientConfigWriter::GeneratedConfigSet generated = writer.generateClientConfigs(config, server);
+
+    const QJsonObject dns = generated.primary.root.value(QStringLiteral("dns")).toObject();
+    QVERIFY(findObjectByTag(dns.value(QStringLiteral("servers")).toArray(), QStringLiteral("direct_dns")).isEmpty());
+    QVERIFY(singBoxDnsReferencesResolve(dns));
+
+    // The direct rule falls back to the bootstrap resolver instead of naming
+    // the direct_dns server that was never emitted; the proxy rule keeps
+    // remote_dns, which still exists.
+    bool foundDirectFallback = false;
+    bool foundProxyRemote = false;
+    for (const QJsonValue& value : dns.value(QStringLiteral("rules")).toArray()) {
+        const QJsonObject rule = value.toObject();
+        const QJsonArray domains = rule.value(QStringLiteral("domain")).toArray();
+        if (jsonArrayContainsString(domains, QStringLiteral("direct.example"))) {
+            QCOMPARE(rule.value(QStringLiteral("server")).toString(), QStringLiteral("local_local"));
+            foundDirectFallback = true;
+        }
+        if (jsonArrayContainsString(domains, QStringLiteral("proxy.example"))) {
+            QCOMPARE(rule.value(QStringLiteral("server")).toString(), QStringLiteral("remote_dns"));
+            foundProxyRemote = true;
+        }
+    }
+    QVERIFY(foundDirectFallback);
+    QVERIFY(foundProxyRemote);
+}
+
+void ClientConfigWriterTests::generateClientConfigsDnsRoutingRulesFallBackWhenRemoteDnsIsCleared()
+{
+    Config config = baseConfig();
+    config.tun().tunModeItem.enableTun = false;
+    config.dns().remoteDns.clear();
+    config.collection().routingCustomRules = {
+        createRoutingRule(QStringLiteral("direct"), QStringList{QStringLiteral("full:direct.example")}),
+        createRoutingRule(QStringLiteral("proxy"), QStringList{QStringLiteral("full:proxy.example")})};
+
+    VmessItem server = baseServer();
+    server.coreType = CoreType::SingBox;
+
+    ClientConfigWriter writer;
+    const ClientConfigWriter::GeneratedConfigSet generated = writer.generateClientConfigs(config, server);
+
+    const QJsonObject dns = generated.primary.root.value(QStringLiteral("dns")).toObject();
+    QVERIFY(findObjectByTag(dns.value(QStringLiteral("servers")).toArray(), QStringLiteral("remote_dns")).isEmpty());
+    QVERIFY(singBoxDnsReferencesResolve(dns));
+
+    bool foundDirect = false;
+    bool foundProxyFallback = false;
+    for (const QJsonValue& value : dns.value(QStringLiteral("rules")).toArray()) {
+        const QJsonObject rule = value.toObject();
+        const QJsonArray domains = rule.value(QStringLiteral("domain")).toArray();
+        if (jsonArrayContainsString(domains, QStringLiteral("direct.example"))) {
+            QCOMPARE(rule.value(QStringLiteral("server")).toString(), QStringLiteral("direct_dns"));
+            foundDirect = true;
+        }
+        if (jsonArrayContainsString(domains, QStringLiteral("proxy.example"))) {
+            // No remote resolver exists; the direct one is what `final`
+            // would have used, so the rule names it instead of remote_dns.
+            QCOMPARE(rule.value(QStringLiteral("server")).toString(), QStringLiteral("direct_dns"));
+            foundProxyFallback = true;
+        }
+    }
+    QVERIFY(foundDirect);
+    QVERIFY(foundProxyFallback);
+}
+
+void ClientConfigWriterTests::generateClientConfigsDnsRulesNameNoMissingServerWhenOnlyFakeDnsExists()
+{
+    Config config = baseConfig();
+    config.tun().tunModeItem.enableTun = false;
+    config.dns().remoteDns.clear();
+    config.dns().directDns.clear();
+    config.dns().bootstrapDns.clear();
+    config.dns().dnsHosts.clear();
+    config.dns().addCommonHosts = false;
+    config.dns().useSystemHosts = false;
+    config.dns().fakeIp = true;
+    config.dns().globalFakeIp = false;
+    config.collection().routingCustomRules = {
+        createRoutingRule(QStringLiteral("direct"), QStringList{QStringLiteral("full:direct.example")}),
+        createRoutingRule(QStringLiteral("proxy"), QStringList{QStringLiteral("full:proxy.example")})};
+
+    VmessItem server = baseServer();
+    server.coreType = CoreType::SingBox;
+
+    ClientConfigWriter writer;
+    const ClientConfigWriter::GeneratedConfigSet generated = writer.generateClientConfigs(config, server);
+
+    const QJsonObject dns = generated.primary.root.value(QStringLiteral("dns")).toObject();
+    QVERIFY(!findObjectByTag(dns.value(QStringLiteral("servers")).toArray(), QStringLiteral("fake_dns")).isEmpty());
+    // With every real resolver cleared there is nothing a routing rule may
+    // name but fake_dns; direct_dns/remote_dns references here are dangling.
+    QVERIFY(singBoxDnsReferencesResolve(dns));
+    for (const QJsonValue& value : dns.value(QStringLiteral("rules")).toArray()) {
+        const QString serverTag = value.toObject().value(QStringLiteral("server")).toString();
+        QVERIFY(serverTag.isEmpty() || serverTag == QStringLiteral("fake_dns"));
+    }
+}
+
+void ClientConfigWriterTests::generateClientConfigsOmitsBootstrapResolverReferenceWhenBootstrapDnsIsCleared()
+{
+    Config config = baseConfig();
+    config.tun().tunModeItem.enableTun = false;
+    config.dns().bootstrapDns.clear();
+    config.dns().directDns = QStringLiteral("https://dns.alidns.com/dns-query");
+    config.dns().remoteDns = QStringLiteral("https://dns.google/dns-query");
+    config.dns().addCommonHosts = false;
+    config.dns().useSystemHosts = false;
+    config.dns().dnsHosts.clear();
+
+    VmessItem server = baseServer();
+    server.coreType = CoreType::SingBox;
+
+    ClientConfigWriter writer;
+    const ClientConfigWriter::GeneratedConfigSet generated = writer.generateClientConfigs(config, server);
+
+    const QJsonObject dns = generated.primary.root.value(QStringLiteral("dns")).toObject();
+    const QJsonArray servers = dns.value(QStringLiteral("servers")).toArray();
+    QVERIFY(findObjectByTag(servers, QStringLiteral("local_local")).isEmpty());
+    // Hostname-addressed resolvers used to name local_local as their
+    // domain_resolver whether or not the bootstrap server was emitted.
+    QVERIFY(findObjectByTag(servers, QStringLiteral("remote_dns"))
+                .value(QStringLiteral("domain_resolver")).isUndefined());
+    QVERIFY(findObjectByTag(servers, QStringLiteral("direct_dns"))
+                .value(QStringLiteral("domain_resolver")).isUndefined());
+    QVERIFY(singBoxDnsReferencesResolve(dns));
 }
 
 void ClientConfigWriterTests::generateClientConfigsDoesNotCreateTunCompatRelayForProtocolConfiguredSingBoxCore()

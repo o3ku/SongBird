@@ -63,6 +63,9 @@ private slots:
     void skipOutboundCheckAppliesTheProxyWithoutProbing();
     void gateFailureWithNoLocalConnectivityAppliesTheProxyAnyway();
     void waivedWarningRetractionClearsExitUnverified();
+    // ...and the retraction clears only the waived sentence. A node warning that replaced it
+    // on the status bar is still true and must survive the retraction.
+    void waivedWarningRetractionLeavesANodeWarningThatReplacedIt();
     void theGateResultAndTheActivationIdReachTheLog();
     void anUnresolvableLocationDoesNotFailTheStartup();
     void stopDuringHeldOutboundCheckIgnoresLateResult();
@@ -106,6 +109,7 @@ private slots:
     void aSpentMainCoreRestartBudgetStopsTheTunSidecar();
     void auxiliaryCrashWarnsThatTunTrafficIsDown();
     void auxiliaryDeathRestartsOnlyTheSidecarAndClearsWarning();
+    void aFailedStartTearsDownBeforeTheHostReplaysSoTheNewSidecarSurvives();
     void auxiliaryRecoveryBudgetExhaustionEscalates();
     void stopDuringAuxiliaryRecoveryCancelsRestart();
     void theDeadCoreForgetNeverWritesToADestroyedSession();
@@ -764,6 +768,37 @@ bool driveToProxyingWithAuxiliary(ProxySessionHarness& harness)
     return QTest::qWaitFor(
                [&harness]() { return harness.session->phase() == ProxySession::Phase::Proxying; },
                5000)
+        && harness.auxiliaryCore.startCount == 1;
+}
+
+// The same stand-up as driveToProxyingWithAuxiliary, stopped one step earlier: the main core
+// has been launched (its fake start() ran) and the TUN sidecar is up, but the core has not yet
+// reported "started". For cases that make the main core fail from exactly that point.
+bool driveToTunSidecarStarted(ProxySessionHarness& harness)
+{
+    if (!harness.tempDir.isValid() || !harness.proxyServer.listen()) {
+        return false;
+    }
+    harness.coreInfo.type = CoreType::Xray;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("xray.exe"));
+    harness.locatedCoreProgram = harness.tempDir.filePath(QStringLiteral("sing-box.exe"));
+    for (const QString& geoFile : {QStringLiteral("geoip.dat"), QStringLiteral("geosite.dat")}) {
+        QFile file(harness.tempDir.filePath(geoFile));
+        if (!file.open(QIODevice::WriteOnly) || file.write("geo") != 3) {
+            return false;
+        }
+    }
+    harness.activeServer = harness.launchableServer();
+    harness.activeServer->coreType = CoreType::Xray;
+    harness.currentServerIndexId = harness.activeServer->indexId;
+
+    ProxySession::StartRequest request = harness.launchableRequest();
+    request.config.tun().tunModeItem.enableTun = true;
+    request.config.policy().coreTypeItems.append(CoreTypeItem{
+        static_cast<int>(ConfigType::VMess), static_cast<int>(CoreType::Xray)});
+    request.existingCoreTypes = {CoreType::Xray, CoreType::SingBox};
+    harness.session->start(request);
+    return QTest::qWaitFor([&harness]() { return harness.mainCore.startCount == 1; }, 5000)
         && harness.auxiliaryCore.startCount == 1;
 }
 
@@ -1519,6 +1554,54 @@ void ProxySessionTests::waivedWarningRetractionClearsExitUnverified()
     QVERIFY2(syncFlags.size() > syncsBeforeRecovery,
         "retraction must request a status sync, not wait for an incidental one");
     QVERIFY(!syncFlags.last());
+
+    harness.session->stop(true);
+}
+
+// The failure this pins: the waiver went up, then the node died too and the watch's own
+// warning replaced it on the status bar; the user fixed the local network and the retraction
+// fired an empty warningChanged -- wiping "Node unavailable" while the policy still counted it
+// as shown, so the dead node was never warned about again for the rest of the session.
+void ProxySessionTests::waivedWarningRetractionLeavesANodeWarningThatReplacedIt()
+{
+    ProxySessionHarness harness(QByteArrayLiteral(""), FakeProxyAnswer::DropConnection);
+    QVERIFY(harness.tempDir.isValid());
+    QVERIFY(harness.proxyServer.listen());
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("singbox.exe"));
+    harness.activeServer = harness.launchableServer();
+    harness.currentServerIndexId = harness.activeServer->indexId;
+    harness.mainCore.emitExitOnStop = true;
+    harness.directConnectivityAvailable = false;
+    auto script = std::make_shared<ScriptedAvailability>();
+    // The node answers while the gate is being waived (so the waiver sentence is the one on the
+    // bar), then dies: the watch warns after its second failed probe and stays warned.
+    script->failuresRemaining = 0;
+    harness.session->setAvailabilityCheck(makeScriptedCheck(script), 10);
+
+    harness.session->start(harness.launchableRequest());
+    harness.mainCore.triggerStarted(QStringLiteral("core is up"));
+
+    QTRY_COMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+    QTRY_VERIFY_WITH_TIMEOUT(harness.session->exitUnverified(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        harness.session->serverWarning().contains(QStringLiteral("could not be completed")), 5000);
+
+    // Now the node dies. The watch's node warning replaces the waiver on the status bar.
+    script->failuresRemaining = 1000;
+    QTRY_VERIFY_WITH_TIMEOUT(
+        harness.session->serverWarning().contains(QStringLiteral("Node unavailable")), 5000);
+    QVERIFY(!harness.session->serverWarning().contains(QStringLiteral("could not be completed")));
+
+    // The local network comes back. The retraction must clear the flag and the waived sentence,
+    // and must NOT touch the node warning that is on the bar now.
+    harness.directConnectivityAvailable = true;
+    QTRY_VERIFY_WITH_TIMEOUT(!harness.session->exitUnverified(), 5000);
+    QTest::qWait(100);
+    QVERIFY2(harness.session->serverWarning().contains(QStringLiteral("Node unavailable")),
+        qPrintable(harness.session->serverWarning()));
+    QVERIFY(!harness.session->serverWarning().contains(QStringLiteral("could not be completed")));
 
     harness.session->stop(true);
 }
@@ -2816,6 +2899,49 @@ void ProxySessionTests::auxiliaryDeathRestartsOnlyTheSidecarAndClearsWarning()
         QStringLiteral("Auxiliary core restarted; TUN traffic is back.")).isEmpty());
     QCOMPARE(failedSpy.count(), 0);
     QCOMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+}
+
+// Ordering pin for handleCoreStartFailed: a failed attempt tears down its own sidecar and
+// location BEFORE failStartup(), because failStartup emits `failed` synchronously and the
+// host's fallback replays a queued switch or starts the in-group auto-switch inside that emit --
+// by the time it returns, the next activation has been issued and anything torn down after it
+// acts on whatever the session holds then. (Today the replay's sidecar comes up on a worker
+// a few events after the emit, so the old order did not actually kill it; this pins the
+// teardown where it belongs rather than on that accident.) The failed attempt's sidecar is
+// stopped before the emit; the replay's sidecar comes up and is left running.
+void ProxySessionTests::aFailedStartTearsDownBeforeTheHostReplaysSoTheNewSidecarSurvives()
+{
+    ProxySessionHarness harness;
+    QVERIFY2(driveToTunSidecarStarted(harness), "the TUN sidecar did not come up");
+
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
+    int replays = 0;
+    // The host's replay shape: a synchronous start() inside the failed() handler.
+    QObject::connect(harness.session.get(), &ProxySession::failed, harness.session.get(),
+                     [&harness, &replays](const QString&, const QString&) {
+                         if (replays++ > 0) {
+                             return;
+                         }
+                         ProxySession::StartRequest request = harness.launchableRequest();
+                         request.config.tun().tunModeItem.enableTun = true;
+                         harness.session->start(request);
+                     });
+
+    // The main core fails to start. Its sidecar is already up.
+    QCOMPARE(harness.auxiliaryCore.startCount, 1);
+    harness.mainCore.triggerStartFailed(QStringLiteral("core failed to start"));
+
+    QCOMPARE(failedSpy.count(), 1);
+    QCOMPARE(replays, 1);
+    // The replay's start runs its TUN cleanup on a worker, so the sidecar comes up a few events
+    // later; wait for it (startCount 2). Its fake host is then running -- the old order's
+    // post-emit stopAuxiliaryCore() reached exactly this sidecar and set it to not running.
+    QTRY_COMPARE_WITH_TIMEOUT(harness.auxiliaryCore.startCount, 2, 5000);
+    QTest::qWait(50);
+    QVERIFY2(harness.auxiliaryCore.running,
+             "the replay's TUN sidecar was stopped by the failed attempt's post-emit teardown");
+
+    harness.session->stop(true);
 }
 
 void ProxySessionTests::auxiliaryRecoveryBudgetExhaustionEscalates()
