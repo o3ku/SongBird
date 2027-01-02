@@ -1,4 +1,4 @@
-#include <QtTest>
+﻿#include <QtTest>
 
 #include <QAction>
 #include <QActionGroup>
@@ -1105,7 +1105,7 @@ void MainWindowTests::toolbarUsesFullWidthLayoutAndCompactVerticalMargins()
                                 QStringLiteral("helpButton")}) {
         auto* button = window.findChild<QToolButton*>(name);
         QVERIFY(button != nullptr);
-        QCOMPARE(button->height(), 28);
+        QVERIFY2(button->height() == 28, qPrintable(QStringLiteral("%1 height=%2").arg(name).arg(button->height())));
     }
 }
 

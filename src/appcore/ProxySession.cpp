@@ -249,6 +249,16 @@ ProxySession::ProxySession(Dependencies deps, QObject* parent)
     QObject::connect(healthWatch_, &ProxyHealthWatchdog::warningChanged, this, [this](const QString& warning) {
         setServerWarning(warning);
     });
+    QObject::connect(healthWatch_, &ProxyHealthWatchdog::waivedWarningRetracted, this, [this]() {
+        // Only the waived sentence goes. If the watch's own node warning has replaced it on the
+        // status bar since, that one is still true and stays -- and the watch's policy still
+        // counts it as shown, so it would never have warned again had this wiped it.
+        if (currentServerWarning_ == waivedOutboundWarning_) {
+            setServerWarning(QString());
+        }
+        waivedOutboundWarning_.clear();
+        emit statusSyncRequested();
+    });
     QObject::connect(healthWatch_, &ProxyHealthWatchdog::logMessage, this, [this](const QString& message) {
         emit logMessage(message);
     });
@@ -956,6 +966,9 @@ void ProxySession::beginStartupAttempt(const StartupContext& context)
     cancelPendingCoreRestarts();
     outboundReachable_ = false;
     clearServerLocation();
+    // The waived sentence belongs to the activation that raised it; a stale copy would let a
+    // later retraction match and clear a warning that is not its own.
+    waivedOutboundWarning_.clear();
     deps_.environment.cleanupPortProcesses();
 }
 
@@ -1390,7 +1403,15 @@ void ProxySession::validateCoreListeningAndHandleStarted(
             if (guard.expired()) {
                 return;
             }
-            if (coreStartTime_ != startTime || !activationStillOwns(activeServerId)) {
+            // The phase is part of "stale": a node switch or a restart-after-stop leaves both the
+            // start time and currentServer_ in place (they stop with clearPostStopAction false), so
+            // the identity checks alone cannot see that the activation this probe belongs to was
+            // replaced. From launch until handleCoreStarted the phase is StartCoreProcess; anything
+            // else means stop, switch or failure -- the same guard the outbound gate's continuation
+            // opens with. Without it a TUN probe that times out after a switch failed the *new*
+            // activation with "did not open the local proxy port" and wrote the proxy mode to off.
+            if (coreStartTime_ != startTime || !activationStillOwns(activeServerId)
+                || phase_ != Phase::StartCoreProcess) {
                 setCheckpointStatus(CoreStartupCheckpointStatus::Skipped, startCoreStep,
                     QCoreApplication::translate("ProxySession", "Core listening validation result is stale."));
                 if (coreStartTime_ == startTime && deps_.mainCore.isRunning() && phase_ != Phase::Stopping) {
@@ -1439,9 +1460,18 @@ void ProxySession::handleCoreStartFailed(const QString& message)
         setCheckpointStatus(CoreStartupCheckpointStatus::Failed, tr("Start TUN runtime"), message);
     }
     coreTunEnabledAtStart_ = false;
-    failStartup(OperationResult::fail(message));
+    // Before failStartup, never after. failStartup emits `failed` synchronously, and the host's
+    // fallback replays a queued node switch or starts the in-group auto-switch inside that emit,
+    // so by the time the emit returns this attempt is no longer the session -- the next start
+    // has been issued (its TUN cleanup is on a worker, so its sidecar comes up a few events
+    // later, never inside the emit). Tearing down after the emit would act on whatever the
+    // session holds by then: the sidecar stop is harmless only because of that worker, and the
+    // location clear already races the new activation's own clear. Both belong to this attempt,
+    // so both run while it is still this attempt. cleanupAfterFailedStartup stops the sidecar
+    // again before the emit; that redundancy is the cheaper side of this ordering.
     stopAuxiliaryCore();
     clearServerLocation();
+    failStartup(OperationResult::fail(message));
 }
 
 // --- Tier 1: outbound startup gate ---
@@ -1572,6 +1602,7 @@ void ProxySession::queryOutboundConnection(const QString& serverIndexId)
                         // warning, because one left over from a previous core must not describe the
                         // core now running. Setting it first is how this line was lost.
                         setServerWarning(warning);
+                        waivedOutboundWarning_ = warning;
                         clearChecklistAfterStableRun(CoreStartupCompletionOverlayDelayMs);
                         queryServerLocation(activeServerId);
                     }
