@@ -246,9 +246,15 @@ public:
     // startInternal with these two flags). Exposed for the same reason as the line above: a crash
     // loop cannot re-drive start(), because a live core and an armed restart timer make
     // rejectOverlappingStart() answer the request instead of starting anything.
-    void startInternalForTest(bool skipTunCleanup, bool environmentAlreadyChecked, bool showStartupOverlay)
+    // `crashRestartContinuation` mirrors the restart timer's own start: true keeps the budget
+    // the loop is spending, false (the default) is what every user-driven start passes.
+    void startInternalForTest(
+        bool skipTunCleanup,
+        bool environmentAlreadyChecked,
+        bool showStartupOverlay,
+        bool crashRestartContinuation = false)
     {
-        startInternal(skipTunCleanup, environmentAlreadyChecked, showStartupOverlay);
+        startInternal(skipTunCleanup, environmentAlreadyChecked, showStartupOverlay, crashRestartContinuation);
     }
 
 signals:
@@ -310,6 +316,13 @@ private:
         bool skipTunCleanup = false;
         bool environmentAlreadyChecked = false;
         bool showStartupOverlay = false;
+        // True only when this start is the crash-restart policy continuing the same session
+        // (the restart timer and its TUN-cleanup continuation). A start that is not one -- the
+        // user's Start, a node switch, a restart-after-stop, a startup resumed after a rule-set
+        // download -- is a fresh attempt and earns the crash-restart budget back. Without the
+        // distinction, a session that had spent its budget came back from a manual Start with
+        // nothing left: the next single crash, however early, was the sixth "consecutive" one.
+        bool crashRestartContinuation = false;
     };
 
     struct StartupProfile {
@@ -326,7 +339,8 @@ private:
     void startInternal(
         bool skipTunCleanup,
         bool environmentAlreadyChecked = false,
-        bool showStartupOverlay = false);
+        bool showStartupOverlay = false,
+        bool crashRestartContinuation = false);
     void ensureChecklistPrepared(const StartupContext& context);
     bool rejectOverlappingStart(const StartupContext& context);
     void beginStartupAttempt(const StartupContext& context);

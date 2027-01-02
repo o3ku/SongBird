@@ -107,6 +107,8 @@ private slots:
     void auxiliaryRecoveryBudgetExhaustionEscalates();
     void stopDuringAuxiliaryRecoveryCancelsRestart();
     void theDeadCoreForgetNeverWritesToADestroyedSession();
+    void aManualStartAfterASpentBudgetEarnsTheBudgetBack();
+    void theRestartTimersContinuationKeepsTheBudgetItIsSpending();
 
     void healthWatchWarnsAfterTwoConsecutiveFailedProbes();
     void healthWatchToleratesASingleFailedProbe();
@@ -2402,7 +2404,9 @@ void crashOnce(ProxySessionHarness& harness, bool firstRound)
     if (firstRound) {
         harness.session->start(crashLoopRequest(harness));
     } else {
-        harness.session->startInternalForTest(false, false, false);
+        // Later rounds replay what the restart timer does, continuation flag included: the
+        // timer's start is the one that keeps the crash-restart budget the loop is spending.
+        harness.session->startInternalForTest(false, false, false, /*crashRestartContinuation=*/true);
     }
     harness.mainCore.triggerStarted(QStringLiteral("core is up"));
     harness.mainCore.running = false;
@@ -2839,6 +2843,86 @@ void ProxySessionTests::theDeadCoreForgetNeverWritesToADestroyedSession()
     // And the connection above did not resurrect anything: the round count is the handler's, not a
     // count of calls into a dead object.
     QCOMPARE(rounds->load(), 1);
+}
+
+// --- The crash-restart budget across attempts ---
+//
+// The counts used to go back to zero only when a run lasted past the stable threshold. So a
+// session that had spent its budget came back from a manual Start with nothing left: the next
+// single crash, however early, was the sixth "consecutive" one and auto-restart was disabled
+// again. A start the user asked for is a fresh attempt and earns the budget back; the restart
+// timer's own continuation is the one start that must not reset it.
+
+// Spends the budget the way the real loop does: the first start through start(), every later
+// round the way the restart timer does it, six exits, the sixth one ending the session.
+void spendCrashRestartBudget(ProxySessionHarness& harness)
+{
+    for (int round = 1; round <= 6; ++round) {
+        harness.mainCore.running = false;
+        crashOnce(harness, round == 1);
+    }
+}
+
+bool findRestartAttemptLine(const QSignalSpy& logSpy, int attempt)
+{
+    return !findLogLine(logLines(logSpy),
+                        QStringLiteral("(attempt %1/5)").arg(attempt))
+                .isEmpty();
+}
+
+void ProxySessionTests::aManualStartAfterASpentBudgetEarnsTheBudgetBack()
+{
+    ProxySessionHarness harness;
+    QVERIFY2(driveToProxying(harness), "session did not reach Proxying");
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
+    QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+
+    spendCrashRestartBudget(harness);
+    QCOMPARE(failedSpy.count(), 1);
+    QVERIFY(!findLogLine(logLines(logSpy), QStringLiteral("Auto-restart disabled after 6 consecutive failures."))
+                .isEmpty());
+
+    // The user clicks Start. The session is Stopped now, so this is the public entry, and the
+    // next crash is the new attempt's first -- not the previous attempt's seventh.
+    harness.mainCore.running = false;
+    logSpy.clear();
+    crashOnce(harness, /*firstRound=*/true);
+
+    QVERIFY2(findRestartAttemptLine(logSpy, 1),
+             "the first crash after a manual Start was not attempt 1/5");
+    QVERIFY2(findLogLine(logLines(logSpy), QStringLiteral("(attempt 7/5)")).isEmpty(),
+             "the restart attempt counter was not reset by the manual Start");
+    QVERIFY2(findLogLine(logLines(logSpy), QStringLiteral("Auto-restart disabled")).isEmpty(),
+             "a single crash after a manual Start disabled auto-restart");
+    QCOMPARE(failedSpy.count(), 1);
+}
+
+void ProxySessionTests::theRestartTimersContinuationKeepsTheBudgetItIsSpending()
+{
+    ProxySessionHarness harness;
+    QVERIFY2(driveToProxying(harness), "session did not reach Proxying");
+    QSignalSpy failedSpy(harness.session.get(), SIGNAL(failed(QString,QString)));
+    QSignalSpy logSpy(harness.session.get(), SIGNAL(logMessage(QString)));
+
+    spendCrashRestartBudget(harness);
+    QCOMPARE(failedSpy.count(), 1);
+
+    // The restart timer's own start (the continuation, with the budget kept): the counts are
+    // still spent, so one more crash is the seventh and the session fails again. This is the
+    // branch that must NOT reset -- a reset here would make the crash loop unbounded.
+    harness.mainCore.running = false;
+    logSpy.clear();
+    harness.session->startInternalForTest(false, false, false, /*crashRestartContinuation=*/true);
+    harness.mainCore.triggerStarted(QStringLiteral("core is up"));
+    harness.mainCore.running = false;
+    QTest::qWait(20);
+    harness.mainCore.triggerExited(false);
+
+    QVERIFY2(!findRestartAttemptLine(logSpy, 1),
+             "the restart timer's continuation reset the budget");
+    QVERIFY2(!findLogLine(logLines(logSpy), QStringLiteral("Auto-restart disabled")).isEmpty(),
+             "a continuation start after a spent budget did not disable auto-restart");
+    QCOMPARE(failedSpy.count(), 2);
 }
 
 void ProxySessionTests::healthWatchWarnsAfterTwoConsecutiveFailedProbes()
