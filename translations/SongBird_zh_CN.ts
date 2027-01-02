@@ -554,8 +554,8 @@ Restart SongBird as administrator now to apply the saved TUN setting?</source>
         <translation>正在使用应用目录之外的配置文件：%1</translation>
     </message>
     <message>
-        <source>%1 | repeated %2 more times in the last minute: %3</source>
-        <translation>%1 | 最近一分钟内又重复了 %2 次：%3</translation>
+        <source>%1 | repeated %2 more times in the last 10 minutes: %3</source>
+        <translation>%1 | 最近十分钟内又重复了 %2 次：%3</translation>
     </message>
     <message>
         <source>Please select a server first.</source>

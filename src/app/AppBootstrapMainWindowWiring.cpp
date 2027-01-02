@@ -77,8 +77,8 @@ void AppBootstrap::wireMainWindow()
 
 void AppBootstrap::appendCoreOutput(const QString& sourceTag, const QString& line, LogSeverity severity)
 {
-    // Repeated core lines are aggregated (see CoreLogAggregator): the first few
-    // of a fingerprint in a minute pass verbatim, the rest are counted into one
+    // Repeated core lines are aggregated (see CoreLogAggregator): the first of
+    // a fingerprint in ten minutes passes verbatim, the rest are counted into one
     // summary. Without this a single misrouted traffic class can print tens of
     // thousands of identical ERRORs a day and evict every useful line from both
     // the panel and the log file's retention window.
@@ -89,7 +89,7 @@ void AppBootstrap::appendCoreOutput(const QString& sourceTag, const QString& lin
             appendResult(
                 OperationResult::ok(
                     QCoreApplication::translate(
-                        "AppBootstrap", "%1 | repeated %2 more times in the last minute: %3")
+                        "AppBootstrap", "%1 | repeated %2 more times in the last 10 minutes: %3")
                         .arg(emission.sourceTag)
                         .arg(emission.suppressedCount)
                         .arg(emission.line)),
@@ -109,7 +109,7 @@ void AppBootstrap::flushCoreLogSummaries()
         appendResult(
             OperationResult::ok(
                 QCoreApplication::translate(
-                    "AppBootstrap", "%1 | repeated %2 more times in the last minute: %3")
+                    "AppBootstrap", "%1 | repeated %2 more times in the last 10 minutes: %3")
                     .arg(emission.sourceTag)
                     .arg(emission.suppressedCount)
                     .arg(emission.line)),

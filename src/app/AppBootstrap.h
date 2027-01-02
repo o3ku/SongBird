@@ -158,8 +158,8 @@ private:
     // error the user can act on.
     void appendResult(const OperationResult& result);
     void appendResult(const OperationResult& result, LogSeverity severity);
-    // One raw core line, through the aggregator: verbatim for the first few
-    // occurrences of a fingerprint in a minute, counted after that, with one
+    // One raw core line, through the aggregator: verbatim for the first
+    // occurrence of a fingerprint in ten minutes, counted after that, with one
     // summary line when the window expires. See CoreLogAggregator.
     void appendCoreOutput(const QString& sourceTag, const QString& line, LogSeverity severity);
     void flushCoreLogSummaries();

@@ -200,7 +200,8 @@ void JsonThreeWayMergeTests::aggregatorFlushAllEmitsOpenWindowSummary()
     }
     const QList<CoreLogAggregator::Emission> flushed = aggregator.flushAll();
     QCOMPARE(flushed.size(), 1);
-    QCOMPARE(flushed.constFirst().suppressedCount, 7);
+    // Default window: only the first occurrence passes verbatim.
+    QCOMPARE(flushed.constFirst().suppressedCount, 9);
     QVERIFY(aggregator.flushAll().isEmpty());
 }
 

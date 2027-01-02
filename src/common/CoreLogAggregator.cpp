@@ -20,10 +20,21 @@ const QList<Normalisation>& normalisations()
         // "ERROR[514383]" -- the core's seconds-since-start timer.
         {QRegularExpression(QStringLiteral("\\b(ERROR|WARN|WARNING|INFO|DEBUG|FATAL)\\[\\d+\\]")),
          QStringLiteral("\\1[t]")},
-        // "[2674944646 5.0s]" / "[933118688 1.6s]" / "[606784629 0ms]" --
-        // sing-box's connection id and elapsed time.
-        {QRegularExpression(QStringLiteral("\\[\\d+ \\d+(?:\\.\\d+)?(?:ms|s|m)\\]")),
+        // "[2674944646 5.0s]" / "[933118688 1.6s]" / "[606784629 0ms]" /
+        // "[88699761 1m0s]" / "[2424982991 4m49s]" -- sing-box's connection
+        // id and elapsed time. The elapsed part is compound once it passes
+        // a minute (Go's Duration string), so the unit group repeats.
+        {QRegularExpression(
+             QStringLiteral("\\[\\d+ (?:\\d+(?:\\.\\d+)?(?:ms|s|m|h))+\\]")),
          QStringLiteral("[conn]")},
+        // A loopback-to-loopback pair, "read tcp 127.0.0.1:10809->
+        // 127.0.0.1:47819": the right side is the local client's ephemeral
+        // port, as volatile as a source port. This must run before the IPv4
+        // rule erases which addresses are loopback. An outbound pair keeps
+        // its destination port (see below).
+        {QRegularExpression(
+             QStringLiteral("\\b127\\.0\\.0\\.1:\\d+->127\\.0\\.0\\.1:\\d+\\b")),
+         QStringLiteral("<ip>-><ip>")},
         // A leading timestamp, for cores that print one (sing-box, mihomo).
         {QRegularExpression(QStringLiteral("^\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2}")),
          QStringLiteral("<time>")},
@@ -39,6 +50,13 @@ const QList<Normalisation>& normalisations()
         // port stays, for the same reason as above.
         {QRegularExpression(QStringLiteral("from <ip>:\\d+")), QStringLiteral("from <ip>")},
         {QRegularExpression(QStringLiteral("<ip>:\\d+->")), QStringLiteral("<ip>->")},
+        // The right side of an inbound pair is the connecting client's
+        // ephemeral port even when it is not loopback ("inbound/http[http]:
+        // ... read tcp <ip>-><ip>:47819: use of closed network
+        // connection"). Outbound pairs have no "inbound/" prefix, so their
+        // destination port survives.
+        {QRegularExpression(QStringLiteral("(inbound/.*read tcp <ip>-><ip>):\\d+")),
+         QStringLiteral("\\1")},
         // Long hex runs: session ids, hashes, pinned certificates.
         {QRegularExpression(QStringLiteral("\\b[0-9a-fA-F]{16,}\\b")),
          QStringLiteral("<hex>")},
@@ -50,7 +68,7 @@ const QList<Normalisation>& normalisations()
 
 CoreLogAggregator::CoreLogAggregator(Clock clock, int windowSeconds, int emitFirst, int maxFingerprints)
     : clock_(std::move(clock))
-    , windowSeconds_(windowSeconds > 0 ? windowSeconds : 60)
+    , windowSeconds_(windowSeconds > 0 ? windowSeconds : 600)
     , emitFirst_(emitFirst > 0 ? emitFirst : 1)
     , maxFingerprints_(maxFingerprints > 0 ? maxFingerprints : 256)
 {

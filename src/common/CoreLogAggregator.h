@@ -23,15 +23,19 @@
 // Lines are fingerprinted with their volatile parts normalised away (core timer,
 // connection id, IP addresses, UUIDs), so "dial tcp 1.2.3.4:3425: i/o timeout"
 // and the same line for 5.6.7.8 are one fingerprint. Within a window the first
-// few occurrences pass through verbatim -- the panel still shows the real line,
-// matching the core's own log -- and the rest are counted. When the window
-// expires, one summary emission reports how many were suppressed, carrying the
+// occurrence passes through verbatim -- the panel still shows the real line,
+// matching the core's own log -- and the rest are counted. The default window
+// is ten minutes: the commonest noise (a local program connecting to the HTTP
+// inbound and disconnecting without a request) repeats every one to five
+// minutes, so a one-minute window expired between repeats and never counted
+// anything. When the window expires, one summary emission reports how many
+// were suppressed, carrying the
 // first line as its sample. Expiry is checked on every offer, so summaries
 // surface as soon as any later core line arrives; no timer is needed.
 //
 // Deliberately not a QObject and not a singleton, for the same reasons as
 // LogFileWriter: the composition root owns one, and the clock is injectable so
-// window behaviour is testable without waiting a minute.
+// window behaviour is testable without waiting ten minutes.
 class CoreLogAggregator {
 public:
     struct Emission {
@@ -48,8 +52,8 @@ public:
 
     explicit CoreLogAggregator(
         Clock clock = {},
-        int windowSeconds = 60,
-        int emitFirst = 3,
+        int windowSeconds = 600,
+        int emitFirst = 1,
         int maxFingerprints = 256);
 
     // Offers one core line; returns the emissions to display now (expired
@@ -82,8 +86,8 @@ private:
     QDateTime now() const;
 
     Clock clock_;
-    int windowSeconds_ = 60;
-    int emitFirst_ = 3;
+    int windowSeconds_ = 600;
+    int emitFirst_ = 1;
     int maxFingerprints_ = 256;
     QMap<QString, Entry> entries_;
 };
