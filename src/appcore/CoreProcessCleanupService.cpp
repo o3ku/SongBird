@@ -188,6 +188,9 @@ QStringList terminateCorePids(const QSet<qint64>& pids)
 QStringList CoreProcessCleanupService::cleanupOrphanCoreProcesses() const
 {
 #if defined(Q_OS_WIN)
+    // This instance's pid file only (plus the legacy file for the default
+    // instance): a sibling --config instance's recorded core is live, not
+    // orphaned, and must survive this startup.
     const QSet<qint64> recordedPids = readCorePids();
     QStringList terminatedProcesses = terminateCorePids(recordedPids);
     writeCorePids(QSet<qint64>());
@@ -214,6 +217,15 @@ QStringList CoreProcessCleanupService::cleanupCoreProcessesUsingConfiguredPorts(
     for (DWORD pid : tcpListeningPidsForPorts(ports)) {
         pids.insert(static_cast<qint64>(pid));
     }
+
+    // A sibling instance (--config) running its core on a port this
+    // instance also configured is not an orphan: its pid is recorded in
+    // that instance's own pid file, and terminating it would take the
+    // other installation offline to free a port that is legitimately in
+    // use. The startup port check reports the conflict instead. This
+    // instance's own recorded orphans stay in the set -- reaping those is
+    // what this cleanup is for.
+    pids.subtract(readOtherInstanceCorePids());
 
     return terminateCorePids(pids);
 #else

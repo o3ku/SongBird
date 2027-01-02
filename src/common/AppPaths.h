@@ -150,4 +150,29 @@ inline QString resolvedConfigPath()
     return resolvedConfigPathStorage();
 }
 
+// Whether the resolved configuration is the default one (beside the
+// executable, or the working-directory songbird.json a plain launch picks
+// up) rather than a --config naming some other file. Recorded once by
+// main() alongside the path itself: only the default instance owns the
+// historical unscoped runtime files (core.pid and its legacy location), so
+// a second instance with its own --config neither cleans up the first
+// instance's core nor folds its pid file away. An explicit --config that
+// names the default file is the default instance -- same file, same
+// single-instance key, same owner.
+inline bool& resolvedConfigIsDefaultStorage()
+{
+    static bool isDefault = false;
+    return isDefault;
+}
+
+inline void setResolvedConfigIsDefault(bool isDefault)
+{
+    resolvedConfigIsDefaultStorage() = isDefault;
+}
+
+inline bool resolvedConfigIsDefault()
+{
+    return resolvedConfigIsDefaultStorage();
+}
+
 } // namespace AppPaths

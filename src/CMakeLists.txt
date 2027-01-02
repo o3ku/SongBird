@@ -50,6 +50,8 @@ set(SONGBIRD_SHARED_SOURCES
     appcore/TunRuntimeService.h
     appcore/TunRuntimeService.cpp
     common/AppPaths.h
+    common/CorePidFile.h
+    common/InstanceKey.h
     common/GeneratedRuntimeConfigCleanup.h
     common/AppDataMigration.h
     common/AppDataMigration.cpp
