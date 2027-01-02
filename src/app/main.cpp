@@ -227,10 +227,11 @@ int main(int argc, char* argv[])
     app.setApplicationVersion(QStringLiteral(SONGBIRD_APP_VERSION));
     const QString requestedConfigPath = resolveRequestedConfigPath(QCoreApplication::arguments());
     AppPaths::setResolvedConfigPath(requestedConfigPath);
-    // The default instance owns the unscoped core.pid (and its legacy
-    // location); a --config naming another file gets its own scoped pid
-    // file so the two instances never clean up each other's core. An
-    // explicit --config naming the default file is still the default.
+    // The default instance owns the unscoped runtime directory, core.pid
+    // included (and its legacy location); a --config naming another file
+    // gets its own runtime subdirectory so the two instances never
+    // overwrite or clean up each other's runtime files. An explicit
+    // --config naming the default file is still the default.
     AppPaths::setResolvedConfigIsDefault(
         requestedConfigPath.compare(resolveDefaultConfigPath(), Qt::CaseInsensitive) == 0);
     AppTheme::applyApplicationTheme(app, loadConfiguredThemeName(requestedConfigPath));

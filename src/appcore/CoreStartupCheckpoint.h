@@ -132,12 +132,30 @@ inline bool coreNeedsGeoFiles(const CoreInfo& coreInfo)
 // The application directory is a parameter rather than read straight from QCoreApplication because
 // a core with a data directory puts its geodata under it, and a test that cannot point that
 // somewhere writable could never exercise the check at all.
+//
+// Per instance, through the same ensure helper the backend's `-d` argument
+// uses: the default instance validates and seeds <exe>/mihomo as it always
+// has, while a --config instance validates (and, when missing, downloads
+// into) runtime/<instance key>/mihomo, pre-seeded from the default home --
+// so the directory checked here is the directory the core will read, never
+// the sibling instance's.
 inline QString coreGeoDirectory(
     const CoreInfo& coreInfo,
     const QString& applicationDirectory = AppPaths::applicationDirectory())
 {
-    const QString dataDirectory = catalogCoreDataDirectory(coreInfoCoreType(coreInfo), applicationDirectory);
-    if (!dataDirectory.isEmpty()) {
+    const QString dataDirectory = ensureCatalogCoreDataDirectoryForInstance(
+        coreInfoCoreType(coreInfo),
+        applicationDirectory,
+        AppPaths::runtimeDirectory(),
+        AppPaths::instanceKey());
+    if (!dataDirectory.isEmpty()
+        || !catalogCoreDataDirectoryName(coreInfoCoreType(coreInfo))
+                .trimmed()
+                .isEmpty()) {
+        // A core that declares a data directory but resolved none (a
+        // --config instance with no runtime directory to put its home in)
+        // fails closed here rather than validating the executable
+        // directory, which is not where that core will read.
         return dataDirectory;
     }
 

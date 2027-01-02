@@ -72,10 +72,14 @@ public:
         qint64 maxFileBytes = 4 * 1024 * 1024,
         Clock clock = {});
 
-    // `<AppPaths::localDataDirectory()>/logs` -- beside `shutdown-hang.log`'s
-    // directory, not in it, so retention's listing only ever sees log files. Empty
-    // when the platform cannot name an application data directory, which leaves
-    // the writer disabled rather than writing somewhere arbitrary.
+    // `<AppPaths::localDataDirectory()>/logs` for the default instance --
+    // beside `shutdown-hang.log`'s directory, not in it, so retention's
+    // listing only ever sees log files. A --config instance logs in
+    // `<AppPaths::runtimeDirectory()>/logs` instead, so two instances
+    // neither interleave records nor retain-delete each other's files.
+    // Empty when the platform cannot name an application data directory,
+    // which leaves the writer disabled rather than writing somewhere
+    // arbitrary.
     //
     // The application data directory rather than the executable's: a portable copy
     // can be unpacked anywhere, including a directory it may not write to, and the

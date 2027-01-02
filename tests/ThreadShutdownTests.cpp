@@ -13,6 +13,7 @@
 #include <QtTest>
 
 #include "appcore/BackgroundThreadTracker.h"
+#include "common/AppPaths.h"
 #include "common/ThreadShutdown.h"
 
 namespace {
@@ -69,6 +70,7 @@ private slots:
     void recordIsAppendedRatherThanOverwritten();
     void recordReportsAnEmptyPathWhenNothingCouldBeWritten();
     void defaultRecordPathIsAnAbsoluteLogFile();
+    void defaultRecordPathIsPerInstanceForNonDefaultConfig();
     void trackerReportsAbandonmentAndKeepsTheWorkerTracked();
     void collectWaitsForACooperativeWorkerWithoutNamingIt();
     void collectNamesTheWorkerItHadToAbandon();
@@ -233,6 +235,36 @@ void ThreadShutdownTests::defaultRecordPathIsAnAbsoluteLogFile()
 #ifdef Q_OS_WIN
     QVERIFY2(cleaned.contains(QStringLiteral("AppData/Local/SongBird/")), qPrintable(cleaned));
 #endif
+}
+
+// A --config instance's hang record lands in its own runtime directory,
+// so the report names the instance that hung; the default instance keeps
+// <localData>/shutdown-hang.log byte for byte. Paths only.
+void ThreadShutdownTests::defaultRecordPathIsPerInstanceForNonDefaultConfig()
+{
+    if (AppPaths::localDataDirectory().trimmed().isEmpty()) {
+        QSKIP("this platform reports no application data directory");
+    }
+    const QString savedPath = AppPaths::resolvedConfigPath();
+    const bool savedIsDefault = AppPaths::resolvedConfigIsDefault();
+
+    AppPaths::setResolvedConfigPath(QStringLiteral("/tmp/instance-a/songbird.json"));
+    AppPaths::setResolvedConfigIsDefault(false);
+    const QString scopedPath = defaultShutdownRecordPath();
+    const QString scopedRuntime = AppPaths::runtimeDirectory();
+    AppPaths::setResolvedConfigPath(QStringLiteral("/tmp/instance-a/songbird.json"));
+    AppPaths::setResolvedConfigIsDefault(true);
+    const QString defaultPath = defaultShutdownRecordPath();
+
+    AppPaths::setResolvedConfigPath(savedPath);
+    AppPaths::setResolvedConfigIsDefault(savedIsDefault);
+
+    QCOMPARE(scopedPath,
+             QDir(scopedRuntime).filePath(QStringLiteral("shutdown-hang.log")));
+    QCOMPARE(defaultPath,
+             QDir(AppPaths::localDataDirectory())
+                 .filePath(QStringLiteral("shutdown-hang.log")));
+    QVERIFY(scopedPath != defaultPath);
 }
 
 void ThreadShutdownTests::collectWaitsForACooperativeWorkerWithoutNamingIt()

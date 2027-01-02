@@ -33,6 +33,20 @@ QString userStatePathFor(const QString& configPath);
 // (a portable copy and an installed one) from sharing snapshots and test
 // results. Empty when `runtimeDirectory` is empty.
 QString runtimeStatePathFor(const QString& configPath, const QString& runtimeDirectory);
+// Where a build that kept the whole state document in the machine-local
+// data directory would have left it, when that file exists and is not just
+// the beside-config path again; empty otherwise. Read-only migration
+// source. `runtimeDirectoryInjected` marks a caller-supplied directory
+// (tests, backup staging) as opposed to AppPaths::runtimeDirectory(): with
+// the real one, a non-empty `instanceKey` (a --config instance) has no
+// legacy candidate at all, because the parent-directory candidate would
+// sit inside the default instance's runtime directory. With an injected
+// directory the tree is the caller's own and the candidates are unchanged.
+QString legacyLocalStatePathFor(
+    const QString& configPath,
+    const QString& runtimeDirectory,
+    bool runtimeDirectoryInjected,
+    const QString& instanceKey);
 
 void readUserState(const QJsonObject& root, Config& config);
 void readRuntimeState(const QJsonObject& root, Config& config);

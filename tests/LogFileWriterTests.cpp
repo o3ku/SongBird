@@ -12,6 +12,7 @@
 #include <QTemporaryDir>
 #include <QTime>
 
+#include "common/AppPaths.h"
 #include "common/LogFileWriter.h"
 
 namespace {
@@ -94,6 +95,7 @@ private slots:
     void staysDisabledWhenTheDirectoryCannotBeCreated();
     void writesNothingWhenNoDirectoryIsConfigured();
     void defaultDirectoryIsALogsSubdirectory();
+    void defaultDirectoryIsPerInstanceForNonDefaultConfig();
     void createsNoFileUntilTheFirstAppend();
 };
 
@@ -417,6 +419,36 @@ void LogFileWriterTests::defaultDirectoryIsALogsSubdirectory()
     QVERIFY2(cleaned.contains(QStringLiteral("AppData/Local/SongBird/logs")), qPrintable(cleaned));
     QVERIFY2(!cleaned.contains(QStringLiteral("AppData/Roaming")), qPrintable(cleaned));
 #endif
+}
+
+// Two --config instances appending to one log directory interleaved their
+// records, and each one's retention deleted the other's files. The
+// non-default instance logs inside its own runtime directory; the default
+// keeps <localData>/logs byte for byte. Paths only -- nothing is written.
+void LogFileWriterTests::defaultDirectoryIsPerInstanceForNonDefaultConfig()
+{
+    if (AppPaths::localDataDirectory().trimmed().isEmpty()) {
+        QSKIP("this platform reports no application data directory");
+    }
+    const QString savedPath = AppPaths::resolvedConfigPath();
+    const bool savedIsDefault = AppPaths::resolvedConfigIsDefault();
+
+    AppPaths::setResolvedConfigPath(QStringLiteral("/tmp/instance-a/songbird.json"));
+    AppPaths::setResolvedConfigIsDefault(false);
+    const QString scopedDirectory = LogFileWriter::defaultDirectory();
+    const QString scopedRuntime = AppPaths::runtimeDirectory();
+    AppPaths::setResolvedConfigPath(QStringLiteral("/tmp/instance-a/songbird.json"));
+    AppPaths::setResolvedConfigIsDefault(true);
+    const QString defaultDirectory = LogFileWriter::defaultDirectory();
+
+    AppPaths::setResolvedConfigPath(savedPath);
+    AppPaths::setResolvedConfigIsDefault(savedIsDefault);
+
+    QCOMPARE(scopedDirectory,
+             QDir(scopedRuntime).filePath(QStringLiteral("logs")));
+    QCOMPARE(defaultDirectory,
+             QDir(AppPaths::localDataDirectory()).filePath(QStringLiteral("logs")));
+    QVERIFY(scopedDirectory != defaultDirectory);
 }
 
 void LogFileWriterTests::createsNoFileUntilTheFirstAppend()

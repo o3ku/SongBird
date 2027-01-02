@@ -411,36 +411,12 @@ QString JsonConfigRepository::runtimeStateConfigPath() const
 
 QString JsonConfigRepository::legacyLocalStateConfigPath() const
 {
-    // A build that kept the whole state document in the machine-local data
-    // directory wrote `<local>/<base>.state.json`; the runtime directory is
-    // `<local>/runtime`, so the legacy file is its parent directory's
-    // companion. With an injected runtime directory (tests, backup staging)
-    // the legacy file may instead sit directly in that directory. Either
-    // candidate that is just the beside-config path again is no candidate.
-    const QString fileName = QFileInfo(stateConfigPath()).fileName();
-    const QString runtimeDirectory = runtimeStateDirectory_.trimmed().isEmpty()
-        ? AppPaths::runtimeDirectory()
-        : runtimeStateDirectory_;
-    if (runtimeDirectory.trimmed().isEmpty()) {
-        return {};
-    }
-    const QString besideConfig = QDir::cleanPath(QFileInfo(stateConfigPath()).absoluteFilePath());
-    QStringList candidates{QDir(runtimeDirectory).filePath(fileName)};
-    // The parent-directory form only makes sense when the runtime directory
-    // really is the `runtime` subdirectory of the local data directory;
-    // with an arbitrary injected directory the parent is somebody else's
-    // folder and must not be read.
-    if (runtimeStateDirectory_.trimmed().isEmpty()
-        || QFileInfo(runtimeDirectory).fileName() == QStringLiteral("runtime")) {
-        candidates.append(QFileInfo(runtimeDirectory).dir().filePath(fileName));
-    }
-    for (const QString& candidate : candidates) {
-        if (QDir::cleanPath(QFileInfo(candidate).absoluteFilePath()) != besideConfig
-            && QFileInfo::exists(candidate)) {
-            return candidate;
-        }
-    }
-    return {};
+    const bool injected = !runtimeStateDirectory_.trimmed().isEmpty();
+    const QString runtimeDirectory = injected
+        ? runtimeStateDirectory_
+        : AppPaths::runtimeDirectory();
+    return JsonConfigStateSerialization::legacyLocalStatePathFor(
+        configPath_, runtimeDirectory, injected, AppPaths::instanceKey());
 }
 
 Config JsonConfigRepository::loadPrimaryConfig()
