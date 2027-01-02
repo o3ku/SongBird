@@ -1259,7 +1259,8 @@ void MainWindow::populateToolbarWidgets(QToolBar* toolBar, QMenu* helpMenu)
         QIcon(),
         tunToggleAction_);
     tunToggleButton->setFocusPolicy(Qt::StrongFocus);
-    toolBar->addWidget(ToolbarWidgets::createSpacing(toolBar, ToolbarWidgets::ControlSpacing));
+    // Wider gap between the switch group (START/TUN) and the mode capsule.
+    toolBar->addWidget(ToolbarWidgets::createSpacing(toolBar, ToolbarWidgets::GroupSpacing));
 
     routingModeCapsule_ = new RoutingModeCapsule(toolBar);
     routingModeCapsule_->setFixedHeight(ToolbarWidgets::ControlHeight);

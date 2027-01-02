@@ -12,6 +12,7 @@ class QWidget;
 namespace ToolbarWidgets {
 
 constexpr int ControlSpacing = 2;
+constexpr int GroupSpacing = 14;
 constexpr int ControlHeight = 28;
 constexpr int Padding = 4;
 constexpr int BottomBorderWidth = 1;

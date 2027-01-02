@@ -32,7 +32,7 @@ QToolBar#mainToolBar QToolButton#settingButton, QToolBar#mainToolBar QToolButton
 QToolBar#mainToolBar QToolButton#subButton:hover, QToolBar#mainToolBar QToolButton#settingButton:hover, QToolBar#mainToolBar QToolButton#routingButton:hover, QToolBar#mainToolBar QToolButton#helpButton:hover { background: @controlHover@; border: 1px solid @buttonBorderHover@; }
 QToolBar#mainToolBar QToolButton#subButton:pressed, QToolBar#mainToolBar QToolButton#settingButton:pressed, QToolBar#mainToolBar QToolButton#routingButton:pressed, QToolBar#mainToolBar QToolButton#helpButton:pressed { background: @accentPressed@; border: 1px solid @focus@; }
 QToolBar#mainToolBar QToolButton[toolbarMenuButton="true"]::menu-indicator { image: none; }
-QToolBar#mainToolBar QToolButton#proxyToggleButton, QToolBar#mainToolBar QToolButton#tunToggleButton { background: @control@; border: 1px solid @buttonBorder@; }
+QToolBar#mainToolBar QToolButton#proxyToggleButton, QToolBar#mainToolBar QToolButton#tunToggleButton { background: @control@; border: 1px solid @buttonBorder@; border-radius: 4px; }
 QToolBar#mainToolBar QToolButton#proxyToggleButton:hover, QToolBar#mainToolBar QToolButton#tunToggleButton:hover { background: @controlHover@; border: 1px solid @buttonBorderHover@; }
 QToolBar#mainToolBar QToolButton#proxyToggleButton:pressed, QToolBar#mainToolBar QToolButton#tunToggleButton:pressed { background: @accentPressed@; border: 1px solid @focus@; }
 QToolBar#mainToolBar QToolButton#proxyToggleButton:checked, QToolBar#mainToolBar QToolButton#tunToggleButton:checked { background: @activeBackground@; color: @tabSelectedText@; border: 1px solid @accent@; }
@@ -43,7 +43,9 @@ QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton[capsulePosition="fir
 QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton[capsulePosition="middle"] { border-left: none; border-right: none; }
 QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton[capsulePosition="last"] { border-top-right-radius: 4px; border-bottom-right-radius: 4px; }
 QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton:hover { background: @controlHover@; }
-QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton:checked { background: @activeBackground@; color: @tabSelectedText@; border-color: @accent@; }
+QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton:checked { background: @accentSoft@; color: @accent@; border-color: @accent@; font-weight: 600; }
+QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton:checked:hover { background: @accentHover@; }
+QToolBar#mainToolBar QWidget#routingModeCapsule QToolButton:pressed { background: @accentPressed@; }
 QComboBox, QLineEdit, QSpinBox, QListView, QTableView, QTableWidget, QMenu, QTabWidget::pane { background: @surface@; border: 1px solid @border@; border-radius: 0px; }
 QTextEdit { background: @surface@; border: 1px solid @border@; border-radius: 0px; }
 QComboBox, QLineEdit, QSpinBox { padding: 2px 4px; }
