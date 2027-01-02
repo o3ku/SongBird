@@ -21,6 +21,10 @@ public:
 
     OperationResult update(const QString& geoName) const;
     OperationResult updateSingBoxRuleSet(const QString& tag) const;
+    // Tags of the rule-set files already installed under <target>/rule-set, in name order, for
+    // the refresh that keeps an offline bundle current: what to update is what is there, not
+    // what a profile names -- a profile's missing file is the startup download's job.
+    static QStringList installedSingBoxRuleSetTags(const QString& targetDirectory);
     // Fetches one geodata database a core expects on disk. The file is saved under the name the
     // core reads, which is not always the name the release publishes it under.
     OperationResult updateCoreGeoFile(const CoreGeoFileRequirement& requirement) const;

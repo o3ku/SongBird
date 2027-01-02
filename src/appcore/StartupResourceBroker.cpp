@@ -1,4 +1,5 @@
 #include "appcore/StartupResourceBroker.h"
+#include "appcore/OfflineBundlePolicy.h"
 
 #include <utility>
 
@@ -151,16 +152,19 @@ void StartupResourceBroker::downloadMissingSingBoxRuleSetsAndResume(
     }
 
     const QString targetDirectory = AppPaths::applicationDirectory();
+    const QString ruleSetDirectory = QDir(targetDirectory).filePath(SingBoxPaths::ruleSetDirectoryName());
+    const bool offlineInstall = OfflineBundlePolicy::looksLikeOfflineInstall(ruleSetDirectory);
     const QString startMessage = sessionStrings_.ruleSetDownloadStartSentence(
         tags.size(),
-        QDir::toNativeSeparators(QDir(targetDirectory).filePath(SingBoxPaths::ruleSetDirectoryName())));
+        QDir::toNativeSeparators(ruleSetDirectory),
+        offlineInstall);
     hooks_.setCheckpointStatus(CoreStartupCheckpointStatus::Started, checkGeoStep, startMessage);
 
     hooks_.setPhase(ProxySession::Phase::ValidateRuntimeResources);
 
     const std::weak_ptr<char> guard = sessionLifetimeGuard_;
     QThread* thread = launchBackgroundThread([this, targetDirectory, tags, checkGeoStep, skipTunCleanup,
-                                       showStartupOverlay, guard]() {
+                                       showStartupOverlay, offlineInstall, guard]() {
         const auto reportProgress = [this, checkGeoStep, guard](const QString& message) {
             postStartupDownloadProgress(checkGeoStep, message, guard);
         };
@@ -173,13 +177,21 @@ void StartupResourceBroker::downloadMissingSingBoxRuleSetsAndResume(
         const OperationResult result = combineOperationResults(results);
 
         QMetaObject::invokeMethod(this, [this, result, checkGeoStep, skipTunCleanup,
-                                         showStartupOverlay, guard]() {
+                                         showStartupOverlay, offlineInstall, guard]() {
             if (guard.expired() || hooks_.shuttingDown()) {
                 return;
             }
+            // On an unpacked offline bundle a failed download is not a network mystery: the files
+            // were supposed to be on disk. The raw download error stays (it is what happened);
+            // the offline sentence is put in front of it so the checklist names the real problem.
+            OperationResult reported = result;
+            if (!reported.success && offlineInstall) {
+                reported.message = sessionStrings_.offlineBundleIncompleteSentence() + QLatin1Char(' ')
+                    + reported.message;
+            }
             handleStartupDownloadFinished(
                 checkGeoStep,
-                result,
+                reported,
                 skipTunCleanup,
                 showStartupOverlay,
                 sessionStrings_.ruleSetCanceledSentence(),

@@ -272,7 +272,17 @@ ProxySession::ProxySession(Dependencies deps, QObject* parent)
     brokerStrings.geoCompletedButCanceledSentence = [this]() {
         return tr("Geo files were updated, but proxy startup was canceled.");
     };
-    brokerStrings.ruleSetDownloadStartSentence = [this](int count, const QString& nativeDirectory) {
+    brokerStrings.ruleSetDownloadStartSentence = [this](int count, const QString& nativeDirectory, bool offlineInstall) {
+        if (offlineInstall) {
+            // The rule-set directory is the offline bundle's mark: it ships every file the
+            // profiles use, so a missing one is an incomplete unpack (or a file lost since), and
+            // the plain "downloading" line sent users staring at a 180-second wait that ended in
+            // "source unreachable" on the machine that is offline because it uses the bundle.
+            // The download still runs below: with a network it is the way out.
+            return tr("The offline bundle is incomplete: %1 sing-box rule set file(s) are missing from %2. Unpack the offline bundle again, or go online and they will be downloaded now.")
+                .arg(count)
+                .arg(nativeDirectory);
+        }
         return tr("Missing sing-box rule sets detected. Downloading %1 file(s) to %2.")
             .arg(count)
             .arg(nativeDirectory);
@@ -282,6 +292,9 @@ ProxySession::ProxySession(Dependencies deps, QObject* parent)
     };
     brokerStrings.ruleSetCompletedButCanceledSentence = [this]() {
         return tr("sing-box rule sets were updated, but proxy startup was canceled.");
+    };
+    brokerStrings.offlineBundleIncompleteSentence = [this]() {
+        return tr("The offline bundle is incomplete: the rule-set files it ships are missing. Unpack it again.");
     };
     brokerStrings.coreDownloadStartSentence = [this](const QString& coreName, const QString& nativeDirectory) {
         return tr("Missing %1 core detected. Downloading to %2.").arg(coreName, nativeDirectory);

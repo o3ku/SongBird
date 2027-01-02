@@ -117,9 +117,16 @@ public:
         std::function<QString(const QString& nativeDirectory)> geoDownloadStartSentence;
         std::function<QString()> geoCanceledSentence;
         std::function<QString()> geoCompletedButCanceledSentence;
-        std::function<QString(int count, const QString& nativeDirectory)> ruleSetDownloadStartSentence;
+        // The `offlineInstall` argument: the rule-set directory already exists, which is the mark
+        // of an unpacked offline bundle -- so the missing files are an incomplete unpack, not a
+        // fresh plain build, and the sentence has to say so (the download still runs: on a
+        // machine that does have a network it is the way out).
+        std::function<QString(int count, const QString& nativeDirectory, bool offlineInstall)> ruleSetDownloadStartSentence;
         std::function<QString()> ruleSetCanceledSentence;
         std::function<QString()> ruleSetCompletedButCanceledSentence;
+        // Put in front of a failed rule-set download's own error when the rule-set directory
+        // marks the install as an unpacked offline bundle: the files were meant to be on disk.
+        std::function<QString()> offlineBundleIncompleteSentence;
         std::function<QString(const QString& coreName, const QString& nativeDirectory)> coreDownloadStartSentence;
         std::function<QString()> backgroundTaskBusySentence;
         std::function<QString(const QString& coreName)> coreDownloadBusyFailSentence;

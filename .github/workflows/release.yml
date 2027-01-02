@@ -301,6 +301,27 @@ jobs:
           }
           Write-Host "offline bundle: $fetched of $($tags.Count) rule-set tag(s)"
 
+          # The bundle's own contract, checked with the bundle's own core before anything ships:
+          # a sing-box config that names every fetched rule-set as a local file, validated by the
+          # sing-box.exe that is about to be zipped beside it. The core is taken from
+          # releases/latest and the rule-sets from the rule-set branch HEAD, so they move
+          # independently; a rule-set format change upstream would otherwise only be noticed on
+          # the user's machine, as a core that refuses to start with "unpack this next to me".
+          $ruleSetEntries = @($tags | ForEach-Object {
+            @{ type = 'local'; tag = $_; path = "rule-set/$_.srs" }
+          })
+          $checkConfig = @{
+            route = @{ rules = @(); rule_set = $ruleSetEntries }
+            outbounds = @(@{ type = 'direct'; tag = 'direct' })
+          } | ConvertTo-Json -Depth 6
+          # Paths in the config are relative to the config file, so the file goes in $stage.
+          Set-Content -LiteralPath "$stage/selfcheck.json" -Value $checkConfig -Encoding UTF8
+          & "$stage/sing-box.exe" check -c "$stage/selfcheck.json"
+          if ($LASTEXITCODE -ne 0) {
+            throw "The bundled sing-box could not load the bundled rule-sets (see above). Upstream may have changed the rule-set format; pin or refresh the bundle."
+          }
+          Remove-Item -LiteralPath "$stage/selfcheck.json" -Force
+          Write-Host "offline bundle: sing-box check passed against $($tags.Count) rule-set(s)"
           $readme = @(
             'SongBird offline bundle (Windows, x64)',
             '',

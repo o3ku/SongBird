@@ -1308,6 +1308,15 @@ songbird_add_qt_test(songbird_system_proxy_ownership_tests system-proxy-ownershi
         Qt${QT_VERSION_MAJOR}::Test
 )
 
+# The offline-bundle completeness decision: one fact (the rule-set directory exists) tells a
+# fresh plain build apart from an unpacked offline bundle. Pure, so it needs nothing but Qt Test.
+songbird_add_qt_test(songbird_offline_bundle_policy_tests offline-bundle-policy
+    SOURCES
+        OfflineBundlePolicyTests.cpp
+    LIBRARIES
+        Qt${QT_VERSION_MAJOR}::Test
+)
+
 # LogSeverity decides the marker the information panel prints in front of every
 # line, and logSeverityFromCoreOutput reads the level a core already printed in
 # its own line. Both are pure string logic over three cores' log formats, so they
