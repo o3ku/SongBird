@@ -249,6 +249,16 @@ ProxySession::ProxySession(Dependencies deps, QObject* parent)
     QObject::connect(healthWatch_, &ProxyHealthWatchdog::warningChanged, this, [this](const QString& warning) {
         setServerWarning(warning);
     });
+    QObject::connect(healthWatch_, &ProxyHealthWatchdog::waivedWarningRetracted, this, [this]() {
+        // Only the waived sentence goes. If the watch's own node warning has replaced it on the
+        // status bar since, that one is still true and stays -- and the watch's policy still
+        // counts it as shown, so it would never have warned again had this wiped it.
+        if (currentServerWarning_ == waivedOutboundWarning_) {
+            setServerWarning(QString());
+        }
+        waivedOutboundWarning_.clear();
+        emit statusSyncRequested();
+    });
     QObject::connect(healthWatch_, &ProxyHealthWatchdog::logMessage, this, [this](const QString& message) {
         emit logMessage(message);
     });
@@ -956,6 +966,9 @@ void ProxySession::beginStartupAttempt(const StartupContext& context)
     cancelPendingCoreRestarts();
     outboundReachable_ = false;
     clearServerLocation();
+    // The waived sentence belongs to the activation that raised it; a stale copy would let a
+    // later retraction match and clear a warning that is not its own.
+    waivedOutboundWarning_.clear();
     deps_.environment.cleanupPortProcesses();
 }
 
@@ -1572,6 +1585,7 @@ void ProxySession::queryOutboundConnection(const QString& serverIndexId)
                         // warning, because one left over from a previous core must not describe the
                         // core now running. Setting it first is how this line was lost.
                         setServerWarning(warning);
+                        waivedOutboundWarning_ = warning;
                         clearChecklistAfterStableRun(CoreStartupCompletionOverlayDelayMs);
                         queryServerLocation(activeServerId);
                     }

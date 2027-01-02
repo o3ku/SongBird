@@ -315,6 +315,6 @@ void ProxyHealthWatchdog::finishDirectRecheck(bool directReachable, quint64 gene
     // The sentence is no longer true, so it goes. Logged because a warning that disappears without
     // a trace reads as a glitch.
     waivedOutboundWarningShown_ = false;
-    emit warningChanged(QString());
+    emit waivedWarningRetracted();
     emit logMessage(sessionStrings_.recheckAvailableAgainSentence());
 }

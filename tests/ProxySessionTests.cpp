@@ -63,6 +63,9 @@ private slots:
     void skipOutboundCheckAppliesTheProxyWithoutProbing();
     void gateFailureWithNoLocalConnectivityAppliesTheProxyAnyway();
     void waivedWarningRetractionClearsExitUnverified();
+    // ...and the retraction clears only the waived sentence. A node warning that replaced it
+    // on the status bar is still true and must survive the retraction.
+    void waivedWarningRetractionLeavesANodeWarningThatReplacedIt();
     void theGateResultAndTheActivationIdReachTheLog();
     void anUnresolvableLocationDoesNotFailTheStartup();
     void stopDuringHeldOutboundCheckIgnoresLateResult();
@@ -1514,6 +1517,54 @@ void ProxySessionTests::waivedWarningRetractionClearsExitUnverified()
     QVERIFY2(syncFlags.size() > syncsBeforeRecovery,
         "retraction must request a status sync, not wait for an incidental one");
     QVERIFY(!syncFlags.last());
+
+    harness.session->stop(true);
+}
+
+// The failure this pins: the waiver went up, then the node died too and the watch's own
+// warning replaced it on the status bar; the user fixed the local network and the retraction
+// fired an empty warningChanged -- wiping "Node unavailable" while the policy still counted it
+// as shown, so the dead node was never warned about again for the rest of the session.
+void ProxySessionTests::waivedWarningRetractionLeavesANodeWarningThatReplacedIt()
+{
+    ProxySessionHarness harness(QByteArrayLiteral(""), FakeProxyAnswer::DropConnection);
+    QVERIFY(harness.tempDir.isValid());
+    QVERIFY(harness.proxyServer.listen());
+
+    harness.coreInfo.type = CoreType::SingBox;
+    harness.coreInfo.program = harness.tempDir.filePath(QStringLiteral("singbox.exe"));
+    harness.activeServer = harness.launchableServer();
+    harness.currentServerIndexId = harness.activeServer->indexId;
+    harness.mainCore.emitExitOnStop = true;
+    harness.directConnectivityAvailable = false;
+    auto script = std::make_shared<ScriptedAvailability>();
+    // The node answers while the gate is being waived (so the waiver sentence is the one on the
+    // bar), then dies: the watch warns after its second failed probe and stays warned.
+    script->failuresRemaining = 0;
+    harness.session->setAvailabilityCheck(makeScriptedCheck(script), 10);
+
+    harness.session->start(harness.launchableRequest());
+    harness.mainCore.triggerStarted(QStringLiteral("core is up"));
+
+    QTRY_COMPARE(static_cast<int>(harness.session->phase()), static_cast<int>(ProxySession::Phase::Proxying));
+    QTRY_VERIFY_WITH_TIMEOUT(harness.session->exitUnverified(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        harness.session->serverWarning().contains(QStringLiteral("could not be completed")), 5000);
+
+    // Now the node dies. The watch's node warning replaces the waiver on the status bar.
+    script->failuresRemaining = 1000;
+    QTRY_VERIFY_WITH_TIMEOUT(
+        harness.session->serverWarning().contains(QStringLiteral("Node unavailable")), 5000);
+    QVERIFY(!harness.session->serverWarning().contains(QStringLiteral("could not be completed")));
+
+    // The local network comes back. The retraction must clear the flag and the waived sentence,
+    // and must NOT touch the node warning that is on the bar now.
+    harness.directConnectivityAvailable = true;
+    QTRY_VERIFY_WITH_TIMEOUT(!harness.session->exitUnverified(), 5000);
+    QTest::qWait(100);
+    QVERIFY2(harness.session->serverWarning().contains(QStringLiteral("Node unavailable")),
+        qPrintable(harness.session->serverWarning()));
+    QVERIFY(!harness.session->serverWarning().contains(QStringLiteral("could not be completed")));
 
     harness.session->stop(true);
 }
