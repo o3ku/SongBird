@@ -142,6 +142,13 @@ signals:
     // The sentence for the status bar, already localized. Empty means "nothing to show";
     // the session forwards it to setServerWarning, which deduplicates unchanged values.
     void warningChanged(const QString& warning);
+    // The waived-outbound sentence is no longer true (the direct recheck found a route again).
+    // A signal of its own rather than warningChanged(""): by the time the retraction fires the
+    // status bar may be showing the watch's own node warning instead, and an empty
+    // warningChanged would wipe that too -- leaving the node's warning gone while the policy
+    // still counts it as shown, so the watch never warned about the dead node again. The
+    // session compares against the waived sentence it set and clears only that one.
+    void waivedWarningRetracted();
     void logMessage(const QString& message);
 
 private:
