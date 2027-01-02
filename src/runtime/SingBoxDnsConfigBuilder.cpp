@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QSet>
 
 #include "runtime/DnsHosts.h"
 #include "runtime/SingBoxDnsConfigSupport.h"
@@ -52,18 +53,27 @@ QJsonObject build(const Config& config, const RoutingItem* selectedRouting)
         servers.append(localDns);
     }
 
+    // A hostname-addressed resolver needs the bootstrap server to resolve its
+    // own name, but only name it when it is really emitted: with the
+    // bootstrap DNS cleared, local_local does not exist and a domain_resolver
+    // pointing at it is a dangling reference the core rejects. (The
+    // proxy-server resolver below already guarded this; these two did not.)
     QJsonObject remoteDnsServer = DnsSupport::parseDnsAddress(config.dns().remoteDns);
     if (!remoteDnsServer.isEmpty()) {
         remoteDnsServer.insert(QStringLiteral("tag"), DnsSupport::remoteDnsTag());
         remoteDnsServer.insert(QStringLiteral("detour"), QStringLiteral("proxy"));
-        remoteDnsServer.insert(QStringLiteral("domain_resolver"), DnsSupport::localDnsTag());
+        if (!localDns.isEmpty()) {
+            remoteDnsServer.insert(QStringLiteral("domain_resolver"), DnsSupport::localDnsTag());
+        }
         servers.append(remoteDnsServer);
     }
 
     QJsonObject directDnsServer = DnsSupport::parseDnsAddress(config.dns().directDns);
     if (!directDnsServer.isEmpty()) {
         directDnsServer.insert(QStringLiteral("tag"), DnsSupport::directDnsTag());
-        directDnsServer.insert(QStringLiteral("domain_resolver"), DnsSupport::localDnsTag());
+        if (!localDns.isEmpty()) {
+            directDnsServer.insert(QStringLiteral("domain_resolver"), DnsSupport::localDnsTag());
+        }
         servers.append(directDnsServer);
     }
 
@@ -156,7 +166,14 @@ QJsonObject build(const Config& config, const RoutingItem* selectedRouting)
     if (config.dns().fakeIp && config.dns().globalFakeIp) {
         DnsRules::appendGlobalFakeIpRule(rules);
     }
-    DnsRules::appendRoutingRules(rules, config, selectedRouting);
+    QSet<QString> availableServerTags;
+    for (const QJsonValue& server : servers) {
+        const QString tag = server.toObject().value(QStringLiteral("tag")).toString();
+        if (!tag.isEmpty()) {
+            availableServerTags.insert(tag);
+        }
+    }
+    DnsRules::appendRoutingRules(rules, config, selectedRouting, availableServerTags);
 
     if (config.dns().fakeIp && !config.dns().globalFakeIp && !useDirectFinal) {
         DnsRules::appendScopedFakeIpFallbackRule(rules);

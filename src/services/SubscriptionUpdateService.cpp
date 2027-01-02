@@ -740,6 +740,12 @@ OperationResult SubscriptionUpdateService::updateSingle(Config& config, const Su
         // unstable after three updates. The streak measures the transport, not the
         // parse, so it is reset -- this subscription answered.
         clearFailureStreak(config, item);
+        if (item.failStreak != 0) {
+            // The reset is the only state this path changes, so it has to reach
+            // disk here: nothing after this return saves the config, and an
+            // unsaved reset left the subscription looking unstable on restart.
+            repository_.save(config);
+        }
 
         // Same reason as the text-import path: a document full of unsupported
         // protocols fails here, and "returned no supported servers" without naming
@@ -775,12 +781,12 @@ OperationResult SubscriptionUpdateService::updateSingle(Config& config, const Su
             .arg(previousCount));
     }
 
-    const OperationResult replaceResult = subscriptionService_.replaceSubscriptionServers(config, item.id, servers);
-    if (!replaceResult.success) {
-        return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "%1 save failed: %2").arg(displayName, replaceResult.message));
-    }
-
-    // Persist the new caching headers, the refresh time and reset the fail-streak.
+    // Record the new caching headers, the refresh time and the reset
+    // fail-streak before replacing the servers: replaceSubscriptionServers()
+    // is the save that persists this update, so mutating the subscription
+    // after it left the headers in memory only. On the next start the stale
+    // etag went out again (or none did), the fail-streak came back, and the
+    // refresh time still showed the previous download.
     const qint64 downloadedAtMs = QDateTime::currentMSecsSinceEpoch();
     for (SubItem& sub : config.collection().subscriptions) {
         if (sub.id == item.id) {
@@ -790,6 +796,11 @@ OperationResult SubscriptionUpdateService::updateSingle(Config& config, const Su
             sub.lastUpdatedAtMs = downloadedAtMs;
             break;
         }
+    }
+
+    const OperationResult replaceResult = subscriptionService_.replaceSubscriptionServers(config, item.id, servers);
+    if (!replaceResult.success) {
+        return OperationResult::fail(QCoreApplication::translate("SubscriptionUpdateService", "%1 save failed: %2").arg(displayName, replaceResult.message));
     }
 
     if (importedCount != nullptr) {

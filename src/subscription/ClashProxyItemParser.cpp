@@ -127,6 +127,7 @@ void applyVlessOptions(const QJsonObject& proxy, VmessItem* item)
     item->allowInsecure = firstNonEmpty(proxy, {"skip-cert-verify"});
     item->fingerprint = firstNonEmpty(proxy, {"client-fingerprint"});
     item->alpn = stringListValue(proxy.value(QStringLiteral("alpn")));
+    item->packetEncoding = firstNonEmpty(proxy, {"packet-encoding", "packet_encoding"});
 }
 
 void applyTrojanOptions(const QJsonObject& proxy, VmessItem* item)

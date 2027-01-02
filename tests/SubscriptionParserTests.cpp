@@ -27,6 +27,7 @@ private slots:
     void subscriptionJsonStringArrayOfShareUrls();
     void subscriptionNestedBase64DecodesRepeatedly();
     void subscriptionSingBoxOutboundsJson();
+    void subscriptionSingBoxTransportAndTlsFields();
     void subscriptionCredentialFieldsAreReadVerbatim();
     void subscriptionSingBoxRejectsOutOfRangePort();
     void subscriptionClashYamlProxies();
@@ -367,8 +368,104 @@ void SubscriptionParserTests::subscriptionSingBoxOutboundsJson()
     QCOMPARE(items[0].configType, ConfigType::VMess);
     QCOMPARE(items[0].remarks, QStringLiteral("sb-vmess"));
     QCOMPARE(items[0].address, QStringLiteral("vmess.example.com"));
+    // The nested transport/tls objects are the node: without them this
+    // imported as plain tcp with no TLS and could never handshake. The
+    // transport JSON also used to land in `extra`, the xhttp settings field.
+    QCOMPARE(items[0].network, QStringLiteral("ws"));
+    QCOMPARE(items[0].path, QStringLiteral("/ws"));
+    QCOMPARE(items[0].requestHost, QStringLiteral("cdn.example.com"));
+    QCOMPARE(items[0].streamSecurity, QStringLiteral("tls"));
+    QCOMPARE(items[0].sni, QStringLiteral("tls.example.com"));
+    QVERIFY(items[0].extra.isEmpty());
+    QVERIFY(!items[0].udpSupported.has_value());
     QCOMPARE(items[1].configType, ConfigType::Trojan);
     QCOMPARE(items[1].remarks, QStringLiteral("sb-trojan"));
+    QCOMPARE(items[1].network, QStringLiteral("tcp"));
+    // No tls object in the source, so none is invented: unlike Clash/share
+    // URLs, this format spells TLS explicitly, and a plain trojan node
+    // (e.g. behind a CDN) must stay plain.
+    QVERIFY(items[1].streamSecurity.isEmpty());
+}
+
+void SubscriptionParserTests::subscriptionSingBoxTransportAndTlsFields()
+{
+    // One document covering the shapes a sing-box subscription actually
+    // carries: reality+uTLS over grpc, ws+tls with alpn/insecure, an http
+    // transport, a tcp-only network declaration, and hysteria2's nested
+    // obfs. Every field asserted here used to be dropped on import.
+    const QString json = QStringLiteral(
+        "{\"outbounds\":["
+        "{\"type\":\"vless\",\"tag\":\"reality-grpc\",\"server\":\"r.example.com\","
+        "\"server_port\":443,\"uuid\":\"11111111-1111-1111-1111-111111111111\","
+        "\"flow\":\"xtls-rprx-vision\",\"packet_encoding\":\"xudp\",\"network\":\"tcp,udp\","
+        "\"transport\":{\"type\":\"grpc\",\"service_name\":\"grpc-svc\"},"
+        "\"tls\":{\"enabled\":true,\"server_name\":\"www.example.com\",\"insecure\":false,"
+        "\"alpn\":[\"h2\"],\"utls\":{\"enabled\":true,\"fingerprint\":\"chrome\"},"
+        "\"reality\":{\"enabled\":true,\"public_key\":\"pubkey\",\"short_id\":\"abcd\"}}},"
+        "{\"type\":\"vmess\",\"tag\":\"ws-tls\",\"server\":\"w.example.com\",\"server_port\":443,"
+        "\"uuid\":\"22222222-2222-2222-2222-222222222222\",\"security\":\"auto\","
+        "\"transport\":{\"type\":\"ws\",\"path\":\"/ws-path\",\"max_early_data\":2048,"
+        "\"headers\":{\"Host\":\"cdn.example.com\"}},"
+        "\"tls\":{\"enabled\":true,\"server_name\":\"sni.example.com\",\"insecure\":true,"
+        "\"alpn\":[\"h2\",\"http/1.1\"],\"utls\":{\"enabled\":true,\"fingerprint\":\"firefox\"}}},"
+        "{\"type\":\"trojan\",\"tag\":\"h2-trojan\",\"server\":\"h.example.com\",\"server_port\":443,"
+        "\"password\":\"pw\",\"transport\":{\"type\":\"http\",\"path\":\"/h2\","
+        "\"host\":[\"a.example.com\",\"b.example.com\"]},"
+        "\"tls\":{\"enabled\":true,\"server_name\":\"h.example.com\"}},"
+        "{\"type\":\"shadowsocks\",\"tag\":\"tcp-only-ss\",\"server\":\"s.example.com\","
+        "\"server_port\":8388,\"method\":\"aes-256-gcm\",\"password\":\"pw\",\"network\":\"tcp\"},"
+        "{\"type\":\"hysteria2\",\"tag\":\"hy2\",\"server\":\"hy.example.com\",\"server_port\":443,"
+        "\"password\":\"pw\",\"obfs\":{\"type\":\"salamander\",\"password\":\"obfs-pw\"},"
+        "\"tls\":{\"enabled\":true,\"server_name\":\"hy.example.com\",\"insecure\":true}}"
+        "]}");
+
+    const QList<VmessItem> items = SubscriptionContentParser::parseMany(json);
+    QCOMPARE(items.size(), 5);
+
+    const VmessItem& reality = items[0];
+    QCOMPARE(reality.network, QStringLiteral("grpc"));
+    QCOMPARE(reality.path, QStringLiteral("grpc-svc"));
+    QCOMPARE(reality.streamSecurity, QStringLiteral("reality"));
+    QCOMPARE(reality.sni, QStringLiteral("www.example.com"));
+    QCOMPARE(reality.allowInsecure, QStringLiteral("false"));
+    QCOMPARE(reality.alpn, QStringList{QStringLiteral("h2")});
+    QCOMPARE(reality.fingerprint, QStringLiteral("chrome"));
+    QCOMPARE(reality.publicKey, QStringLiteral("pubkey"));
+    QCOMPARE(reality.shortId, QStringLiteral("abcd"));
+    // packet_encoding is the UDP packet encoding, not a header type.
+    QCOMPARE(reality.packetEncoding, QStringLiteral("xudp"));
+    QCOMPARE(reality.headerType, QStringLiteral("none"));
+    // "tcp,udp" declares the networks the outbound may carry; it is not a
+    // transport name and must not reach core validation as one.
+    QVERIFY(reality.udpSupported.has_value() && reality.udpSupported.value());
+
+    const VmessItem& ws = items[1];
+    QCOMPARE(ws.network, QStringLiteral("ws"));
+    QCOMPARE(ws.path, QStringLiteral("/ws-path?ed=2048"));
+    QCOMPARE(ws.requestHost, QStringLiteral("cdn.example.com"));
+    QCOMPARE(ws.streamSecurity, QStringLiteral("tls"));
+    QCOMPARE(ws.sni, QStringLiteral("sni.example.com"));
+    QCOMPARE(ws.allowInsecure, QStringLiteral("true"));
+    QCOMPARE(ws.alpn, QStringList({QStringLiteral("h2"), QStringLiteral("http/1.1")}));
+    QCOMPARE(ws.fingerprint, QStringLiteral("firefox"));
+    // The VMess cipher must not leak into the stream security.
+    QCOMPARE(ws.security, QStringLiteral("auto"));
+
+    const VmessItem& h2 = items[2];
+    QCOMPARE(h2.network, QStringLiteral("h2"));
+    QCOMPARE(h2.path, QStringLiteral("/h2"));
+    QCOMPARE(h2.requestHost, QStringLiteral("a.example.com,b.example.com"));
+    QCOMPARE(h2.streamSecurity, QStringLiteral("tls"));
+
+    const VmessItem& ss = items[3];
+    QCOMPARE(ss.network, QStringLiteral("tcp"));
+    QVERIFY(ss.udpSupported.has_value() && !ss.udpSupported.value());
+    QVERIFY(ss.streamSecurity.isEmpty());
+
+    const VmessItem& hy2 = items[4];
+    QCOMPARE(hy2.obfsPassword, QStringLiteral("obfs-pw"));
+    QCOMPARE(hy2.sni, QStringLiteral("hy.example.com"));
+    QCOMPARE(hy2.allowInsecure, QStringLiteral("true"));
 }
 
 void SubscriptionParserTests::subscriptionCredentialFieldsAreReadVerbatim()
@@ -462,7 +559,7 @@ void SubscriptionParserTests::subscriptionClashYamlFlowStyleVlessReality()
 {
     const QString yaml = QStringLiteral(
         "proxies:\n"
-        "  - { name: HK丨香港1, type: vless, server: f3a9k5d8.gabuit.com, port: 48601, uuid: BAB25126-A72C-4156-818F-8E32738EDE72, udp: true, cipher: auto, tls: true, flow: xtls-rprx-vision, client-fingerprint: chrome, servername: itunes.apple.com, reality-opts: { public-key: Nwa_ddI7yYai9YMz67iFL5FirgFwO9lvvxYM0qozdEQ, short-id: 7b2658c87841 } }\n"
+        "  - { name: HK丨香港1, type: vless, server: f3a9k5d8.gabuit.com, port: 48601, uuid: BAB25126-A72C-4156-818F-8E32738EDE72, udp: true, cipher: auto, tls: true, flow: xtls-rprx-vision, packet-encoding: xudp, client-fingerprint: chrome, servername: itunes.apple.com, reality-opts: { public-key: Nwa_ddI7yYai9YMz67iFL5FirgFwO9lvvxYM0qozdEQ, short-id: 7b2658c87841 } }\n"
     );
 
     const QList<VmessItem> items = SubscriptionContentParser::parseMany(yaml);
@@ -478,6 +575,7 @@ void SubscriptionParserTests::subscriptionClashYamlFlowStyleVlessReality()
     QCOMPARE(items[0].sni, QStringLiteral("itunes.apple.com"));
     QCOMPARE(items[0].publicKey, QStringLiteral("Nwa_ddI7yYai9YMz67iFL5FirgFwO9lvvxYM0qozdEQ"));
     QCOMPARE(items[0].shortId, QStringLiteral("7b2658c87841"));
+    QCOMPARE(items[0].packetEncoding, QStringLiteral("xudp"));
 }
 
 void SubscriptionParserTests::subscriptionClashJsonStyleQuotedFlowKeys()
