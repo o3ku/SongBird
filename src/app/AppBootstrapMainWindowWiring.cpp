@@ -490,6 +490,16 @@ void AppBootstrap::wireProxySessionSignals()
                              objects_->coreUpdateCoordinator->continuePendingCoreUpdate();
                          }
                      });
+    QObject::connect(objects_->proxySession.get(), &ProxySession::coreUpdateStopSuperseded,
+                     objects_->mainWindow.get(), [this]() {
+                         // The user stopped/switched/restarted the core while
+                         // an update was waiting for it to stop: invalidate
+                         // the update's gate so it neither installs over nor
+                         // restarts after the user's action.
+                         if (objects_->coreUpdateCoordinator != nullptr) {
+                             objects_->coreUpdateCoordinator->supersedePendingCoreUpdate();
+                         }
+                     });
     QObject::connect(objects_->proxySession.get(), &ProxySession::serverSwitchResumeRequested,
                      objects_->mainWindow.get(), [this](const QString& indexId, bool enableTun, bool showOverlay) {
                          if (objects_->defaultServerSwitchCoordinator != nullptr) {

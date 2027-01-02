@@ -20,6 +20,9 @@ private slots:
     void cancelDuringDownloadDoesNotStopTheCore();
     void cancelBeforeInstallDoesNotStopTheCore();
     void cancelWhileWaitingForStopRestartsTheCore();
+    void timeoutWhileWaitingForStopQueuesRestartBehindTheStop();
+    void supersedeWhileWaitingForStopInstallsAndRestartsNothing();
+    void supersedeDropsARestartQueuedBehindTheStop();
     void updateDoesNotStartACoreThatWasNotRunning();
     void expiredLifetimeGuardDropsWorkerCallbacks();
     void downloadProgressObserverReceivesBytesFromUpdateRunner();
@@ -72,6 +75,8 @@ struct Harness {
     // the stop to complete later (or never, to cancel during the wait).
     std::function<void()> onStopForCoreUpdate;
     bool pendingDuringStop = false;
+    // Shortens the stop wait so the timeout path is reachable in a test.
+    int stopWaitTimeoutMs = 0;
     // What options.cancelCheck() answered after duringRunner() ran.
     bool cancelCheckAfterRunner = false;
 
@@ -149,6 +154,7 @@ struct Harness {
             return updateResult;
         };
         deps.startBackgroundTask = [](std::function<void()> task) { task(); };
+        deps.stopWaitTimeoutMs = stopWaitTimeoutMs;
         return deps;
     }
 
@@ -356,9 +362,13 @@ void CoreUpdateCoordinatorTests::cancelWhileWaitingForStopRestartsTheCore()
 {
     // The stop was requested but has not reported back when the user
     // cancels: the install must not proceed, and the core that was stopped
-    // for it comes back. The synchronous runner waits on the UI thread, so
-    // the queued cancel is delivered by the wait's event pumping -- the same
-    // path that would deliver the stop-completed signal.
+    // for it comes back -- but only once the stop completes. Restarting at
+    // finalize time, into a session that is still stopping, is refused as
+    // an overlapping start and the core stays down, so the restart is
+    // queued behind the stop-completed signal. The synchronous runner
+    // waits on the UI thread, so the queued cancel is delivered by the
+    // wait's event pumping -- the same path that would deliver the
+    // stop-completed signal.
     Harness harness;
     harness.shouldStopRunningCore = true;
     CoreUpdateCoordinator coordinator(harness.dependencies());
@@ -374,13 +384,102 @@ void CoreUpdateCoordinatorTests::cancelWhileWaitingForStopRestartsTheCore()
 
     QCOMPARE(harness.stopCount, 1);
     QCOMPARE(coordinator.hasPendingCoreUpdate(), false);
-    QCOMPARE(harness.enableSystemProxyCalls, QList<bool>({false}));
+    // No restart yet: the stop has not reported back.
+    QVERIFY(harness.enableSystemProxyCalls.isEmpty());
     QCOMPARE(harness.completions.first().cancelled, true);
 
-    // The stop eventually reports back; with no waiter left it is dropped
-    // and must not restart anything a second time.
+    // The stop reports back and the queued restart runs, exactly once; a
+    // duplicate signal afterwards restarts nothing a second time.
     coordinator.continuePendingCoreUpdate();
     QCOMPARE(harness.enableSystemProxyCalls, QList<bool>({false}));
+    QVERIFY(harness.logs.contains(
+        QStringLiteral("Update failed. Restoring the previous running core...")));
+    coordinator.continuePendingCoreUpdate();
+    QCOMPARE(harness.enableSystemProxyCalls, QList<bool>({false}));
+}
+
+void CoreUpdateCoordinatorTests::timeoutWhileWaitingForStopQueuesRestartBehindTheStop()
+{
+    // The stop never reports back within the wait: the install is given up
+    // as a timeout, but the core this run stopped is still owed its
+    // restart. As with a cancel, the restart queues behind the
+    // stop-completed signal instead of firing into the still-stopping
+    // session, where it would be refused and lost.
+    Harness harness;
+    harness.shouldStopRunningCore = true;
+    harness.stopWaitTimeoutMs = 120;
+    CoreUpdateCoordinator coordinator(harness.dependencies());
+    harness.coordinator = &coordinator;
+    harness.onStopForCoreUpdate = []() {};
+
+    coordinator.updateCore(harness.request());
+
+    QCOMPARE(harness.stopCount, 1);
+    QCOMPARE(coordinator.hasPendingCoreUpdate(), false);
+    QVERIFY(harness.enableSystemProxyCalls.isEmpty());
+    QCOMPARE(harness.completions.first().success, false);
+    QVERIFY(harness.completions.first().message.contains(QStringLiteral("Timed out")));
+
+    coordinator.continuePendingCoreUpdate();
+    QCOMPARE(harness.enableSystemProxyCalls, QList<bool>({false}));
+    coordinator.continuePendingCoreUpdate();
+    QCOMPARE(harness.enableSystemProxyCalls, QList<bool>({false}));
+}
+
+void CoreUpdateCoordinatorTests::supersedeWhileWaitingForStopInstallsAndRestartsNothing()
+{
+    // The user stops the core (or switches node) while the update is
+    // waiting for its stop to complete. The gate is invalidated at once --
+    // the worker does not sit out the stop-wait timeout for a resume signal
+    // that is never coming -- the install does not proceed, and the core is
+    // not restarted over the user's stop/switch.
+    Harness harness;
+    harness.shouldStopRunningCore = true;
+    CoreUpdateCoordinator coordinator(harness.dependencies());
+    harness.coordinator = &coordinator;
+    harness.onStopForCoreUpdate = [&coordinator]() {
+        QMetaObject::invokeMethod(
+            &coordinator,
+            [&coordinator]() { coordinator.supersedePendingCoreUpdate(); },
+            Qt::QueuedConnection);
+    };
+
+    coordinator.updateCore(harness.request());
+
+    QCOMPARE(harness.stopCount, 1);
+    QCOMPARE(coordinator.hasPendingCoreUpdate(), false);
+    QCOMPARE(harness.completions.first().cancelled, true);
+    QVERIFY(harness.enableSystemProxyCalls.isEmpty());
+
+    // The stop completing afterwards changes nothing: no queued restart
+    // was left behind for it to perform.
+    coordinator.continuePendingCoreUpdate();
+    QVERIFY(harness.enableSystemProxyCalls.isEmpty());
+}
+
+void CoreUpdateCoordinatorTests::supersedeDropsARestartQueuedBehindTheStop()
+{
+    // The cancel queued a restart behind the still-running stop; the user
+    // then stops the core themselves. Their stop is the last word: the
+    // queued restart is dropped, and the stop completing does not bring
+    // the core back.
+    Harness harness;
+    harness.shouldStopRunningCore = true;
+    CoreUpdateCoordinator coordinator(harness.dependencies());
+    harness.coordinator = &coordinator;
+    harness.onStopForCoreUpdate = [&coordinator]() {
+        QMetaObject::invokeMethod(
+            &coordinator,
+            [&coordinator]() { coordinator.requestCancel(); },
+            Qt::QueuedConnection);
+    };
+
+    coordinator.updateCore(harness.request());
+    QVERIFY(harness.enableSystemProxyCalls.isEmpty());
+
+    coordinator.supersedePendingCoreUpdate();
+    coordinator.continuePendingCoreUpdate();
+    QVERIFY(harness.enableSystemProxyCalls.isEmpty());
 }
 
 void CoreUpdateCoordinatorTests::updateDoesNotStartACoreThatWasNotRunning()

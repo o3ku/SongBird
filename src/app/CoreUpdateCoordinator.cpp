@@ -31,9 +31,10 @@ void appendLog(const std::function<void(const QString&)>& appendLog, const QStri
 
 // How long the worker waits for the running core to stop once the install is
 // ready. TUN cleanup alone can take ~32 s, so this is a backstop against a
-// stop that never reports back (its cleanup failed, or the core exited
-// between the decision and the stop request and no signal is coming), not a
-// budget a healthy stop should approach.
+// stop that never reports back (the core exited between the decision and
+// the stop request and no signal is coming), not a budget a healthy stop
+// should approach. Giving up the wait does not give up the restart: it is
+// queued behind the stop-completed signal, whenever that arrives.
 constexpr int kStopWaitTimeoutMs = 120'000;
 constexpr int kStopWaitPollMs = 50;
 
@@ -47,9 +48,14 @@ struct CoreUpdateCoordinator::InstallGate {
         // The running core was asked to stop; the gate opens when the
         // session reports it stopped (continuePendingCoreUpdate()).
         WaitingForStop,
-        // The update was cancelled, superseded or is shutting down; the
-        // worker must not install and nothing was stopped for it.
+        // The update was cancelled or is shutting down before anything was
+        // stopped; the worker must not install.
         Aborted,
+        // The user took the session back (manual stop, node switch, their
+        // own restart) while the core was stopping for the install. The
+        // worker must not install and finalize must not restart the core:
+        // both would override what the user just asked for.
+        Superseded,
     };
 
     QSemaphore semaphore{0};
@@ -62,6 +68,21 @@ struct CoreUpdateCoordinator::InstallGate {
     // Set when this run stopped a running core for the install, so finalize
     // knows the core has to come back whatever the install outcome was.
     std::atomic_bool stoppedForInstall{false};
+    // The session reported the stop completed. Recorded even when the
+    // worker already gave up waiting (cancelled, or the wait timed out), so
+    // finalize can tell "restart now" from "queue the restart behind the
+    // stop" -- restarting into a session that is still stopping is refused
+    // as an overlapping start and the core stays down.
+    std::atomic_bool stopCompleted{false};
+    // The user superseded this run after it stopped the core: no install,
+    // no restart, and a restart already queued behind the stop is dropped.
+    std::atomic_bool superseded{false};
+    // The restart finalize queued behind a stop that had not completed
+    // yet: the log sentence and the overlay choice, recorded then so the
+    // restart performed when the stop reports back is the one finalize
+    // decided on. UI thread only (finalize writes, continue reads).
+    QString queuedRestartLogMessage;
+    bool queuedRestartShowOverlay = false;
 };
 
 CoreUpdateCoordinator::CoreUpdateCoordinator(Dependencies dependencies, QObject* parent)
@@ -160,11 +181,69 @@ void CoreUpdateCoordinator::updateCore(const Request& request)
 
 void CoreUpdateCoordinator::continuePendingCoreUpdate()
 {
+    // A restart queued behind this stop is owed first: it belongs to the
+    // stop that just completed, while a gate installed by a newer update
+    // is still downloading (or waiting on a stop of its own, whose signal
+    // is still to come).
+    if (queuedRestartGate_ != nullptr) {
+        const std::shared_ptr<InstallGate> installGate = queuedRestartGate_;
+        queuedRestartGate_.reset();
+        if (activeInstallGate_ == installGate) {
+            activeInstallGate_.reset();
+        }
+        installGate->stopCompleted.store(true);
+        if (!installGate->superseded.load() && !isShuttingDown()) {
+            restartStoppedCore(installGate);
+        }
+        return;
+    }
+
     // The session reports the core stopped. Release the worker waiting in
-    // beforeInstall, if one is: a signal with no waiter (the wait already
-    // timed out or was cancelled, or no update is installing) is a no-op
-    // and leaves no semaphore credit behind for a later run.
-    if (activeInstallGate_ != nullptr && activeInstallGate_->waiting.exchange(false)) {
+    // beforeInstall, if one is. A signal with no waiter is not dropped
+    // entirely, though: when the worker already gave up waiting (cancelled,
+    // or the wait timed out) the completion is recorded on the gate so
+    // finalize restarts at once instead of queueing behind a stop that has
+    // in fact finished. Only a gate that stopped a core records it -- a
+    // stale signal during a later run's download must not mark that run's
+    // stop completed before it was even requested -- and no semaphore
+    // credit is left behind for a later run either way.
+    if (activeInstallGate_ != nullptr && activeInstallGate_->stoppedForInstall.load()) {
+        activeInstallGate_->stopCompleted.store(true);
+        if (activeInstallGate_->waiting.exchange(false)) {
+            activeInstallGate_->semaphore.release();
+        }
+    }
+}
+
+void CoreUpdateCoordinator::supersedePendingCoreUpdate()
+{
+    // A restart queued behind the stop is dropped outright: performing it
+    // when the stop completes would restart the core the user just stopped
+    // (or undo the switch they just made).
+    if (queuedRestartGate_ != nullptr) {
+        queuedRestartGate_->superseded.store(true);
+        if (activeInstallGate_ == queuedRestartGate_) {
+            activeInstallGate_.reset();
+        }
+        queuedRestartGate_.reset();
+    }
+
+    // A run that has not stopped anything yet needs no invalidation: the
+    // install-time decision re-reads the session state, so a core the user
+    // stopped during the download is simply not stopped (or restarted) by
+    // the update. A run that did stop the core is invalidated whether the
+    // worker is still waiting for the stop, has given up waiting, or is
+    // already installing -- finalize reads the flag and does not restart.
+    if (activeInstallGate_ == nullptr || !activeInstallGate_->stoppedForInstall.load()) {
+        return;
+    }
+    activeInstallGate_->superseded.store(true);
+    if (activeInstallGate_->waiting.exchange(false)) {
+        // Wake the worker now instead of leaving it to the stop wait's
+        // timeout: the resume signal it was waiting for is never coming,
+        // because the user's stop/switch replaced the post-stop action
+        // that would have sent it.
+        activeInstallGate_->decision.store(InstallGate::Decision::Superseded);
         activeInstallGate_->semaphore.release();
     }
 }
@@ -318,17 +397,25 @@ void CoreUpdateCoordinator::runCoreUpdateTask(
             }
         });
 
+        const int stopWaitTimeoutMs = deps_.stopWaitTimeoutMs > 0
+            ? deps_.stopWaitTimeoutMs
+            : kStopWaitTimeoutMs;
         QElapsedTimer waitTimer;
         waitTimer.start();
         while (!installGate->semaphore.tryAcquire(1, kStopWaitPollMs)) {
             if (cancelRequested()) {
-                // If the core was already stopped for this install,
-                // finalize restarts it; the stop-completed signal that may
-                // still arrive afterwards finds no waiter and is dropped.
+                // The core was stopped for this install and the stop may
+                // still be in flight. Finalize queues the restart behind
+                // the stop-completed signal instead of restarting into a
+                // session that is still stopping, where the start would be
+                // refused as overlapping and the core would stay down.
                 installGate->waiting.store(false);
                 return cancelledResult();
             }
-            if (waitTimer.elapsed() >= kStopWaitTimeoutMs) {
+            if (waitTimer.elapsed() >= stopWaitTimeoutMs) {
+                // Same queueing as the cancel above: the install is given
+                // up, but the core this run stopped still comes back once
+                // the stop reports back, however late that is.
                 installGate->waiting.store(false);
                 return OperationResult::fail(QCoreApplication::translate(
                     "AppBootstrap",
@@ -344,7 +431,11 @@ void CoreUpdateCoordinator::runCoreUpdateTask(
             }
         }
 
-        if (installGate->decision.load() == InstallGate::Decision::Aborted) {
+        if (installGate->decision.load() == InstallGate::Decision::Aborted
+            || installGate->decision.load() == InstallGate::Decision::Superseded) {
+            // Superseded reports as cancelled: the user took the session
+            // back, so the update did not install and will not restart
+            // anything. Nothing has been overwritten yet.
             return cancelledResult();
         }
         // A cancel that landed while the core was stopping still wins over
@@ -387,14 +478,18 @@ void CoreUpdateCoordinator::finalizeCoreUpdate(
     }
 
     deps_.backgroundTasks->finish(token);
-    if (activeInstallGate_ == installGate) {
-        activeInstallGate_.reset();
-    }
     if (isShuttingDown()) {
+        if (activeInstallGate_ == installGate) {
+            activeInstallGate_.reset();
+        }
+        if (queuedRestartGate_ == installGate) {
+            queuedRestartGate_.reset();
+        }
         return;
     }
 
     const bool stoppedForInstall = installGate != nullptr && installGate->stoppedForInstall.load();
+    const bool superseded = installGate != nullptr && installGate->superseded.load();
 
     if (result.success && deps_.refreshExistingCoreTypes) {
         deps_.refreshExistingCoreTypes();
@@ -403,39 +498,49 @@ void CoreUpdateCoordinator::finalizeCoreUpdate(
         completionObserver(result);
     }
 
-    if (stoppedForInstall) {
+    if (stoppedForInstall && !superseded) {
         // We stopped a core that was running, so putting it back is not the
         // caller's choice to make: every production caller passes
         // startAfterSuccess=false (it only governs starting a core that was
         // not running), and honouring it here turned a successful update
         // into a silent stop plus a saved system-proxy mode of Off.
         // Success and failure therefore both restart what was running.
-        // requiresRestart only picks the log sentence.
-        if (result.success) {
-            const QString message = result.requiresRestart
-                ? QCoreApplication::translate(
-                      "AppBootstrap",
-                      "Restarting the updated core...")
-                : QCoreApplication::translate(
-                      "AppBootstrap",
-                      "Restarting the core...");
-            if (fallbackUiContext() != nullptr) {
-                appendLog(deps_.appendLog, message);
+        // requiresRestart only picks the log sentence. The one exception is
+        // a superseded run, handled by the condition above: the user
+        // stopped or switched the core themselves, and restarting it would
+        // override that.
+        installGate->queuedRestartLogMessage = result.success
+            ? (result.requiresRestart
+                   ? QCoreApplication::translate(
+                         "AppBootstrap",
+                         "Restarting the updated core...")
+                   : QCoreApplication::translate(
+                         "AppBootstrap",
+                         "Restarting the core..."))
+            : QCoreApplication::translate(
+                  "AppBootstrap",
+                  "Update failed. Restoring the previous running core...");
+        installGate->queuedRestartShowOverlay = result.success;
+        if (installGate->stopCompleted.load()) {
+            if (activeInstallGate_ == installGate) {
+                activeInstallGate_.reset();
             }
-            if (deps_.enableSystemProxy) {
-                deps_.enableSystemProxy(true);
-            }
+            restartStoppedCore(installGate);
         } else {
-            const QString message = QCoreApplication::translate(
-                "AppBootstrap",
-                "Update failed. Restoring the previous running core...");
-            if (fallbackUiContext() != nullptr) {
-                appendLog(deps_.appendLog, message);
-            }
-            if (deps_.enableSystemProxy) {
-                deps_.enableSystemProxy(false);
-            }
+            // The worker gave up waiting for the stop (cancelled, or the
+            // wait timed out) and the stop is still in flight. Restarting
+            // now would be refused as an overlapping start while the
+            // session is stopping, and nothing would retry it -- the core
+            // would stay down. Queue the restart behind the
+            // stop-completed signal instead; continuePendingCoreUpdate()
+            // performs it, and a manual stop/switch in the meantime drops
+            // it through supersedePendingCoreUpdate(). The gate stays
+            // reachable as both the active and the queued gate until then,
+            // so either signal finds it.
+            queuedRestartGate_ = installGate;
         }
+    } else if (activeInstallGate_ == installGate) {
+        activeInstallGate_.reset();
     }
 
     if (!stoppedForInstall && startAfterSuccess && result.success) {
@@ -457,6 +562,17 @@ void CoreUpdateCoordinator::finalizeCoreUpdate(
     QWidget* messageParent = dialogParentGuard.isNull() ? fallbackDialogParent() : dialogParentGuard.data();
     if (deps_.showOperationMessage) {
         deps_.showOperationMessage(title, result, messageParent);
+    }
+}
+
+void CoreUpdateCoordinator::restartStoppedCore(
+    const std::shared_ptr<InstallGate>& installGate)
+{
+    if (fallbackUiContext() != nullptr) {
+        appendLog(deps_.appendLog, installGate->queuedRestartLogMessage);
+    }
+    if (deps_.enableSystemProxy) {
+        deps_.enableSystemProxy(installGate->queuedRestartShowOverlay);
     }
 }
 
