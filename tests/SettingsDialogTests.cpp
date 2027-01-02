@@ -20,9 +20,11 @@
 #include <QSignalSpy>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QSpinBox>
 #include <QStackedLayout>
 #include <QTextEdit>
+#include <QTimer>
 #include <QToolButton>
 #include <QWidget>
 #include <QTabBar>
@@ -95,6 +97,7 @@ private slots:
     void serverTableDarkThemePaintsAlternateRowsDark();
     void applicationThemeLoadsResourceStyleSheet();
     void subscriptionPageRoundTripsSelectedRowsAndItems();
+    void subscriptionPageRemoveAsksBeforeRemovingSavedSubscription();
     void subscriptionPageKeepsServerStateTheTableNeverShows();
     void subscriptionPageRecalculatesLastUpdatedWhenShownAgain();
     void subscriptionPageNewRowDefaultsEmptyUserAgentAndAllowsCustomInput();
@@ -1771,6 +1774,91 @@ void SettingsDialogTests::subscriptionPageRoundTripsSelectedRowsAndItems()
     QCOMPARE(updated.collection().subscriptions.at(1).id, QStringLiteral("sub-2"));
     QCOMPARE(updated.collection().subscriptions.at(1).url, QStringLiteral("https://b.example"));
     QVERIFY(!updated.collection().subscriptions.at(1).enabled);
+}
+
+// Removing a saved subscription from the settings page used to be silent --
+// the row vanished and the loss only surfaced on OK -- while deleting the
+// same subscription from its tab asks first. The page now asks at the
+// click, naming the subscription and how many servers it would orphan
+// (they stay, ungrouped; applying the dialog replaces the subscription
+// list only). A row added on the page has nothing behind it and still
+// removes without asking.
+void SettingsDialogTests::subscriptionPageRemoveAsksBeforeRemovingSavedSubscription()
+{
+    Config config;
+    config.collection().subscriptions = {
+        SubItem{QStringLiteral("sub-1"), QStringLiteral("A"), QStringLiteral("https://a.example"), true, QString()},
+        SubItem{QStringLiteral("sub-2"), QStringLiteral("B"), QStringLiteral("https://b.example"), true, QString()}
+    };
+    for (int index = 0; index < 3; ++index) {
+        VmessItem server;
+        server.indexId = QStringLiteral("srv-%1").arg(index);
+        server.subId = QStringLiteral("sub-1");
+        config.collection().servers.append(server);
+    }
+
+    SettingsDialog dialog;
+    dialog.setConfig(config);
+    dialog.show();
+    QCoreApplication::processEvents();
+
+    auto* subTable = dialog.findChild<QTableWidget*>();
+    QVERIFY(subTable != nullptr);
+    auto* removeButton = dialog.findChild<QPushButton*>(
+        QStringLiteral("settingsSubscriptionRemoveButton"));
+    QVERIFY(removeButton != nullptr);
+    QCOMPARE(subTable->rowCount(), 2);
+
+    // Answering No keeps the row, and the question names the server count.
+    QString questionText;
+    QTimer::singleShot(0, [&questionText]() {
+        auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        QVERIFY(box != nullptr);
+        questionText = box->text();
+        // Dismiss before asserting: a failing assertion inside the modal
+        // loop would leave it running until the test timeout.
+        QAbstractButton* noButton = box->button(QMessageBox::No);
+        if (noButton != nullptr) {
+            QTest::mouseClick(noButton, Qt::LeftButton);
+        } else {
+            box->reject();
+        }
+        QVERIFY(noButton != nullptr);
+    });
+    subTable->selectRow(0);
+    QTest::mouseClick(removeButton, Qt::LeftButton);
+    QCOMPARE(subTable->rowCount(), 2);
+    QVERIFY2(questionText.contains(QStringLiteral("\"A\"")), qPrintable(questionText));
+    QVERIFY2(questionText.contains(QStringLiteral("3 server")), qPrintable(questionText));
+
+    // Answering Yes removes it.
+    QTimer::singleShot(0, []() {
+        auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        QVERIFY(box != nullptr);
+        QAbstractButton* yesButton = box->button(QMessageBox::Yes);
+        if (yesButton != nullptr) {
+            QTest::mouseClick(yesButton, Qt::LeftButton);
+        } else {
+            box->reject();
+        }
+        QVERIFY(yesButton != nullptr);
+    });
+    subTable->selectRow(0);
+    QTest::mouseClick(removeButton, Qt::LeftButton);
+    QCOMPARE(subTable->rowCount(), 1);
+    QCOMPARE(dialog.config().collection().subscriptions.size(), 1);
+    QCOMPARE(dialog.config().collection().subscriptions.at(0).id, QStringLiteral("sub-2"));
+
+    // A freshly added row (no id, no servers) removes without a question:
+    // if one appeared, this click would block in its modal loop.
+    auto* addButton = dialog.findChild<QPushButton*>(
+        QStringLiteral("settingsSubscriptionAddButton"));
+    QVERIFY(addButton != nullptr);
+    QTest::mouseClick(addButton, Qt::LeftButton);
+    QCOMPARE(subTable->rowCount(), 2);
+    subTable->selectRow(1);
+    QTest::mouseClick(removeButton, Qt::LeftButton);
+    QCOMPARE(subTable->rowCount(), 1);
 }
 
 // `etag`, `lastModified` and `failStreak` are server state, not settings: the subscriptions table

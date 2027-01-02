@@ -30,6 +30,7 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include "common/DialogUtils.h"
 #include "common/UserAgent.h"
 #include "services/SubscriptionUpdateTime.h"
 #include "ui/theme/AppTheme.h"
@@ -252,16 +253,7 @@ SubscriptionSettingsPageWidget::SubscriptionSettingsPageWidget(QWidget* parent)
         updateActionState();
     });
     connect(removeButton_, &QPushButton::clicked, this, [this]() {
-        QModelIndexList rows = table_->selectionModel() == nullptr
-            ? QModelIndexList()
-            : table_->selectionModel()->selectedRows();
-        std::sort(rows.begin(), rows.end(), [](const QModelIndex& lhs, const QModelIndex& rhs) {
-            return lhs.row() > rhs.row();
-        });
-        for (const QModelIndex& row : rows) {
-            table_->removeRow(row.row());
-        }
-        updateActionState();
+        removeSelectedRows();
     });
     connect(updateButton_, &QPushButton::clicked, this, &SubscriptionSettingsPageWidget::updateRequested);
     connect(table_->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this]() {
@@ -321,6 +313,79 @@ void SubscriptionSettingsPageWidget::setSubscriptions(const QList<SubItem>& item
     items_ = items;
     reloadTable();
     refreshLastUpdatedColumn();
+}
+
+void SubscriptionSettingsPageWidget::setServerCounts(
+    const QHash<QString, int>& countsBySubscriptionId)
+{
+    serverCountBySubscriptionId_ = countsBySubscriptionId;
+}
+
+void SubscriptionSettingsPageWidget::removeSelectedRows()
+{
+    QList<int> rows = selectedRows();
+    if (rows.isEmpty()) {
+        return;
+    }
+    if (!confirmRemoveSavedSubscriptions(rows)) {
+        return;
+    }
+    std::sort(rows.begin(), rows.end(), [](int lhs, int rhs) {
+        return lhs > rhs;
+    });
+    for (const int row : rows) {
+        table_->removeRow(row);
+    }
+    updateActionState();
+}
+
+bool SubscriptionSettingsPageWidget::confirmRemoveSavedSubscriptions(
+    const QList<int>& rows)
+{
+    // Only a saved subscription (one with an id) is a loss worth asking
+    // about: a row added on this page has nothing behind it yet, and the
+    // whole page is still an edit buffer the dialog's Cancel discards.
+    // The question is asked here, at the click, rather than in validate():
+    // validate() runs for every page on OK and again for the failing page,
+    // so a confirmation inside it would ask twice and turn "No" into a
+    // validation error. This matches the tab context menu, which asks
+    // before deleting.
+    QStringList savedNames;
+    int affectedServers = 0;
+    for (const int row : rows) {
+        const QString id = subscriptionIdAtRow(row);
+        if (id.isEmpty()) {
+            continue;
+        }
+        QString name;
+        if (QTableWidgetItem* remarksItem = table_->item(row, kRemarksColumn)) {
+            name = remarksItem->text().trimmed();
+        }
+        savedNames.append(name.isEmpty() ? id : name);
+        affectedServers += serverCountBySubscriptionId_.value(id, 0);
+    }
+    if (savedNames.isEmpty()) {
+        return true;
+    }
+
+    // The servers are not deleted with the subscription on this path --
+    // applying the dialog replaces the subscription list only, and the
+    // servers stay, ungrouped -- so the sentence says exactly that, with
+    // the count the user is about to orphan.
+    const QString text = savedNames.size() == 1
+        ? tr("Remove subscription \"%1\"? %2 server(s) belong to it. "
+             "The servers stay, but they lose their subscription grouping "
+             "when you click OK.")
+              .arg(savedNames.constFirst())
+              .arg(affectedServers)
+        : tr("Remove %1 subscriptions? %2 server(s) belong to them. "
+             "The servers stay, but they lose their subscription grouping "
+             "when you click OK.")
+              .arg(savedNames.size())
+              .arg(affectedServers);
+    return DialogUtils::askYesNoQuestion(
+               this, tr("Remove Subscription"), text, QMessageBox::No)
+        == QMessageBox::Yes;
 }
 
 QList<SubItem> SubscriptionSettingsPageWidget::subscriptions() const

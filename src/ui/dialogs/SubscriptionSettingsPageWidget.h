@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QList>
 #include <QWidget>
 
@@ -22,6 +23,11 @@ public:
     explicit SubscriptionSettingsPageWidget(QWidget* parent = nullptr);
 
     void setSubscriptions(const QList<SubItem>& items);
+    // How many servers belong to each subscription id, for the removal
+    // confirmation: the page edits subscriptions only, so the dialog (which
+    // holds the whole config) supplies the counts. A row added on this page
+    // has no id and no servers, and removes without asking.
+    void setServerCounts(const QHash<QString, int>& countsBySubscriptionId);
     QList<SubItem> subscriptions() const;
     QList<int> selectedRows() const;
     // What "Update Selected" means, captured when the button is pressed. A row number is not an
@@ -70,8 +76,14 @@ private:
     // the Enabled checkbox.
     void moveSelectedRows(SubscriptionOrder::MoveOperation operation);
     void showTableContextMenu(const QPoint& position);
+    // Removes the selected rows, asking first when any of them is a saved
+    // subscription (the tab context menu's delete asks; this page used to
+    // remove silently and the loss only surfaced on OK).
+    void removeSelectedRows();
+    bool confirmRemoveSavedSubscriptions(const QList<int>& rows);
 
     QList<SubItem> items_;
+    QHash<QString, int> serverCountBySubscriptionId_;
     QTableWidget* table_ = nullptr;
     QCheckBox* autoUpdateCheck_ = nullptr;
     QSpinBox* autoUpdateIntervalSpin_ = nullptr;
