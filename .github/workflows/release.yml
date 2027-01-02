@@ -199,9 +199,13 @@ jobs:
       # cannot reach GitHub -- directly or through one of the three mirrors
       # buildGitHubMirrorCandidateUrls() tries -- ends up with a client that
       # starts and connects to nothing. This stages a second, opt-in asset that
-      # bundles all three cores (sing-box, Xray, Mihomo), their geodata and
-      # the rule-set databases the built-in routing profiles reference, so
-      # switching core type offline needs no download either (issue #26).
+      # bundles sing-box -- the default core, with the widest protocol
+      # coverage -- and the rule-set databases the built-in routing profiles
+      # reference, so the first connection needs no download (issue #26).
+      # Xray and Mihomo are deliberately not bundled: three cores meant three
+      # incompatible copies of the same geodata and most of the bundle's size,
+      # for a switch an offline user rarely makes. They still download on
+      # demand through Settings > Core once a network is available.
       #
       # No application change is needed to consume it: CoreDiscoveryService
       # already looks for the core in the application directory, and
@@ -258,63 +262,6 @@ jobs:
           Copy-Item "$coreDir\*" "$stage" -Recurse -Force
           Remove-Item "$stage/core.zip", "$stage/core" -Recurse -Force
 
-          # Xray: the Windows archive is flat and already carries geoip.dat
-          # and geosite.dat beside xray.exe (plus wintun.dll for TUN), which
-          # is exactly where XrayCoreDescriptor expects them -- the
-          # application directory. The no-window launcher scripts and the
-          # upstream README are not staged: SongBird starts the core itself.
-          $xrayTag = gh api "repos/XTLS/Xray-core/releases/latest" --jq '.tag_name'
-          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($xrayTag)) {
-            throw 'Could not resolve the latest Xray release.'
-          }
-          $xrayTag = $xrayTag.Trim()
-          Write-Host "offline bundle: xray $xrayTag (Xray-windows-64.zip)"
-          gh release download $xrayTag --repo XTLS/Xray-core --pattern 'Xray-windows-64.zip' --output "$stage/xray.zip" --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'Could not download Xray-windows-64.zip.' }
-          Expand-Archive -Path "$stage/xray.zip" -DestinationPath "$stage/xray" -Force
-          foreach ($xrayFile in @('xray.exe', 'geoip.dat', 'geosite.dat', 'wintun.dll', 'LICENSE', 'LICENSE-Wintun')) {
-            $xraySource = Get-ChildItem -Path "$stage/xray" -Recurse -Filter $xrayFile -File |
-              Select-Object -First 1
-            if (-not $xraySource) {
-              throw "Xray-windows-64.zip did not unpack $xrayFile."
-            }
-            # LICENSE would collide with sing-box's LICENSE in the flat
-            # stage directory; keep each core's licence under its own name.
-            $xrayTargetName = if ($xrayFile -eq 'LICENSE') { 'LICENSE-xray' } else { $xrayFile }
-            Copy-Item $xraySource.FullName "$stage/$xrayTargetName" -Force
-          }
-          Remove-Item "$stage/xray.zip", "$stage/xray" -Recurse -Force
-
-          # Mihomo: the amd64-v1 build is the one the app's own core update
-          # prefers (MihomoCoreBackend::scoreReleaseAssetName). The archive
-          # holds a bare versioned executable, renamed to the mihomo.exe
-          # MihomoCoreDescriptor looks for. Its geodata lives in the core's
-          # home directory (<app dir>/mihomo), under the names the core
-          # reads: GeoSite.dat and geoip.metadb from meta-rules-dat, the
-          # same source the app seeds from at runtime.
-          $mihomoTag = gh api "repos/MetaCubeX/mihomo/releases/latest" --jq '.tag_name'
-          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($mihomoTag)) {
-            throw 'Could not resolve the latest Mihomo release.'
-          }
-          $mihomoTag = $mihomoTag.Trim()
-          $mihomoAsset = 'mihomo-windows-amd64-v1-' + $mihomoTag + '.zip'
-          Write-Host "offline bundle: mihomo $mihomoTag ($mihomoAsset)"
-          gh release download $mihomoTag --repo MetaCubeX/mihomo --pattern $mihomoAsset --output "$stage/mihomo.zip" --clobber
-          if ($LASTEXITCODE -ne 0) { throw "Could not download $mihomoAsset." }
-          Expand-Archive -Path "$stage/mihomo.zip" -DestinationPath "$stage/mihomo-unpack" -Force
-          $mihomoExe = Get-ChildItem -Path "$stage/mihomo-unpack" -Recurse -Filter '*.exe' -File |
-            Select-Object -First 1
-          if (-not $mihomoExe) {
-            throw "$mihomoAsset did not unpack an executable."
-          }
-          Copy-Item $mihomoExe.FullName "$stage/mihomo.exe" -Force
-          Remove-Item "$stage/mihomo.zip", "$stage/mihomo-unpack" -Recurse -Force
-          New-Item -ItemType Directory -Path "$stage/mihomo" -Force | Out-Null
-          gh release download latest --repo MetaCubeX/meta-rules-dat --pattern 'geosite.dat' --output "$stage/mihomo/GeoSite.dat" --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'Could not download meta-rules-dat geosite.dat.' }
-          gh release download latest --repo MetaCubeX/meta-rules-dat --pattern 'geoip.metadb' --output "$stage/mihomo/geoip.metadb" --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'Could not download meta-rules-dat geoip.metadb.' }
-
           # The rule-set tags are derived rather than hard-coded:
           # RoutingProfiles.cpp is the same source the app reads at runtime, so a
           # list typed into the workflow would drift from it silently. Absent
@@ -357,22 +304,21 @@ jobs:
           $readme = @(
             'SongBird offline bundle (Windows, x64)',
             '',
-            'Contains SongBird.exe, all three cores (sing-box, Xray, Mihomo), their',
-            'geodata and the rule-set databases the built-in routing profiles',
-            'reference. Nothing here runs on its own.',
+            'Contains SongBird.exe, the sing-box core and the rule-set databases',
+            'the built-in routing profiles reference. Nothing here runs on its own.',
             '',
-            'Install: unpack this folder next to SongBird.exe. SongBird.exe finds the',
-            'cores next to itself; sing-box reads rule-set/*.srs from the same',
-            'directory, Xray reads geoip.dat/geosite.dat beside xray.exe, and Mihomo',
-            'reads mihomo/GeoSite.dat and mihomo/geoip.metadb -- none of it needs a',
-            'download before the first connection.',
+            'Install: unpack this folder next to SongBird.exe. SongBird.exe finds',
+            'sing-box next to itself and sing-box reads rule-set/*.srs from the',
+            'same directory -- none of it needs a download before the first',
+            'connection.',
             '',
-            'Keep each core with the files beside it: sing-box.exe imports',
-            'libcronet.dll, xray.exe uses wintun.dll for TUN, and the LICENSE files',
-            'travel with the cores because they are redistributed here.',
+            'Keep sing-box.exe with the files beside it: it imports libcronet.dll,',
+            'and its LICENSE travels with it because it is redistributed here.',
             '',
-            'The cores and geodata are still updatable afterwards through',
-            'Settings > Core and Settings > Geodata.'
+            'Xray and Mihomo are not bundled; they download on demand through',
+            'Settings > Core once a network is available. The core and rule-sets',
+            'are still updatable afterwards through Settings > Core and',
+            'Settings > Geodata.'
           )
           Set-Content -LiteralPath "$stage/README.txt" -Value $readme
 
