@@ -1452,9 +1452,18 @@ void ProxySession::handleCoreStartFailed(const QString& message)
         setCheckpointStatus(CoreStartupCheckpointStatus::Failed, tr("Start TUN runtime"), message);
     }
     coreTunEnabledAtStart_ = false;
-    failStartup(OperationResult::fail(message));
+    // Before failStartup, never after. failStartup emits `failed` synchronously, and the host's
+    // fallback replays a queued node switch or starts the in-group auto-switch inside that emit,
+    // so by the time the emit returns this attempt is no longer the session -- the next start
+    // has been issued (its TUN cleanup is on a worker, so its sidecar comes up a few events
+    // later, never inside the emit). Tearing down after the emit would act on whatever the
+    // session holds by then: the sidecar stop is harmless only because of that worker, and the
+    // location clear already races the new activation's own clear. Both belong to this attempt,
+    // so both run while it is still this attempt. cleanupAfterFailedStartup stops the sidecar
+    // again before the emit; that redundancy is the cheaper side of this ordering.
     stopAuxiliaryCore();
     clearServerLocation();
+    failStartup(OperationResult::fail(message));
 }
 
 // --- Tier 1: outbound startup gate ---
