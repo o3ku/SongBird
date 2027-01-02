@@ -45,6 +45,7 @@ private slots:
     void everyProbeRunsOnOneReusedThread();
     void destructorDrainsThePoolWithoutBlocking();
     void cancelledWatchDropsTheProbeAnswer();
+    void probeAnswerAfterDestructionIsDropped();
 };
 
 void ProxyHealthWatchdogTests::everyProbeRunsOnOneReusedThread()
@@ -146,6 +147,54 @@ void ProxyHealthWatchdogTests::cancelledWatchDropsTheProbeAnswer()
     watchdog.cancel();
     QTest::qWait(400);
 
+    QCOMPARE(answers.load(), 0);
+}
+
+// The destructor abandons a probe that outlives the drain budget. That probe
+// used to post its answer with QMetaObject::invokeMethod(this, ...) and only
+// check the lifetime guard inside the queued lambda -- dereferencing the
+// destroyed watchdog before the check could run. The answer must now be
+// dropped at the posting gate: the probe returns after destruction, nothing
+// is emitted, and (under a sanitizer) nothing touches the freed object.
+void ProxyHealthWatchdogTests::probeAnswerAfterDestructionIsDropped()
+{
+    auto guard = std::make_shared<char>();
+    std::atomic_bool release{false};
+    std::atomic_bool probeReturned{false};
+    std::atomic_int answers{0};
+
+    {
+        ProxyHealthWatchdog watchdog(
+            guard,
+            testSessionStrings(),
+            this);
+        QObject::connect(&watchdog, &ProxyHealthWatchdog::warningChanged, this,
+                         [&answers]() { ++answers; });
+        QObject::connect(&watchdog, &ProxyHealthWatchdog::logMessage, this,
+                         [&answers]() { ++answers; });
+        watchdog.setAvailabilityCheck([&release, &probeReturned](const Config&) {
+            while (!release.load()) {
+                QThread::msleep(10);
+            }
+            probeReturned.store(true);
+            return OperationResult::fail(QStringLiteral("Availability check: -1"));
+        });
+        watchdog.setIntervalMs(5);
+        watchdog.arm();
+        QTRY_VERIFY_WITH_TIMEOUT(watchdog.probeRunningForTest(), 2000);
+
+        // The session's order: its destructor resets the guard first, then
+        // this child is destroyed and abandons the still-blocked probe after
+        // the drain budget.
+        guard.reset();
+    }
+
+    release.store(true);
+    QTRY_VERIFY_WITH_TIMEOUT(probeReturned.load(), 5000);
+    // Give the worker its chance to (try to) post the answer, then drain the
+    // event queue: a posted answer would have to surface here.
+    QTest::qWait(300);
+    QCoreApplication::processEvents();
     QCOMPARE(answers.load(), 0);
 }
 
